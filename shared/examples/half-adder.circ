@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="3.8.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <lib desc="#Gates" name="1"/>
+  <main name="HalfAdder"/>
+  <circuit name="HalfAdder">
+    <a name="circuit" val="HalfAdder"/>
+    <a name="clabel" val=""/>
+    <a name="clabelup" val="east"/>
+    <a name="clabelfont" val="SansSerif plain 12"/>
+    <comp lib="0" loc="(80,120)" name="Pin">
+      <a name="label" val="A"/>
+      <a name="facing" val="east"/>
+      <a name="output" val="false"/>
+      <a name="width" val="1"/>
+    </comp>
+    <comp lib="0" loc="(80,280)" name="Pin">
+      <a name="label" val="B"/>
+      <a name="facing" val="east"/>
+      <a name="output" val="false"/>
+      <a name="width" val="1"/>
+    </comp>
+    <comp lib="1" loc="(360,160)" name="XOR Gate">
+      <a name="facing" val="east"/>
+      <a name="width" val="1"/>
+      <a name="inputs" val="2"/>
+    </comp>
+    <comp lib="1" loc="(360,320)" name="AND Gate">
+      <a name="facing" val="east"/>
+      <a name="width" val="1"/>
+      <a name="inputs" val="2"/>
+    </comp>
+    <comp lib="0" loc="(620,160)" name="Pin">
+      <a name="label" val="S"/>
+      <a name="facing" val="west"/>
+      <a name="output" val="true"/>
+      <a name="width" val="1"/>
+    </comp>
+    <comp lib="0" loc="(620,320)" name="Pin">
+      <a name="label" val="C"/>
+      <a name="facing" val="west"/>
+      <a name="output" val="true"/>
+      <a name="width" val="1"/>
+    </comp>
+    <wire from="(80,120)" to="(280,120)"/>
+    <wire from="(280,120)" to="(280,140)"/>
+    <wire from="(280,140)" to="(310,140)"/>
+    <wire from="(80,280)" to="(250,280)"/>
+    <wire from="(250,280)" to="(250,180)"/>
+    <wire from="(250,180)" to="(310,180)"/>
+    <wire from="(80,120)" to="(80,360)"/>
+    <wire from="(80,360)" to="(310,360)"/>
+    <wire from="(80,280)" to="(220,280)"/>
+    <wire from="(220,280)" to="(220,320)"/>
+    <wire from="(220,320)" to="(310,320)"/>
+    <wire from="(410,160)" to="(620,160)"/>
+    <wire from="(410,320)" to="(620,320)"/>
+  </circuit>
+</project>
