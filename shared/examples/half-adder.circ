@@ -22,11 +22,13 @@
     </comp>
     <comp lib="1" loc="(360,160)" name="XOR Gate">
       <a name="facing" val="east"/>
+      <a name="size" val="50"/>
       <a name="width" val="1"/>
       <a name="inputs" val="2"/>
     </comp>
     <comp lib="1" loc="(360,320)" name="AND Gate">
       <a name="facing" val="east"/>
+      <a name="size" val="50"/>
       <a name="width" val="1"/>
       <a name="inputs" val="2"/>
     </comp>
@@ -48,12 +50,11 @@
     <wire from="(80,280)" to="(250,280)"/>
     <wire from="(250,280)" to="(250,180)"/>
     <wire from="(250,180)" to="(310,180)"/>
-    <wire from="(80,120)" to="(80,360)"/>
-    <wire from="(80,360)" to="(310,360)"/>
-    <wire from="(80,280)" to="(220,280)"/>
-    <wire from="(220,280)" to="(220,320)"/>
-    <wire from="(220,320)" to="(310,320)"/>
-    <wire from="(410,160)" to="(620,160)"/>
-    <wire from="(410,320)" to="(620,320)"/>
+    <wire from="(160,120)" to="(160,300)"/>
+    <wire from="(160,300)" to="(310,300)"/>
+    <wire from="(220,280)" to="(220,340)"/>
+    <wire from="(220,340)" to="(310,340)"/>
+    <wire from="(360,160)" to="(620,160)"/>
+    <wire from="(360,320)" to="(620,320)"/>
   </circuit>
 </project>
