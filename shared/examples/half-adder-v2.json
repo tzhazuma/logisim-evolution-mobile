@@ -1,0 +1,28 @@
+{
+  "format": "logisim-mobile",
+  "version": 2,
+  "name": "Half Adder",
+  "activeCircuit": "HalfAdder",
+  "libraries": ["Wiring", "Gates"],
+  "circuits": [
+    {
+      "name": "HalfAdder",
+      "components": [
+        { "id": "a", "library": "Wiring", "name": "Pin", "location": { "x": 80, "y": 120 }, "facing": "east", "attributes": { "label": "A", "width": 1, "output": false, "value": false } },
+        { "id": "b", "library": "Wiring", "name": "Pin", "location": { "x": 80, "y": 280 }, "facing": "east", "attributes": { "label": "B", "width": 1, "output": false, "value": false } },
+        { "id": "xor", "library": "Gates", "name": "XOR Gate", "location": { "x": 360, "y": 160 }, "facing": "east", "attributes": { "label": "SUM", "width": 1, "inputs": 2 } },
+        { "id": "and", "library": "Gates", "name": "AND Gate", "location": { "x": 360, "y": 320 }, "facing": "east", "attributes": { "label": "CARRY", "width": 1, "inputs": 2 } },
+        { "id": "sum", "library": "Wiring", "name": "Pin", "location": { "x": 620, "y": 160 }, "facing": "west", "attributes": { "label": "S", "width": 1, "output": true } },
+        { "id": "carry", "library": "Wiring", "name": "Pin", "location": { "x": 620, "y": 320 }, "facing": "west", "attributes": { "label": "C", "width": 1, "output": true } }
+      ],
+      "nets": [
+        { "id": "a_xor", "width": 1, "points": [{ "x": 80, "y": 120 }, { "x": 310, "y": 140 }], "drivers": [{ "component": "a", "port": "out" }], "sinks": [{ "component": "xor", "port": "in0" }] },
+        { "id": "b_xor", "width": 1, "points": [{ "x": 80, "y": 280 }, { "x": 310, "y": 180 }], "drivers": [{ "component": "b", "port": "out" }], "sinks": [{ "component": "xor", "port": "in1" }] },
+        { "id": "a_and", "width": 1, "points": [{ "x": 80, "y": 120 }, { "x": 310, "y": 300 }], "drivers": [{ "component": "a", "port": "out" }], "sinks": [{ "component": "and", "port": "in0" }] },
+        { "id": "b_and", "width": 1, "points": [{ "x": 80, "y": 280 }, { "x": 310, "y": 340 }], "drivers": [{ "component": "b", "port": "out" }], "sinks": [{ "component": "and", "port": "in1" }] },
+        { "id": "sum", "width": 1, "points": [{ "x": 410, "y": 160 }, { "x": 620, "y": 160 }], "drivers": [{ "component": "xor", "port": "out" }], "sinks": [{ "component": "sum", "port": "in" }] },
+        { "id": "carry", "width": 1, "points": [{ "x": 410, "y": 320 }, { "x": 620, "y": 320 }], "drivers": [{ "component": "and", "port": "out" }], "sinks": [{ "component": "carry", "port": "in" }] }
+      ]
+    }
+  ]
+}
