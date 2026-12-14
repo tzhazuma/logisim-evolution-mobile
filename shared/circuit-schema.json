@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tzhazuma/logisim-evolution-mobile/shared/circuit-schema.json",
+  "title": "Logisim Mobile Circuit",
+  "type": "object",
+  "required": ["format", "version", "name", "components", "connections"],
+  "properties": {
+    "format": { "const": "logisim-mobile" },
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "x", "y"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+          "type": { "enum": ["input", "output", "and", "or", "xor", "not", "nand", "nor"] },
+          "label": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "value": { "type": "boolean" }
+        }
+      }
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "input"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "input": { "type": "integer", "minimum": 0, "maximum": 1 }
+        }
+      }
+    }
+  }
+}

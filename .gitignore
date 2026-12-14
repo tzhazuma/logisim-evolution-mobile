@@ -1,0 +1,32 @@
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+*.iml
+.idea/
+.vscode/
+.local/
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/app/release/
+*.jks
+*.keystore
+
+# HarmonyOS
+harmony/.hvigor/
+harmony/.idea/
+harmony/oh_modules/
+harmony/**/build/
+harmony/**/oh_modules/
+harmony/local.properties
+harmony/.signing/
+*.p12
+*.csr
+*.cer
+*.p7b
+
+# Logs
+*.log
