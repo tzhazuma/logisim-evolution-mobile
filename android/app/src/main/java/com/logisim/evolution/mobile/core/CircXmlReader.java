@@ -78,6 +78,7 @@ public final class CircXmlReader {
         }
 
         final var attributes = readElementAttributes(parser);
+        final var libraries = new ArrayList<CircProject.Library>();
         final var circuits = new ArrayList<CircProject.Circuit>();
         String mainCircuitName = null;
 
@@ -86,6 +87,15 @@ public final class CircXmlReader {
             final var tag = parser.getName();
             switch (tag) {
                 case "circuit" -> circuits.add(parseCircuit(parser));
+                case "lib" -> {
+                    final var name = parser.getAttributeValue(null, "name");
+                    final var desc = parser.getAttributeValue(null, "desc");
+                    if (name == null || name.isEmpty()) {
+                        throw new IOException("Malformed .circ: <lib> is missing the name attribute");
+                    }
+                    libraries.add(new CircProject.Library(desc == null ? "" : desc, name));
+                    skipElement(parser);
+                }
                 case "main" -> {
                     mainCircuitName = emptyToNull(parser.getAttributeValue(null, "name"));
                     skipElement(parser);
@@ -106,7 +116,7 @@ public final class CircXmlReader {
             }
             trailing = parser.next();
         }
-        return new CircProject(attributes, mainCircuitName, circuits);
+        return new CircProject(attributes, mainCircuitName, libraries, circuits);
     }
 
     private static CircProject.Circuit parseCircuit(XmlPullParser parser)

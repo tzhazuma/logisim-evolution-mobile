@@ -22,13 +22,24 @@ public final class CircProject {
     public record Point(int x, int y) {
     }
 
+    /** A library declaration from the {@code <lib>} element. */
+    public record Library(String desc, String name) {
+    }
+
     private final Map<String, String> attributes;
     private final String mainCircuitName;
+    private final List<Library> libraries;
     private final List<Circuit> circuits;
 
     CircProject(Map<String, String> attributes, String mainCircuitName, List<Circuit> circuits) {
+        this(attributes, mainCircuitName, List.of(), circuits);
+    }
+
+    CircProject(Map<String, String> attributes, String mainCircuitName,
+            List<Library> libraries, List<Circuit> circuits) {
         this.attributes = copyAttributes(attributes);
         this.mainCircuitName = mainCircuitName;
+        this.libraries = copyList(libraries, "libraries");
         this.circuits = copyList(circuits, "circuits");
     }
 
@@ -40,6 +51,10 @@ public final class CircProject {
     /** Contents of {@code <main name="..."/>}, or {@code null} when absent. */
     public String mainCircuitName() {
         return mainCircuitName;
+    }
+
+    public List<Library> libraries() {
+        return libraries;
     }
 
     public List<Circuit> circuits() {
