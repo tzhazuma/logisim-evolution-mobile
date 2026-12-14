@@ -45,7 +45,7 @@ public final class CircFileStore {
             while ((read = input.read(chunk)) != -1) {
                 buffer.write(chunk, 0, read);
             }
-            var text = buffer.toString(StandardCharsets.UTF_8);
+            var text = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
             if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
                 text = text.substring(1);
             }
