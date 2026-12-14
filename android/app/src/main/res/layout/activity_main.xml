@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas_bg"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/status_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="10dp"
+        android:text="@string/status_initial"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+
+    <com.logisim.evolution.mobile.CircuitView
+        android:id="@+id/circuit_view"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/hint_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="7dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="7dp"
+        android:text="@string/hint_select"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_panel"
+        android:orientation="vertical"
+        android:paddingTop="6dp"
+        android:paddingBottom="8dp">
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp">
+
+                <TextView
+                    style="@style/Text.LogisimMobile.RowLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_mode_row" />
+
+                <Button
+                    android:id="@+id/btn_select"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_select" />
+
+                <Button
+                    android:id="@+id/btn_wire"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_wire" />
+
+                <Button
+                    android:id="@+id/btn_delete"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_delete" />
+
+                <Button
+                    android:id="@+id/btn_fit"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_fit" />
+
+                <Button
+                    android:id="@+id/btn_clear"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_clear" />
+
+                <Button
+                    android:id="@+id/btn_reset"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_reset" />
+
+                <Button
+                    android:id="@+id/btn_save"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_save" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp">
+
+                <TextView
+                    style="@style/Text.LogisimMobile.RowLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_add_row" />
+
+                <Button
+                    android:id="@+id/btn_add_input"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="输入" />
+
+                <Button
+                    android:id="@+id/btn_add_output"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="输出" />
+
+                <Button
+                    android:id="@+id/btn_add_and"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="与" />
+
+                <Button
+                    android:id="@+id/btn_add_or"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="或" />
+
+                <Button
+                    android:id="@+id/btn_add_xor"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="异或" />
+
+                <Button
+                    android:id="@+id/btn_add_not"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="非" />
+
+                <Button
+                    android:id="@+id/btn_add_nand"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="与非" />
+
+                <Button
+                    android:id="@+id/btn_add_nor"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="或非" />
+            </LinearLayout>
+        </HorizontalScrollView>
+    </LinearLayout>
+
+</LinearLayout>

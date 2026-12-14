@@ -1,0 +1,21 @@
+{
+  "format": "logisim-mobile",
+  "version": 1,
+  "name": "Half Adder",
+  "components": [
+    { "id": "a", "type": "input", "label": "A", "x": 80, "y": 120, "value": false },
+    { "id": "b", "type": "input", "label": "B", "x": 80, "y": 280, "value": false },
+    { "id": "xor", "type": "xor", "label": "SUM", "x": 360, "y": 100 },
+    { "id": "and", "type": "and", "label": "CARRY", "x": 360, "y": 280 },
+    { "id": "sum", "type": "output", "label": "S", "x": 620, "y": 120 },
+    { "id": "carry", "type": "output", "label": "C", "x": 620, "y": 300 }
+  ],
+  "connections": [
+    { "from": "a", "to": "xor", "input": 0 },
+    { "from": "b", "to": "xor", "input": 1 },
+    { "from": "a", "to": "and", "input": 0 },
+    { "from": "b", "to": "and", "input": 1 },
+    { "from": "xor", "to": "sum", "input": 0 },
+    { "from": "and", "to": "carry", "input": 0 }
+  ]
+}

@@ -1,0 +1,182 @@
+package com.logisim.evolution.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class MainActivity extends Activity implements CircuitView.Listener {
+
+    private CircuitStore store;
+    private CircuitView circuitView;
+    private TextView statusText;
+    private TextView hintText;
+
+    private Button selectButton;
+    private Button wireButton;
+    private Button deleteButton;
+    private Button[] addButtons;
+    private final ComponentType[] addTypes = {
+            ComponentType.INPUT,
+            ComponentType.OUTPUT,
+            ComponentType.AND,
+            ComponentType.OR,
+            ComponentType.XOR,
+            ComponentType.NOT,
+            ComponentType.NAND,
+            ComponentType.NOR
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        store = new CircuitStore(this);
+        circuitView = findViewById(R.id.circuit_view);
+        statusText = findViewById(R.id.status_text);
+        hintText = findViewById(R.id.hint_text);
+
+        setupButtons();
+        circuitView.setListener(this);
+
+        Circuit circuit = store.load();
+        if (circuit == null) {
+            circuit = CircuitStore.loadDefault(this);
+        }
+        circuitView.setCircuit(circuit);
+        updateModeButtons(CircuitView.Mode.SELECT, null);
+        hintText.setText(R.string.hint_select);
+    }
+
+    private void setupButtons() {
+        selectButton = findViewById(R.id.btn_select);
+        wireButton = findViewById(R.id.btn_wire);
+        deleteButton = findViewById(R.id.btn_delete);
+
+        selectButton.setOnClickListener(view -> circuitView.setMode(CircuitView.Mode.SELECT));
+        wireButton.setOnClickListener(view -> circuitView.setMode(CircuitView.Mode.WIRE));
+        deleteButton.setOnClickListener(view -> circuitView.setMode(CircuitView.Mode.DELETE));
+
+        findViewById(R.id.btn_fit).setOnClickListener(view -> circuitView.fitToContent());
+        findViewById(R.id.btn_clear).setOnClickListener(view -> confirmClear());
+        findViewById(R.id.btn_reset).setOnClickListener(view -> confirmReset());
+        findViewById(R.id.btn_save).setOnClickListener(view -> saveCircuit(true));
+
+        int[] ids = {
+                R.id.btn_add_input,
+                R.id.btn_add_output,
+                R.id.btn_add_and,
+                R.id.btn_add_or,
+                R.id.btn_add_xor,
+                R.id.btn_add_not,
+                R.id.btn_add_nand,
+                R.id.btn_add_nor
+        };
+        addButtons = new Button[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            final ComponentType type = addTypes[i];
+            addButtons[i] = findViewById(ids[i]);
+            addButtons[i].setOnClickListener(view -> circuitView.setAddType(type));
+        }
+    }
+
+    private void confirmClear() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_clear_title)
+                .setMessage(R.string.dialog_clear_message)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
+                    Circuit circuit = circuitView.getCircuit();
+                    if (circuit == null) {
+                        return;
+                    }
+                    circuit.clear();
+                    circuit.name = "未命名电路";
+                    circuitView.setCircuit(circuit);
+                    circuitView.setMode(CircuitView.Mode.SELECT);
+                    Toast.makeText(this, R.string.toast_circuit_cleared, Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void confirmReset() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_reset_title)
+                .setMessage(R.string.dialog_reset_message)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
+                    Circuit circuit = CircuitStore.loadDefault(this);
+                    circuitView.setCircuit(circuit);
+                    circuitView.setMode(CircuitView.Mode.SELECT);
+                    store.save(circuit);
+                    Toast.makeText(this, R.string.toast_loaded_default, Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void saveCircuit(boolean showToast) {
+        Circuit circuit = circuitView.getCircuit();
+        if (circuit == null) {
+            return;
+        }
+        boolean saved = store.save(circuit);
+        if (showToast) {
+            Toast.makeText(this, saved ? R.string.toast_saved : R.string.toast_save_failed,
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveCircuit(false);
+    }
+
+    @Override
+    public void onCircuitUpdated(Circuit circuit, CircuitSimulator.Result result) {
+        String text = getString(R.string.status_format,
+                circuit.name,
+                circuit.components.size(),
+                circuit.connections.size(),
+                result.iterations);
+        if (result.oscillating) {
+            text += getString(R.string.status_oscillating);
+        }
+        statusText.setText(text);
+    }
+
+    @Override
+    public void onEditingStateChanged(CircuitView.Mode mode, ComponentType addType) {
+        updateModeButtons(mode, addType);
+        if (addType != null) {
+            hintText.setText(getString(R.string.hint_add, addType.displayName()));
+        } else if (mode == CircuitView.Mode.WIRE) {
+            hintText.setText(R.string.hint_wire);
+        } else if (mode == CircuitView.Mode.DELETE) {
+            hintText.setText(R.string.hint_delete);
+        } else {
+            hintText.setText(R.string.hint_select);
+        }
+    }
+
+    private void updateModeButtons(CircuitView.Mode mode, ComponentType addType) {
+        setActive(selectButton, addType == null && mode == CircuitView.Mode.SELECT);
+        setActive(wireButton, addType == null && mode == CircuitView.Mode.WIRE);
+        setActive(deleteButton, addType == null && mode == CircuitView.Mode.DELETE);
+        for (int i = 0; i < addButtons.length; i++) {
+            setActive(addButtons[i], addType == addTypes[i]);
+        }
+    }
+
+    private void setActive(Button button, boolean active) {
+        if (button == null) {
+            return;
+        }
+        button.setBackgroundResource(active
+                ? R.drawable.bg_button_active : R.drawable.bg_button);
+        button.setTextColor(active ? 0xFFFFFFFF : 0xFFE2E8F0);
+    }
+}

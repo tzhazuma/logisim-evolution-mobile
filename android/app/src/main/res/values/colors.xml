@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="canvas_bg">#FF0F172A</color>
+    <color name="panel_dark">#FF0B1220</color>
+    <color name="panel">#FF111C31</color>
+    <color name="panel_stroke">#FF24344D</color>
+    <color name="accent">#FF38BDF8</color>
+    <color name="text_primary">#FFE2E8F0</color>
+    <color name="text_secondary">#FF94A3B8</color>
+    <color name="signal_one">#FF22C55E</color>
+    <color name="signal_zero">#FF64748B</color>
+    <color name="signal_x">#FFF59E0B</color>
+    <color name="signal_e">#FFEF4444</color>
+</resources>

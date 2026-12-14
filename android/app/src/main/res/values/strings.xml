@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Logisim 移动版</string>
+
+    <string name="status_initial">正在载入电路…</string>
+    <string name="hint_select">选择模式：点击输入切换 0/1，拖动组件移动，拖动画布平移，双指缩放</string>
+    <string name="hint_wire">连线模式：先点来源组件，再点目标组件的输入端口</string>
+    <string name="hint_delete">删除模式：点击组件删除整个组件，点击连线删除该连线</string>
+    <string name="hint_add">添加模式：点击画布空白处放置「%1$s」</string>
+
+    <string name="btn_select">选择</string>
+    <string name="btn_wire">连线</string>
+    <string name="btn_delete">删除</string>
+    <string name="btn_clear">清空</string>
+    <string name="btn_reset">重置示例</string>
+    <string name="btn_save">保存</string>
+    <string name="btn_fit">适应画布</string>
+
+    <string name="label_add_row">添加组件</string>
+    <string name="label_mode_row">工具</string>
+
+    <string name="dialog_clear_title">清空电路</string>
+    <string name="dialog_clear_message">将删除画布上的所有组件与连线，确定继续吗？</string>
+    <string name="dialog_reset_title">重置为半加器</string>
+    <string name="dialog_reset_message">当前电路将被半加器示例替换，确定继续吗？</string>
+    <string name="dialog_confirm">确定</string>
+    <string name="dialog_cancel">取消</string>
+
+    <string name="toast_saved">电路已保存</string>
+    <string name="toast_save_failed">保存失败</string>
+    <string name="toast_loaded_default">已载入半加器示例</string>
+    <string name="toast_circuit_cleared">电路已清空</string>
+    <string name="toast_need_target">请先选择一根连线的来源组件</string>
+    <string name="toast_input_no_input">输入组件没有输入端口</string>
+    <string name="toast_no_self_wire">不能把组件连接到自身</string>
+    <string name="toast_duplicate_wire">这条连线已存在</string>
+    <string name="toast_port_busy">该输入端口已有连线，多驱动可能产生冲突 E</string>
+    <string name="toast_wire_created">已连接</string>
+    <string name="toast_wire_source">已选择「%1$s」，请点击目标输入端口</string>
+    <string name="toast_cancel_wire">已取消连线</string>
+    <string name="toast_oscillating">检测到振荡：电路状态无法稳定</string>
+
+    <string name="status_format">%1$s · %2$d 个组件 · %3$d 条连线 · 迭代 %4$d 次</string>
+    <string name="status_oscillating"> · 检测到振荡</string>
+</resources>

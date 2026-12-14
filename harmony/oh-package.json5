@@ -1,0 +1,8 @@
+{
+  "name": "logisim-evolution-mobile",
+  "version": "0.1.0",
+  "modelVersion": "26.0.0",
+  "description": "Logisim Evolution Mobile (HarmonyOS native port)",
+  "dependencies": {},
+  "devDependencies": {}
+}
