@@ -774,7 +774,7 @@ public class CircuitView extends View {
             float length = measure.getLength();
             float[] position = new float[2];
             for (float distance = 0f; distance <= length; distance += 8f) {
-                measure.getPosition(distance, position);
+                measure.getPosTan(distance, position, null);
                 float dx = position[0] - x;
                 float dy = position[1] - y;
                 if (dx * dx + dy * dy <= WIRE_HIT_DISTANCE * WIRE_HIT_DISTANCE) {

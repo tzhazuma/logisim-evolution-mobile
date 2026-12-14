@@ -30,3 +30,6 @@ harmony/.signing/
 
 # Logs
 *.log
+
+# Temporary local verification
+**/.manual-check/
