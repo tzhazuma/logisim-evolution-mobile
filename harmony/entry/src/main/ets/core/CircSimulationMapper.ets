@@ -12,19 +12,20 @@
  *
  * Supported components:
  *   Wiring    Pin, Probe, Power, Ground, Constant
- *   Gates     NOT Gate, AND Gate, OR Gate, XOR Gate, NAND Gate, NOR Gate
+ *   Gates     NOT Gate, Buffer, AND/OR/XOR/NAND/NOR/XNOR Gate, Odd/Even
+ *             Parity, Controlled Buffer, Controlled Inverter
  *   Plexers   Multiplexer, Demultiplexer, Decoder
  *   Arith     Adder, Subtractor
  * Unknown component names and unsupported configurations throw Error with the
  * component index/name/location.
  */
 
-import { ComponentNode, Evaluator, Port } from './ComponentNode';
+import { ComponentNode, Evaluator, MIN_DELAY, Port } from './ComponentNode';
 import { CircProject, pointKey } from './CircProject';
 import type { CircCircuit, CircComponent, CircPoint, CircWire } from './CircProject';
 import { Endpoint, Net } from './Net';
 import type { Point } from './Net';
-import { StandardComponents } from './StandardComponents';
+import { PullMode, StandardComponents } from './StandardComponents';
 import { MAX_WIDTH, Sig, Value } from './Value';
 import type { SimulationResult } from './Simulator';
 
@@ -710,6 +711,15 @@ export class CircuitSimulationMapper {
       name === 'NAND Gate' || name === 'NOR Gate') {
       return CircuitSimulationMapper.mapGate(component, index);
     }
+    if (name === 'XNOR Gate' || name === 'Odd Parity' || name === 'Even Parity') {
+      return CircuitSimulationMapper.mapParityGate(component, index);
+    }
+    if (name === 'Buffer') {
+      return CircuitSimulationMapper.mapBuffer(component, index);
+    }
+    if (name === 'Controlled Buffer' || name === 'Controlled Inverter') {
+      return CircuitSimulationMapper.mapControlledBuffer(component, index);
+    }
     if (name === 'Multiplexer') {
       return CircuitSimulationMapper.mapMux(component, index);
     }
@@ -987,6 +997,161 @@ export class CircuitSimulationMapper {
         dy: off.y
       };
     }
+    return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapParityGate(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const name: string = component.name;
+    const isXnor: boolean = name === 'XNOR Gate';
+    const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const size: number = CircuitSimulationMapper.readGateSize(component, ctx);
+    const inputs: number = CircuitSimulationMapper.readGateInputs(component, ctx);
+    const allowed: string[] = isXnor ?
+      ['width', 'facing', 'size', 'inputs', 'label', 'labelFont', 'out', 'xor'] :
+      ['width', 'facing', 'size', 'inputs', 'label', 'labelFont', 'out'];
+    CircuitSimulationMapper.checkAllowedAttributes(component, allowed, inputs, ctx);
+    const pull: PullMode = CircuitSimulationMapper.readGateOutput(component, ctx);
+    let oddParity: boolean = false;
+    if (isXnor) {
+      const xorRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'xor');
+      if (xorRaw !== undefined) {
+        const xorValue: string = xorRaw.trim().toLowerCase();
+        if (xorValue !== '1' && xorValue !== 'odd') {
+          throw new Error(ctx + ': invalid XOR behavior "' + xorRaw + '"');
+        }
+        oddParity = xorValue === 'odd';
+      }
+    }
+
+    let node: ComponentNode;
+    if (isXnor) {
+      node = StandardComponents.xnor(id, width, inputs, oddParity, MIN_DELAY, pull);
+    } else if (name === 'Odd Parity') {
+      node = StandardComponents.oddParity(id, width, inputs, MIN_DELAY, pull);
+    } else {
+      node = StandardComponents.evenParity(id, width, inputs, MIN_DELAY, pull);
+    }
+
+    const bonusWidth: number = isXnor ? 10 : 0;
+    const negateOutput: boolean = isXnor;
+    const ports: PortDef[] = new Array<PortDef>(inputs + 1);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: true,
+      nodeIndex: 0,
+      width: width,
+      dx: 0,
+      dy: 0
+    };
+    for (let i: number = 0; i < inputs; i++) {
+      const off: CircPoint = CircuitSimulationMapper.gateInputOffset(
+        inputs, i, size, facing, bonusWidth, negateOutput);
+      ports[i + 1] = {
+        upstreamIndex: i + 1,
+        isOutput: false,
+        nodeIndex: i,
+        width: width,
+        dx: off.x,
+        dy: off.y
+      };
+    }
+    return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapBuffer(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    CircuitSimulationMapper.checkAllowedAttributes(component,
+      ['width', 'facing', 'label', 'labelFont', 'out'], 0, ctx);
+    const pull: PullMode = CircuitSimulationMapper.readGateOutput(component, ctx);
+    const node: ComponentNode = StandardComponents.buffer(id, width, MIN_DELAY, pull);
+    const input: CircPoint = CircuitSimulationMapper.translateFacing(0, 0, facing, -20, 0);
+    const ports: PortDef[] = new Array<PortDef>(2);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: true,
+      nodeIndex: 0,
+      width: width,
+      dx: 0,
+      dy: 0
+    };
+    ports[1] = {
+      upstreamIndex: 1,
+      isOutput: false,
+      nodeIndex: 0,
+      width: width,
+      dx: input.x,
+      dy: input.y
+    };
+    return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapControlledBuffer(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const name: string = component.name;
+    const isInverter: boolean = name === 'Controlled Inverter';
+    const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const controlRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'control');
+    let control: string = 'right';
+    if (controlRaw !== undefined) {
+      control = controlRaw.trim().toLowerCase();
+      if (control !== 'right' && control !== 'left') {
+        throw new Error(ctx + ': invalid control option "' + controlRaw + '"');
+      }
+    }
+    let size: number = 30;
+    if (isInverter) {
+      size = CircuitSimulationMapper.readNotSize(component, ctx);
+    }
+    const allowed: string[] = isInverter ?
+      ['width', 'facing', 'size', 'control', 'label', 'labelFont'] :
+      ['width', 'facing', 'control', 'label', 'labelFont'];
+    CircuitSimulationMapper.checkAllowedAttributes(component, allowed, 0, ctx);
+
+    const bodyWidth: number = isInverter && size !== 20 ? 30 : 20;
+    const d: number = bodyWidth - 20;
+    const dataOff: CircPoint = CircuitSimulationMapper.translateFacing(
+      0, 0, facing, -(20 + d), 0);
+    const rightOffset: number = control === 'left' ? 10 : -10;
+    const controlOff: CircPoint = CircuitSimulationMapper.translateFacing(
+      0, 0, facing, -(10 + d), -rightOffset);
+
+    const node: ComponentNode = StandardComponents.controlledBuffer(id, width, isInverter);
+    const ports: PortDef[] = new Array<PortDef>(3);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: true,
+      nodeIndex: 0,
+      width: width,
+      dx: 0,
+      dy: 0
+    };
+    ports[1] = {
+      upstreamIndex: 1,
+      isOutput: false,
+      nodeIndex: 0,
+      width: width,
+      dx: dataOff.x,
+      dy: dataOff.y
+    };
+    ports[2] = {
+      upstreamIndex: 2,
+      isOutput: false,
+      nodeIndex: 1,
+      width: 1,
+      dx: controlOff.x,
+      dy: controlOff.y
+    };
     return { node: node, ports: ports, label: label, pin: null, probe: null };
   }
 
@@ -1341,6 +1506,61 @@ export class CircuitSimulationMapper {
     ports[3] = { upstreamIndex: 3, isOutput: false, nodeIndex: 2, width: 1, dx: -20, dy: -20 };
     ports[4] = { upstreamIndex: 4, isOutput: true, nodeIndex: 1, width: 1, dx: -20, dy: 20 };
     return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static readGateInputs(component: CircComponent, ctx: string): number {
+    const inputsRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'inputs');
+    if (inputsRaw === undefined) {
+      return 2;
+    }
+    const inputs: number = CircuitSimulationMapper.parseInt(inputsRaw, ctx + ' inputs');
+    if (inputs < 2 || inputs > MAX_GATE_INPUTS) {
+      throw new Error(ctx + ': gate inputs must be in 2..' + MAX_GATE_INPUTS);
+    }
+    return inputs;
+  }
+
+  private static readGateOutput(component: CircComponent, ctx: string): PullMode {
+    const raw: string | undefined = CircuitSimulationMapper.readAttr(component, 'out');
+    if (raw === undefined) {
+      return PullMode.NORMAL;
+    }
+    const value: string = raw.trim().toLowerCase();
+    if (value === '01') {
+      return PullMode.NORMAL;
+    }
+    if (value === '0z') {
+      return PullMode.ZERO_Z;
+    }
+    if (value === 'z1') {
+      return PullMode.Z_ONE;
+    }
+    throw new Error(ctx + ': invalid gate output mode "' + raw + '"');
+  }
+
+  private static checkAllowedAttributes(component: CircComponent, allowed: string[],
+    negateInputs: number, ctx: string): void {
+    const keys: string[] = Object.keys(component.attributes);
+    for (let k: number = 0; k < keys.length; k++) {
+      const key: string = keys[k];
+      if (allowed.indexOf(key) >= 0) {
+        continue;
+      }
+      const match: RegExpExecArray | null = /^negate(\d+)$/.exec(key);
+      if (match !== null && negateInputs > 0) {
+        const index: number = Number(match[1]);
+        if (!Number.isSafeInteger(index) || index < 0 || index >= negateInputs) {
+          throw new Error(ctx + ': invalid negated input attribute "' + key + '"');
+        }
+        const value: string | undefined = component.attributes[key];
+        if (value !== undefined &&
+          CircuitSimulationMapper.parseBool(value, ctx + ' ' + key)) {
+          throw new Error(ctx + ': inverted gate input "' + key + '" is not supported');
+        }
+        continue;
+      }
+      throw new Error(ctx + ': unknown attribute "' + key + '"');
+    }
   }
 
   /* ---------------------------------------------------------------- */

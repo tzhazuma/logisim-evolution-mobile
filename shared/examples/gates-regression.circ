@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="3.8.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <lib desc="#Gates" name="1"/>
+  <main name="Gates"/>
+  <circuit name="Gates">
+    <a name="circuit" val="Gates"/>
+    <comp lib="0" loc="(100,100)" name="Pin"><a name="label" val="A"/></comp>
+    <comp lib="0" loc="(100,200)" name="Pin"><a name="label" val="B"/></comp>
+    <comp lib="1" loc="(500,100)" name="XNOR Gate">
+      <a name="size" val="50"/><a name="inputs" val="2"/><a name="width" val="1"/>
+    </comp>
+    <comp lib="1" loc="(500,200)" name="Odd Parity">
+      <a name="size" val="50"/><a name="inputs" val="2"/><a name="width" val="1"/>
+    </comp>
+    <comp lib="1" loc="(500,300)" name="Even Parity">
+      <a name="size" val="50"/><a name="inputs" val="2"/><a name="width" val="1"/>
+    </comp>
+    <comp lib="1" loc="(500,400)" name="Buffer"><a name="width" val="1"/></comp>
+    <comp lib="1" loc="(500,500)" name="Controlled Buffer">
+      <a name="control" val="right"/><a name="width" val="1"/>
+    </comp>
+    <comp lib="1" loc="(500,600)" name="Controlled Inverter">
+      <a name="control" val="right"/><a name="size" val="30"/><a name="width" val="1"/>
+    </comp>
+    <comp lib="0" loc="(700,100)" name="Pin"><a name="facing" val="west"/><a name="label" val="XNOR"/><a name="output" val="true"/></comp>
+    <comp lib="0" loc="(700,200)" name="Pin"><a name="facing" val="west"/><a name="label" val="O"/><a name="output" val="true"/></comp>
+    <comp lib="0" loc="(700,300)" name="Pin"><a name="facing" val="west"/><a name="label" val="E"/><a name="output" val="true"/></comp>
+    <comp lib="0" loc="(700,400)" name="Pin"><a name="facing" val="west"/><a name="label" val="BUF"/><a name="output" val="true"/></comp>
+    <comp lib="0" loc="(700,500)" name="Pin"><a name="facing" val="west"/><a name="label" val="CB"/><a name="output" val="true"/></comp>
+    <comp lib="0" loc="(700,600)" name="Pin"><a name="facing" val="west"/><a name="label" val="CI"/><a name="output" val="true"/></comp>
+
+    <wire from="(100,100)" to="(480,100)"/>
+    <wire from="(480,80)" to="(480,280)"/>
+    <wire from="(430,80)" to="(480,80)"/>
+    <wire from="(450,180)" to="(480,180)"/>
+    <wire from="(450,280)" to="(480,280)"/>
+
+    <wire from="(100,200)" to="(420,200)"/>
+    <wire from="(420,120)" to="(420,610)"/>
+    <wire from="(420,120)" to="(430,120)"/>
+    <wire from="(420,220)" to="(450,220)"/>
+    <wire from="(420,320)" to="(450,320)"/>
+
+    <wire from="(420,400)" to="(480,400)"/>
+    <wire from="(420,510)" to="(490,510)"/>
+    <wire from="(420,500)" to="(480,500)"/>
+    <wire from="(420,610)" to="(480,610)"/>
+    <wire from="(420,600)" to="(470,600)"/>
+
+    <wire from="(500,100)" to="(700,100)"/>
+    <wire from="(500,200)" to="(700,200)"/>
+    <wire from="(500,300)" to="(700,300)"/>
+    <wire from="(500,400)" to="(700,400)"/>
+    <wire from="(500,500)" to="(700,500)"/>
+    <wire from="(500,600)" to="(700,600)"/>
+  </circuit>
+</project>

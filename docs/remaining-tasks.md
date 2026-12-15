@@ -46,7 +46,7 @@
 - [ ] Counter、Up/Down Counter、Shift Register、Register
 - [ ] RAM、ROM、Dual RAM、地址/数据位宽和 HEX 内容
 - [ ] Clock 器件接入真实编辑器和传播器
-- [ ] 可控缓冲/反相器、三态与多驱动冲突
+- [x] 可控缓冲/反相器、三态与多驱动冲突
 - [ ] 可配置门输入数、负输入、门尺寸、朝向和位宽
 - [ ] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
 - [ ] Arithmetic 全部变体：Adder/Subtractor/Multiplier/Divider/Negator/Comparator/BitAdder/BitFinder/Shift

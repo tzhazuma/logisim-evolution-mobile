@@ -60,10 +60,12 @@ import java.util.TreeSet;
  * MappingResult#setPin(String, Value)} or {@link MappingResult#setPinBit(String, int, boolean)}.
  *
  * <p>Supported components: Wiring {@code Pin}, {@code Probe}, {@code Power}, {@code Ground},
- * {@code Constant}; Gates {@code NOT Gate}, {@code AND Gate}, {@code OR Gate}, {@code XOR Gate},
- * {@code NAND Gate}, {@code NOR Gate}; Plexers {@code Multiplexer}, {@code Demultiplexer}, {@code
- * Decoder}; Arithmetic {@code Adder}, {@code Subtractor}. Any other component, unsupported
- * attribute or unsupported variant throws {@link MappingException} instead of being ignored.
+ * {@code Constant}; Gates {@code NOT Gate}, {@code Buffer}, {@code AND Gate}, {@code OR Gate},
+ * {@code XOR Gate}, {@code XNOR Gate}, {@code NAND Gate}, {@code NOR Gate}, {@code Odd Parity},
+ * {@code Even Parity}, {@code Controlled Buffer}, {@code Controlled Inverter}; Plexers {@code
+ * Multiplexer}, {@code Demultiplexer}, {@code Decoder}; Arithmetic {@code Adder}, {@code
+ * Subtractor}. Any other component, unsupported attribute or unsupported variant throws {@link
+ * MappingException} instead of being ignored.
  */
 public final class CircSimulationMapper {
 
@@ -93,8 +95,14 @@ public final class CircSimulationMapper {
         AND,
         OR,
         XOR,
+        XNOR,
         NAND,
         NOR,
+        ODD_PARITY,
+        EVEN_PARITY,
+        BUFFER,
+        CONTROLLED_BUFFER,
+        CONTROLLED_INVERTER,
         MUX,
         DEMUX,
         DECODER,
@@ -565,8 +573,14 @@ public final class CircSimulationMapper {
                     case "AND Gate" -> mapGate(context, id, component, Kind.AND);
                     case "OR Gate" -> mapGate(context, id, component, Kind.OR);
                     case "XOR Gate" -> mapGate(context, id, component, Kind.XOR);
+                    case "XNOR Gate" -> mapXnor(context, id, component);
                     case "NAND Gate" -> mapGate(context, id, component, Kind.NAND);
                     case "NOR Gate" -> mapGate(context, id, component, Kind.NOR);
+                    case "Odd Parity" -> mapParity(context, id, component, false);
+                    case "Even Parity" -> mapParity(context, id, component, true);
+                    case "Buffer" -> mapBuffer(context, id, component);
+                    case "Controlled Buffer" -> mapControlledBuffer(context, id, component, false);
+                    case "Controlled Inverter" -> mapControlledBuffer(context, id, component, true);
                     default -> throw unsupported(context, component, lib);
                 }
             }
@@ -908,6 +922,219 @@ public final class CircSimulationMapper {
             }
             return Map.of("out", result);
         });
+    }
+
+    private static void mapXnor(BuildContext context, String id, CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            if (key.matches("negate\\d+")) {
+                if (parseBoolean(attrs.get(key), key, component, context)) {
+                    throw new MappingException("Unsupported negated gate input '" + key
+                            + "' on " + component.name() + " at " + component.location()
+                            + " in circuit '" + context.circuit.name() + "'");
+                }
+                continue;
+            }
+            switch (key) {
+                case "facing", "width", "size", "inputs", "out", "label", "labelfont", "xor" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        final var facing = parseFacing(attrs.get("facing"), "east", component, context);
+        final var width = parseWidth(attrs.get("width"), 1, component, context);
+        final var inputs = parseInt(attrs.get("inputs"), 2, 2, 64, "inputs", component, context);
+        final var size = parseSize(attrs.get("size"), 50, new int[] {30, 50, 70},
+                new String[] {"narrow", "normal", "wide"}, component, context);
+        final var outputMode = parseOutputMode(attrs.get("out"), component, context);
+        final var xorMode = attrs.getOrDefault("xor", "1").toLowerCase(Locale.ROOT);
+        final boolean oddMode;
+        if (xorMode.equals("odd")) {
+            oddMode = true;
+        } else if (xorMode.equals("1")) {
+            oddMode = false;
+        } else {
+            throw new MappingException("Invalid XOR behavior '" + xorMode + "' at "
+                    + component.location() + " in circuit '" + context.circuit.name() + "'");
+        }
+        final int axisLength = size + 10 + 10;
+        var node = StandardComponents.xnor(id, width, inputs, oddMode);
+        node = applyOutputMode(node, outputMode);
+        addComponent(context, node, new ComponentInfo(id, Kind.XNOR,
+                attrs.getOrDefault("label", ""), "Gates", component.name(),
+                component.x(), component.y()));
+        addPort(context, id, "out", false, component.x(), component.y(), width, 0);
+        for (var i = 0; i < inputs; i++) {
+            final var offset = gateInputOffset(facing, inputs, size, axisLength, i);
+            addPort(context, id, "in" + i, true, component.x() + offset[0],
+                    component.y() + offset[1], width, i);
+        }
+    }
+
+    private static void mapParity(BuildContext context, String id,
+            CircProject.Component component, boolean even) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            if (key.matches("negate\\d+")) {
+                if (parseBoolean(attrs.get(key), key, component, context)) {
+                    throw new MappingException("Unsupported negated gate input '" + key
+                            + "' on " + component.name() + " at " + component.location()
+                            + " in circuit '" + context.circuit.name() + "'");
+                }
+                continue;
+            }
+            switch (key) {
+                case "facing", "width", "size", "inputs", "out", "label", "labelfont" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        final var facing = parseFacing(attrs.get("facing"), "east", component, context);
+        final var width = parseWidth(attrs.get("width"), 1, component, context);
+        final var inputs = parseInt(attrs.get("inputs"), 2, 2, 64, "inputs", component, context);
+        final var size = parseSize(attrs.get("size"), 50, new int[] {30, 50, 70},
+                new String[] {"narrow", "normal", "wide"}, component, context);
+        final var outputMode = parseOutputMode(attrs.get("out"), component, context);
+        final int axisLength = size;
+        var node = even
+                ? StandardComponents.evenParity(id, width, inputs)
+                : StandardComponents.oddParity(id, width, inputs);
+        node = applyOutputMode(node, outputMode);
+        addComponent(context, node, new ComponentInfo(id,
+                even ? Kind.EVEN_PARITY : Kind.ODD_PARITY,
+                attrs.getOrDefault("label", ""), "Gates", component.name(),
+                component.x(), component.y()));
+        addPort(context, id, "out", false, component.x(), component.y(), width, 0);
+        for (var i = 0; i < inputs; i++) {
+            final var offset = gateInputOffset(facing, inputs, size, axisLength, i);
+            addPort(context, id, "in" + i, true, component.x() + offset[0],
+                    component.y() + offset[1], width, i);
+        }
+    }
+
+    private static void mapBuffer(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            switch (key) {
+                case "facing", "width", "out", "label", "labelfont" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        final var facing = parseFacing(attrs.get("facing"), "east", component, context);
+        final var width = parseWidth(attrs.get("width"), 1, component, context);
+        final var outputMode = parseOutputMode(attrs.get("out"), component, context);
+        final var node = applyOutputMode(StandardComponents.buffer(id, width), outputMode);
+        addComponent(context, node, new ComponentInfo(id, Kind.BUFFER,
+                attrs.getOrDefault("label", ""), "Gates", component.name(),
+                component.x(), component.y()));
+        addPort(context, id, "out", false, component.x(), component.y(), width, 0);
+        final var inputOffset = translate(facing, 0, 0, -20);
+        addPort(context, id, "in", true, component.x() + inputOffset[0],
+                component.y() + inputOffset[1], width, 0);
+    }
+
+    private static void mapControlledBuffer(BuildContext context, String id,
+            CircProject.Component component, boolean inverter) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            switch (key) {
+                case "facing", "width", "control", "label", "labelfont" -> {
+                }
+                case "size" -> {
+                    if (!inverter) {
+                        throw unknownAttribute(context, component, key);
+                    }
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        final var facing = parseFacing(attrs.get("facing"), "east", component, context);
+        final var width = parseWidth(attrs.get("width"), 1, component, context);
+        final var controlRaw = attrs.get("control");
+        final boolean leftHanded;
+        if (controlRaw == null || controlRaw.trim().toLowerCase(Locale.ROOT).equals("right")) {
+            leftHanded = false;
+        } else if (controlRaw.trim().toLowerCase(Locale.ROOT).equals("left")) {
+            leftHanded = true;
+        } else {
+            throw new MappingException("Invalid control side '" + controlRaw + "' on '"
+                    + component.name() + "' at " + component.location() + " in circuit '"
+                    + context.circuit.name() + "'");
+        }
+        final int size = inverter
+                ? parseSize(attrs.get("size"), 30, new int[] {20, 30},
+                        new String[] {"narrow", "wide"}, component, context)
+                : 20;
+        final int d = inverter && size != 20 ? 10 : 0;
+        final var reverse = reverseFacing(facing);
+        final var inputOffset = translate(reverse, 0, 0, 20 + d);
+        final var controlOffset = translate(reverse, 0, 0, 10 + d, leftHanded ? 10 : -10);
+        final var node = StandardComponents.controlledBuffer(id, width, inverter);
+        addComponent(context, node, new ComponentInfo(id,
+                inverter ? Kind.CONTROLLED_INVERTER : Kind.CONTROLLED_BUFFER,
+                attrs.getOrDefault("label", ""), "Gates", component.name(),
+                component.x(), component.y()));
+        addPort(context, id, "out", false, component.x(), component.y(), width, 0);
+        addPort(context, id, "in", true, component.x() + inputOffset[0],
+                component.y() + inputOffset[1], width, 0);
+        addPort(context, id, "control", true, component.x() + controlOffset[0],
+                component.y() + controlOffset[1], 1, 1);
+    }
+
+    private static Facing reverseFacing(Facing facing) {
+        return switch (facing) {
+            case EAST -> Facing.WEST;
+            case WEST -> Facing.EAST;
+            case NORTH -> Facing.SOUTH;
+            case SOUTH -> Facing.NORTH;
+        };
+    }
+
+    private static int parseOutputMode(String raw, CircProject.Component component,
+            BuildContext context) {
+        if (raw == null) {
+            return 0;
+        }
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "01" -> 0;
+            case "0z" -> 1;
+            case "z1" -> 2;
+            default -> throw new MappingException("Unsupported gate output mode '" + raw
+                    + "' on '" + component.name() + "' at " + component.location()
+                    + " in circuit '" + context.circuit.name() + "'");
+        };
+    }
+
+    private static ComponentNode applyOutputMode(ComponentNode node, int outputMode) {
+        if (outputMode == 0) {
+            return node;
+        }
+        return new ComponentNode(node.id(), node.inputs(), node.outputs(), inputs -> {
+            final var outputs = node.evaluate(inputs);
+            final var result = new LinkedHashMap<String, Value>(outputs);
+            if (result.containsKey("out")) {
+                result.put("out", pullOutput(result.get("out"), outputMode));
+            }
+            return result;
+        });
+    }
+
+    private static Value pullOutput(Value value, int outputMode) {
+        if (value == null || outputMode == 0) {
+            return value;
+        }
+        var result = value;
+        for (var i = 0; i < value.width(); i++) {
+            final var bit = value.get(i);
+            if (outputMode == 1 && bit == Value.Signal.TRUE) {
+                result = result.set(i, Value.Signal.UNKNOWN);
+            } else if (outputMode == 2 && bit == Value.Signal.FALSE) {
+                result = result.set(i, Value.Signal.UNKNOWN);
+            }
+        }
+        return result;
     }
 
     // Port offsets mirror AbstractGate.getInputOffset (and its getInputOffset axis rule:

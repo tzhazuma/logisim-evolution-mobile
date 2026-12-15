@@ -32,6 +32,19 @@ enum GateOp {
   NOR = 4
 }
 
+export enum PullMode {
+  NORMAL = 0,
+  ZERO_Z = 1,
+  Z_ONE = 2
+}
+
+enum ParityOp {
+  XNOR_ONE = 0,
+  XNOR_ODD = 1,
+  ODD = 2,
+  EVEN = 3
+}
+
 /** Smallest selector width used by a multiplexer or demultiplexer. */
 const MIN_SELECT_WIDTH: number = 1;
 
@@ -168,6 +181,121 @@ class ProbeEvaluator implements Evaluator {
       storeProbe(this.state, this.width, inputs[0]);
     }
     return new Array<Value>(0);
+  }
+}
+
+function pullOutput(value: Value, mode: PullMode): Value {
+  if (mode === PullMode.NORMAL) {
+    return value;
+  }
+  const width: number = value.width();
+  const bits: Sig[] = new Array<Sig>(width);
+  for (let i: number = 0; i < width; i++) {
+    const bit: Sig = sigOf(value.get(i));
+    if (mode === PullMode.ZERO_Z && bit === Sig.ONE) {
+      bits[i] = Sig.UNKNOWN;
+    } else if (mode === PullMode.Z_ONE && bit === Sig.ZERO) {
+      bits[i] = Sig.UNKNOWN;
+    } else {
+      bits[i] = bit;
+    }
+  }
+  return Value.create(bits);
+}
+
+function exactlyOne(inputs: Value[], width: number): Value {
+  const bits: Sig[] = new Array<Sig>(width);
+  for (let bit: number = 0; bit < width; bit++) {
+    let count: number = 0;
+    for (let i: number = 0; i < inputs.length; i++) {
+      const value: Value = inputs[i].get(bit);
+      if (value.equals(Value.TRUE)) {
+        count++;
+      } else if (!value.equals(Value.FALSE)) {
+        count = -1;
+        break;
+      }
+    }
+    bits[bit] = count < 0 ? Sig.ERROR : count === 1 ? Sig.ONE : Sig.ZERO;
+  }
+  return Value.create(bits);
+}
+
+function oddParityValue(inputs: Value[]): Value {
+  let result: Value = inputs[0];
+  for (let i: number = 1; i < inputs.length; i++) {
+    result = result.xor(inputs[i]);
+  }
+  return result;
+}
+
+class ParityEvaluator implements Evaluator {
+  private readonly op: ParityOp;
+  private readonly pull: PullMode;
+
+  constructor(op: ParityOp, pull: PullMode) {
+    this.op = op;
+    this.pull = pull;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const width: number = node.outputWidth(0);
+    const out: Value[] = new Array<Value>(1);
+    if (inputs.length === 0) {
+      out[0] = Value.error(width);
+      return out;
+    }
+    let result: Value;
+    if (this.op === ParityOp.XNOR_ONE) {
+      result = exactlyOne(inputs, width).not();
+    } else if (this.op === ParityOp.XNOR_ODD) {
+      result = oddParityValue(inputs).not();
+    } else if (this.op === ParityOp.ODD) {
+      result = oddParityValue(inputs);
+    } else {
+      result = oddParityValue(inputs).not();
+    }
+    out[0] = pullOutput(result, this.pull);
+    return out;
+  }
+}
+
+class BufferEvaluator implements Evaluator {
+  private readonly pull: PullMode;
+
+  constructor(pull: PullMode) {
+    this.pull = pull;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const width: number = node.outputWidth(0);
+    const out: Value[] = new Array<Value>(1);
+    const value: Value = inputs.length > 0 ? inputs[0] : Value.unknown(width);
+    out[0] = pullOutput(value, this.pull);
+    return out;
+  }
+}
+
+class ControlledBufferEvaluator implements Evaluator {
+  private readonly inverter: boolean;
+
+  constructor(inverter: boolean) {
+    this.inverter = inverter;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const width: number = node.outputWidth(0);
+    const out: Value[] = new Array<Value>(1);
+    const control: Value = inputs.length > 1 ? inputs[1] : Value.UNKNOWN;
+    if (control.equals(Value.TRUE)) {
+      const data: Value = inputs.length > 0 ? inputs[0] : Value.unknown(width);
+      out[0] = this.inverter ? data.not() : data;
+    } else if (control.equals(Value.ERROR)) {
+      out[0] = Value.error(width);
+    } else {
+      out[0] = Value.unknown(width);
+    }
+    return out;
   }
 }
 
@@ -394,6 +522,56 @@ export class StandardComponents {
     return StandardComponents.gate(id, width, inputCount, delay, GateOp.NOR);
   }
 
+  static xnor(id: string, width: number, inputCount: number = 2,
+    oddParity: boolean = false, delay: number = MIN_DELAY,
+    pull: PullMode = PullMode.NORMAL): ComponentNode {
+    return StandardComponents.parityGate(id, width, inputCount, delay,
+      oddParity ? ParityOp.XNOR_ODD : ParityOp.XNOR_ONE, pull);
+  }
+
+  static oddParity(id: string, width: number, inputCount: number = 2,
+    delay: number = MIN_DELAY, pull: PullMode = PullMode.NORMAL): ComponentNode {
+    return StandardComponents.parityGate(id, width, inputCount, delay,
+      ParityOp.ODD, pull);
+  }
+
+  static evenParity(id: string, width: number, inputCount: number = 2,
+    delay: number = MIN_DELAY, pull: PullMode = PullMode.NORMAL): ComponentNode {
+    return StandardComponents.parityGate(id, width, inputCount, delay,
+      ParityOp.EVEN, pull);
+  }
+
+  /** A buffer with in0 and out; out is subject to the upstream out attribute. */
+  static buffer(id: string, width: number, delay: number = MIN_DELAY,
+    pull: PullMode = PullMode.NORMAL): ComponentNode {
+    const inputs: Port[] = new Array<Port>(1);
+    inputs[0] = new Port(width);
+    const outputs: Port[] = new Array<Port>(1);
+    outputs[0] = new Port(width, delay);
+    return new ComponentNode(id, inputs, outputs, new BufferEvaluator(pull));
+  }
+
+  /**
+   * Controlled buffer/inverter: in0 data, in1 one-bit control, out. A true
+   * control passes (and optionally inverts) data; a false or unknown control
+   * drives UNKNOWN (high impedance), and an error control drives ERROR.
+   */
+  static controlledBuffer(id: string, width: number, inverter: boolean = false,
+    delay: number = MIN_DELAY): ComponentNode {
+    const inputs: Port[] = new Array<Port>(2);
+    inputs[0] = new Port(width);
+    inputs[1] = new Port(1);
+    const outputs: Port[] = new Array<Port>(1);
+    outputs[0] = new Port(width, delay);
+    return new ComponentNode(id, inputs, outputs,
+      new ControlledBufferEvaluator(inverter));
+  }
+
+  static controlledInverter(id: string, width: number,
+    delay: number = MIN_DELAY): ComponentNode {
+    return StandardComponents.controlledBuffer(id, width, true, delay);
+  }
+
   static not(id: string, width: number, delay: number = MIN_DELAY): ComponentNode {
     const inputs: Port[] = new Array<Port>(1);
     inputs[0] = new Port(width);
@@ -503,6 +681,18 @@ export class StandardComponents {
     outputs[0] = new Port(width, delay);
     outputs[1] = new Port(width, delay);
     return new ComponentNode(id, inputs, outputs, new DFlipFlopEvaluator(width));
+  }
+
+  private static parityGate(id: string, width: number, inputCount: number,
+    delay: number, op: ParityOp, pull: PullMode): ComponentNode {
+    checkCount(inputCount, 1, MAX_WIDTH, 'parity gate inputCount');
+    const inputs: Port[] = new Array<Port>(inputCount);
+    for (let i: number = 0; i < inputCount; i++) {
+      inputs[i] = new Port(width);
+    }
+    const outputs: Port[] = new Array<Port>(1);
+    outputs[0] = new Port(width, delay);
+    return new ComponentNode(id, inputs, outputs, new ParityEvaluator(op, pull));
   }
 
   private static gate(id: string, width: number, inputCount: number,

@@ -120,6 +120,99 @@ public final class StandardComponents {
         return gate(id, width, inputCount, Value::or, 0L, true);
     }
 
+    /** Bitwise XNOR (exactly-one inverted) of {@code inputCount} inputs. */
+    public static ComponentNode xnor(String id, int width, int inputCount) {
+        return xnor(id, width, inputCount, false);
+    }
+
+    /**
+     * Bitwise XNOR of {@code inputCount} inputs. With {@code oddParityMode} false the output is
+     * the complement of exactly-one; with {@code oddParityMode} true it is the complement of odd
+     * parity, matching upstream XNOR Gate's {@code xor} attribute.
+     */
+    public static ComponentNode xnor(String id, int width, int inputCount,
+            boolean oddParityMode) {
+        if (oddParityMode) {
+            return gate(id, width, inputCount, Value::xor, 0L, true);
+        }
+        checkWidth(width);
+        checkCount(inputCount, "inputCount");
+        final var ports = numbered("in", inputCount);
+        return new ComponentNode(id, ports, List.of("out"), inputs -> {
+            var result = Value.known(width, 0L);
+            for (var bit = 0; bit < width; bit++) {
+                var count = 0;
+                var invalid = false;
+                for (final var port : ports) {
+                    final var value = inputs.get(port);
+                    final var signal = value == null || bit >= value.width()
+                            ? Value.Signal.UNKNOWN
+                            : value.get(bit);
+                    if (signal == Value.Signal.TRUE) {
+                        count++;
+                    } else if (signal != Value.Signal.FALSE) {
+                        invalid = true;
+                        break;
+                    }
+                }
+                final Value.Signal out;
+                if (invalid) {
+                    out = Value.Signal.ERROR;
+                } else {
+                    out = count == 1 ? Value.Signal.FALSE : Value.Signal.TRUE;
+                }
+                result = result.set(bit, out);
+            }
+            return Map.of("out", result);
+        });
+    }
+
+    /** Bitwise odd parity (XOR fold) of {@code inputCount} inputs. */
+    public static ComponentNode oddParity(String id, int width, int inputCount) {
+        return gate(id, width, inputCount, Value::xor, 0L, false);
+    }
+
+    /** Bitwise even parity (inverted XOR fold) of {@code inputCount} inputs. */
+    public static ComponentNode evenParity(String id, int width, int inputCount) {
+        return gate(id, width, inputCount, Value::xor, 0L, true);
+    }
+
+    /** A buffer passing the single input {@code in} to {@code out}. */
+    public static ComponentNode buffer(String id, int width) {
+        checkWidth(width);
+        return new ComponentNode(id, List.of("in"), List.of("out"),
+                inputs -> Map.of("out", lowBits(inputs.get("in"), width)));
+    }
+
+    /**
+     * A controlled buffer with data input {@code in}, one-bit control input {@code control} and
+     * output {@code out}. A true control passes data (inverted when {@code inverter} is true); a
+     * false or unknown control drives all-unknown, which represents high impedance. An error
+     * control drives all-error.
+     */
+    public static ComponentNode controlledBuffer(String id, int width, boolean inverter) {
+        checkWidth(width);
+        return new ComponentNode(id, List.of("in", "control"), List.of("out"), inputs -> {
+            final var control = inputs.get("control");
+            final Value.Signal signal = control == null || control.width() < 1
+                    ? Value.Signal.UNKNOWN
+                    : control.get(0);
+            if (signal == Value.Signal.TRUE) {
+                final var data = lowBits(inputs.get("in"), width);
+                return Map.of("out", inverter ? data.not() : data);
+            }
+            if (signal == Value.Signal.ERROR) {
+                return Map.of("out", Value.error(width));
+            }
+            return Map.of("out", Value.unknown(width));
+        });
+    }
+
+    /** A controlled buffer that inverts its data input. */
+    public static ComponentNode controlledInverter(String id, int width) {
+        return controlledBuffer(id, width, true);
+    }
+
     /** Bitwise NOT of the single input {@code in}. */
     public static ComponentNode not(String id, int width) {
         checkWidth(width);
