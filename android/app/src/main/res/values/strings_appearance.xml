@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appearance_button">外观</string>
+    <string name="appearance_title">外观与布局</string>
+    <string name="appearance_mode_summary">当前模式：%1$s%2$s</string>
+    <string name="appearance_mode_default">（缺省 classic）</string>
+    <string name="appearance_mode_explicit">（已保存 appearance 属性）</string>
+    <string name="appearance_mode_classic">经典 classic</string>
+    <string name="appearance_mode_evolution">Evolution</string>
+    <string name="appearance_symbol_label_hint">符号标签（留空使用电路名）</string>
+    <string name="appearance_pins_header">引脚外观覆盖</string>
+    <string name="appearance_no_pins">当前电路没有 Pin 引脚</string>
+    <string name="appearance_pin_label_hint">显示标签覆盖</string>
+    <string name="appearance_pin_position">位置：%1$s</string>
+    <string name="appearance_pin_position_cycle">切换位置</string>
+    <string name="appearance_apply_overrides">保存覆盖</string>
+    <string name="appearance_reset">默认外观重置</string>
+    <string name="appearance_close">关闭</string>
+    <string name="appearance_unsupported_graphics">检测到 &lt;appear&gt; 自定义图形 XML：本工作区不解析完整图形，保留原样，仅编辑外观元数据。</string>
+    <string name="appearance_no_custom_appear">未检测到 &lt;appear&gt; 自定义图形；使用经典/Evolution 内置绘制。</string>
+    <string name="appearance_saved_mode">已切换外观模式：%1$s</string>
+    <string name="appearance_saved_overrides">已保存外观覆盖</string>
+    <string name="appearance_reset_done">已重置为默认外观</string>
+    <string name="appearance_hist_mode">切换外观模式</string>
+    <string name="appearance_hist_overrides">编辑外观覆盖</string>
+    <string name="appearance_hist_reset">重置默认外观</string>
+    <string name="appearance_pin_row">#%1$d %2$s</string>
+    <string name="appearance_override_present">已覆盖：%1$s</string>
+    <string name="appearance_override_none">默认：%1$s</string>
+</resources>

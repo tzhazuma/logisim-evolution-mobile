@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vhdl_graphic_toggle">结构化编辑</string>
+    <string name="vhdl_graphic_toggle_hide">收起结构化编辑</string>
+    <string name="vhdl_graphic_entity_label">实体名</string>
+    <string name="vhdl_graphic_entity_hint">half_adder</string>
+    <string name="vhdl_graphic_apply">应用修改</string>
+    <string name="vhdl_graphic_reload">从源码同步</string>
+    <string name="vhdl_graphic_ports_title">端口列表</string>
+    <string name="vhdl_graphic_add_port">添加端口</string>
+    <string name="vhdl_graphic_signals_title">信号列表</string>
+    <string name="vhdl_graphic_add_signal">添加信号</string>
+    <string name="vhdl_graphic_stmt_title">并发语句（每行一条，如赋值或元件实例）</string>
+    <string name="vhdl_graphic_stmt_hint">s &lt;= a xor b;</string>
+    <string name="vhdl_graphic_insert_stmt">插入赋值模板</string>
+    <string name="vhdl_graphic_name_hint">名称</string>
+    <string name="vhdl_graphic_width_hint">位宽</string>
+    <string name="vhdl_graphic_remove">×</string>
+    <string name="vhdl_graphic_applied">结构化编辑已应用：%1$d 个端口，%2$d 个信号，%3$d 条语句</string>
+    <string name="vhdl_graphic_apply_failed">结构化编辑未应用：%1$s</string>
+    <string name="vhdl_graphic_source_parse_error">当前源码解析失败，未修改源码：%1$s</string>
+    <string name="vhdl_graphic_reloaded">已从源码同步结构化视图</string>
+    <string name="vhdl_graphic_entity_default">circuit</string>
+</resources>

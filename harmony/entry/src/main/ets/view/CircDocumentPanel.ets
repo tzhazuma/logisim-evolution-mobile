@@ -22,6 +22,20 @@ import {
 } from '../store/CircDocumentDraft';
 import type { CircDocumentDraft } from '../store/CircDocumentDraft';
 import { CircProjectEditor } from '../core/CircProjectEditor';
+import {
+  APPEARANCE_CLASSIC,
+  APPEARANCE_EVOLUTION,
+  APPEARANCE_POSITIONS,
+  effectiveAppearanceMode,
+  effectivePinLabel,
+  pinLabelOverride,
+  previewAppearanceLines,
+  readCircuitAppearance,
+  resetAppearance,
+  withAppearanceMode,
+  withAppearanceOverrides
+} from '../core/CircuitAppearance';
+import type { AppearancePinEntry, AppearanceState } from '../core/CircuitAppearance';
 import { bringToFront, sendToBack } from '../core/CircZOrder';
 import type { CircZOrderResult } from '../core/CircZOrder';
 import { computeCircuitStats, formatCircuitStats } from '../core/CircStatistics';
@@ -270,6 +284,18 @@ export struct CircDocumentPanel {
   @State historyRedoLabels: string[] = [];
   @State statsPanelOpen: boolean = false;
   @State statsLines: string[] = [];
+  @State appearanceOpen: boolean = false;
+  @State appearanceMode: string = APPEARANCE_CLASSIC;
+  @State appearanceModeExplicit: boolean = false;
+  @State appearanceSymbolLabel: string = '';
+  @State appearancePins: AppearancePinEntry[] = [];
+  @State appearanceSelectedPin: number = -1;
+  @State appearancePinLabel: string = '';
+  @State appearancePinPosition: string = 'auto';
+  @State appearanceHasAppear: boolean = false;
+  @State appearanceOverridesPresent: boolean = false;
+  @State appearancePreview: string[] = [];
+  @State appearanceMessage: string = '';
   @State hierarchyOpen: boolean = false;
   @State hierarchyRows: HierarchyRow[] = [];
   @State hierarchyBreadcrumb: string = '';
@@ -2095,7 +2121,157 @@ export struct CircDocumentPanel {
     this.showRecent = false;
     this.printPanelOpen = false;
     this.optionsOpen = false;
+    this.appearanceOpen = false;
     this.redraw();
+  }
+
+  private refreshAppearancePanel(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    const state: AppearanceState = readCircuitAppearance(circuit);
+    this.appearanceMode = state.mode;
+    this.appearanceModeExplicit = state.modeExplicit;
+    this.appearanceSymbolLabel = state.symbolLabel;
+    this.appearancePins = state.pins.slice();
+    this.appearanceHasAppear = state.hasCustomAppearXml;
+    this.appearanceOverridesPresent = state.hasOverrides;
+    this.appearancePreview = previewAppearanceLines(circuit);
+    let selectedFound: boolean = false;
+    for (let i: number = 0; i < this.appearancePins.length; i++) {
+      if (this.appearancePins[i].index === this.appearanceSelectedPin) {
+        selectedFound = true;
+        this.appearancePinLabel = this.appearancePins[i].labelOverride;
+        this.appearancePinPosition = this.appearancePins[i].position;
+      }
+    }
+    if (!selectedFound) {
+      if (this.appearancePins.length > 0) {
+        this.appearanceSelectedPin = this.appearancePins[0].index;
+        this.appearancePinLabel = this.appearancePins[0].labelOverride;
+        this.appearancePinPosition = this.appearancePins[0].position;
+      } else {
+        this.appearanceSelectedPin = -1;
+        this.appearancePinLabel = '';
+        this.appearancePinPosition = 'auto';
+      }
+    }
+  }
+
+  private openAppearancePanel(): void {
+    if (this.project === null || this.circuit === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    this.hierarchyOpen = false;
+    this.statsPanelOpen = false;
+    this.historyPanelOpen = false;
+    this.mergeChooser = false;
+    this.libraryPanelOpen = false;
+    this.circuitChooser = false;
+    this.catalogOpen = false;
+    this.showRecent = false;
+    this.printPanelOpen = false;
+    this.optionsOpen = false;
+    this.exportOptionsOpen = false;
+    this.appearanceMessage = '';
+    this.appearanceOpen = true;
+    this.refreshAppearancePanel();
+    this.redraw();
+  }
+
+  private applyAppearanceCircuit(updated: CircCircuit, label: string, message: string): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null) {
+      this.status = '当前文档尚未就绪';
+      return;
+    }
+    try {
+      if (editor.applyCircuitEdit(updated)) {
+        this.recordEditAction(label);
+        this.rebuildAfterEdit(message);
+        this.refreshAppearancePanel();
+      } else {
+        this.status = '外观没有变化';
+      }
+    } catch (err) {
+      this.status = '外观更新失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private setAppearanceMode(mode: string): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return;
+    }
+    const label: string = mode === APPEARANCE_CLASSIC ? '经典' : 'Evolution';
+    this.applyAppearanceCircuit(withAppearanceMode(circuit, mode), '切换外观模式',
+      '已切换外观模式：' + label);
+  }
+
+  private selectAppearancePin(index: number): void {
+    this.appearanceSelectedPin = index;
+    for (let i: number = 0; i < this.appearancePins.length; i++) {
+      if (this.appearancePins[i].index === index) {
+        this.appearancePinLabel = this.appearancePins[i].labelOverride;
+        this.appearancePinPosition = this.appearancePins[i].position;
+        return;
+      }
+    }
+    this.appearancePinLabel = '';
+    this.appearancePinPosition = 'auto';
+  }
+
+  private cycleAppearancePinPosition(): void {
+    let next: number = 0;
+    for (let i: number = 0; i < APPEARANCE_POSITIONS.length; i++) {
+      if (APPEARANCE_POSITIONS[i] === this.appearancePinPosition) {
+        next = (i + 1) % APPEARANCE_POSITIONS.length;
+        break;
+      }
+    }
+    this.appearancePinPosition = APPEARANCE_POSITIONS[next];
+  }
+
+  private applyAppearanceOverrides(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return;
+    }
+    const labels: Map<number, string> = new Map<number, string>();
+    const positions: Map<number, string> = new Map<number, string>();
+    for (let i: number = 0; i < this.appearancePins.length; i++) {
+      const entry: AppearancePinEntry = this.appearancePins[i];
+      let labelValue: string = entry.labelOverride;
+      let positionValue: string = entry.position;
+      if (entry.index === this.appearanceSelectedPin) {
+        labelValue = this.appearancePinLabel.trim();
+        positionValue = this.appearancePinPosition;
+      }
+      if (labelValue.length > 0) {
+        labels.set(entry.index, labelValue);
+      }
+      if (positionValue !== 'auto') {
+        positions.set(entry.index, positionValue);
+      }
+    }
+    const updated: CircCircuit = withAppearanceOverrides(circuit, this.appearanceSymbolLabel,
+      labels, positions);
+    this.applyAppearanceCircuit(updated, '编辑外观覆盖', '已保存外观覆盖');
+  }
+
+  private resetAppearanceDefaults(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return;
+    }
+    this.appearanceSymbolLabel = '';
+    this.appearanceSelectedPin = -1;
+    this.appearancePinLabel = '';
+    this.appearancePinPosition = 'auto';
+    this.applyAppearanceCircuit(resetAppearance(circuit), '重置默认外观', '已重置为默认外观');
   }
 
   /* ---------------------------------------------------------------- */
@@ -3803,6 +3979,11 @@ export struct CircDocumentPanel {
     this.redoLabels.length = 0;
     this.historyPanelOpen = false;
     this.statsPanelOpen = false;
+    this.appearanceOpen = false;
+    this.appearancePins = [];
+    this.appearancePreview = [];
+    this.appearanceMessage = '';
+    this.appearanceSelectedPin = -1;
     this.historyUndoLabels = [];
     this.historyRedoLabels = [];
     this.statsLines = [];
@@ -4220,8 +4401,12 @@ export struct CircDocumentPanel {
     const isInput: boolean = CircDocumentPanel.attr(component, 'output', 'false') !== 'true' &&
       CircDocumentPanel.attr(component, 'type', 'input') !== 'output';
     const color: string = CircDocumentPanel.valueColor(text);
-    const label: string = CircDocumentPanel.attr(component, 'label', '');
-    this.roundRect(ctx, box.x, box.y, box.w, box.h, 8);
+    const override: string = this.circuit !== null ? pinLabelOverride(this.circuit, index) : '';
+    const label: string = override.length > 0 ? override :
+      CircDocumentPanel.attr(component, 'label', '');
+    const radius: number = this.circuit !== null &&
+      effectiveAppearanceMode(this.circuit) === APPEARANCE_EVOLUTION ? 8 : 3;
+    this.roundRect(ctx, box.x, box.y, box.w, box.h, radius);
     ctx.fillStyle = text.indexOf('1') >= 0 ? '#123a25' : '#111c2e';
     ctx.fill();
     ctx.lineWidth = 2;
@@ -4763,6 +4948,177 @@ export struct CircDocumentPanel {
                 .fontColor(index === 0 ? '#7dd3fc' : '#e2e8f0')
                 .width('100%')
             }, (line: string, index: number) => index + ':' + line)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.appearanceOpen) {
+        Scroll() {
+          Column({ space: 8 }) {
+            Row() {
+              Text('外观与布局')
+                .fontSize(14)
+                .fontWeight(600)
+                .fontColor('#e2e8f0')
+                .layoutWeight(1)
+              Text('关闭')
+                .fontSize(12)
+                .fontColor('#94a3b8')
+                .padding(8)
+                .onClick(() => {
+                  this.appearanceOpen = false;
+                  this.redraw();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text('当前模式：' + this.appearanceMode +
+              (this.appearanceModeExplicit ? '（已保存 appearance 属性）' : '（缺省 classic）'))
+              .fontSize(12)
+              .fontColor('#7dd3fc')
+              .width('100%')
+
+            Row({ space: 8 }) {
+              Text('经典 classic')
+                .fontSize(12)
+                .fontColor(this.appearanceMode === APPEARANCE_CLASSIC ? '#0b1220' : '#cbd5e1')
+                .fontWeight(this.appearanceMode === APPEARANCE_CLASSIC ? 700 : 400)
+                .backgroundColor(this.appearanceMode === APPEARANCE_CLASSIC ? '#38bdf8' : '#111c2e')
+                .borderRadius(8)
+                .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                .onClick(() => {
+                  this.setAppearanceMode(APPEARANCE_CLASSIC);
+                })
+              Text('Evolution')
+                .fontSize(12)
+                .fontColor(this.appearanceMode === APPEARANCE_EVOLUTION ? '#0b1220' : '#cbd5e1')
+                .fontWeight(this.appearanceMode === APPEARANCE_EVOLUTION ? 700 : 400)
+                .backgroundColor(this.appearanceMode === APPEARANCE_EVOLUTION ? '#38bdf8' : '#111c2e')
+                .borderRadius(8)
+                .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                .onClick(() => {
+                  this.setAppearanceMode(APPEARANCE_EVOLUTION);
+                })
+            }
+            .width('100%')
+
+            Text('符号标签（留空使用电路名）')
+              .fontSize(11)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            TextInput({ text: this.appearanceSymbolLabel, placeholder: '符号标签' })
+              .fontSize(13)
+              .fontColor('#e2e8f0')
+              .placeholderColor('#64748b')
+              .backgroundColor('#111c2e')
+              .borderRadius(8)
+              .onChange((value: string) => {
+                this.appearanceSymbolLabel = value;
+              })
+
+            Text('引脚外观覆盖（点击选择引脚）')
+              .fontSize(11)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            if (this.appearancePins.length === 0) {
+              Text('当前电路没有 Pin 引脚')
+                .fontSize(12)
+                .fontColor('#64748b')
+                .width('100%')
+            }
+            ForEach(this.appearancePins, (pin: AppearancePinEntry) => {
+              Row({ space: 6 }) {
+                Text('#' + pin.index + ' ' + pin.name + ' · ' + effectivePinLabel(pin) +
+                  ' · ' + pin.position)
+                  .fontSize(12)
+                  .fontColor(pin.index === this.appearanceSelectedPin ? '#0b1220' : '#cbd5e1')
+                  .layoutWeight(1)
+                Text(pin.index === this.appearanceSelectedPin ? '已选' : '选择')
+                  .fontSize(11)
+                  .fontColor(pin.index === this.appearanceSelectedPin ? '#0b1220' : '#7dd3fc')
+              }
+              .width('100%')
+              .padding(8)
+              .backgroundColor(pin.index === this.appearanceSelectedPin ? '#38bdf8' : '#111c2e')
+              .borderRadius(8)
+              .onClick(() => {
+                this.selectAppearancePin(pin.index);
+              })
+            }, (pin: AppearancePinEntry) => String(pin.index))
+            if (this.appearanceSelectedPin >= 0) {
+              Text('选中引脚 #' + this.appearanceSelectedPin + ' 的显示标签覆盖')
+                .fontSize(11)
+                .fontColor('#8fa2ba')
+                .width('100%')
+              TextInput({ text: this.appearancePinLabel, placeholder: '留空使用原标签' })
+                .fontSize(13)
+                .fontColor('#e2e8f0')
+                .placeholderColor('#64748b')
+                .backgroundColor('#111c2e')
+                .borderRadius(8)
+                .onChange((value: string) => {
+                  this.appearancePinLabel = value;
+                })
+              Row({ space: 8 }) {
+                Text('位置：' + this.appearancePinPosition)
+                  .fontSize(12)
+                  .fontColor('#cbd5e1')
+                  .layoutWeight(1)
+                Text('切换位置')
+                  .fontSize(12)
+                  .fontColor('#7dd3fc')
+                  .backgroundColor('#152238')
+                  .borderRadius(8)
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .onClick(() => {
+                    this.cycleAppearancePinPosition();
+                  })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+
+            Row({ space: 8 }) {
+              Text('保存外观覆盖')
+                .fontSize(12)
+                .fontColor('#0b1220')
+                .fontWeight(700)
+                .backgroundColor('#38bdf8')
+                .borderRadius(8)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .onClick(() => {
+                  this.applyAppearanceOverrides();
+                })
+              Text('默认外观重置')
+                .fontSize(12)
+                .fontColor('#fca5a5')
+                .backgroundColor('#2a1518')
+                .borderRadius(8)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .onClick(() => {
+                  this.resetAppearanceDefaults();
+                })
+            }
+            .width('100%')
+
+            Text(this.appearanceHasAppear ?
+              '检测到 <appear> 自定义图形 XML：本工作区不解析完整图形，保留原样，仅编辑外观元数据。' :
+              '未检测到 <appear> 自定义图形；使用经典/Evolution 内置绘制。')
+              .fontSize(11)
+              .fontColor(this.appearanceHasAppear ? '#fbbf24' : '#64748b')
+              .width('100%')
+
+            ForEach(this.appearancePreview, (line: string, index: number) => {
+              Text(line)
+                .fontSize(11)
+                .fontColor(index === 0 ? '#7dd3fc' : '#9fb3c8')
+                .fontFamily('monospace')
+                .width('100%')
+            }, (line: string, index: number) => 'ap' + index + ':' + line)
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -5595,6 +5951,18 @@ export struct CircDocumentPanel {
                 this.statsPanelOpen = false;
               } else {
                 this.openStatsPanel();
+              }
+            }
+          })
+          CircActionButton({
+            label: '外观',
+            highlighted: this.appearanceOpen,
+            onTap: (): void => {
+              if (this.appearanceOpen) {
+                this.appearanceOpen = false;
+                this.redraw();
+              } else {
+                this.openAppearancePanel();
               }
             }
           })

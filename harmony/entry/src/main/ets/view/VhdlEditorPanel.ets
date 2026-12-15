@@ -20,6 +20,13 @@ import {
   VhdlSimulator
 } from '../core/VhdlCore';
 import { CircTextExporter } from './CircDocumentExport';
+import {
+  VhdlPortRow,
+  VhdlSignalRow,
+  VhdlStructuredResult,
+  VhdlStructuredState,
+  VhdlStructuredSupport
+} from './VhdlStructuredSupport';
 
 const PANEL_BG: string = '#0b1220';
 const CARD_BG: string = '#111c2e';
@@ -70,8 +77,14 @@ export struct VhdlEditorPanel {
   @State resultText: string = '';
   @State resultError: boolean = false;
   @State exporting: boolean = false;
+  @State structExpanded: boolean = true;
+  @State structEntity: string = '';
+  @State structPorts: VhdlPortRow[] = [];
+  @State structSignals: VhdlSignalRow[] = [];
+  @State structStmts: string = '';
 
   private initialized: boolean = false;
+  private structState: VhdlStructuredState = new VhdlStructuredState();
 
   aboutToAppear(): void {
     if (this.initialized) {
@@ -85,6 +98,7 @@ export struct VhdlEditorPanel {
       this.entityText = VhdlEditorPanel.sanitizeEntity(name);
       this.statusText = 'VHDL 编辑器 · ' + name;
     }
+    this.loadStructuredFromSource(false);
   }
 
   private setStatus(message: string, error: boolean): void {
@@ -188,6 +202,7 @@ export struct VhdlEditorPanel {
           summary;
         this.setStatus(summary, false);
         this.showResult(text, false);
+        this.loadStructuredFromSource(false);
       } else {
         const summary: string = '校验失败：' + errors + ' 个错误，' + warnings + ' 个警告';
         this.setStatus(summary, true);
@@ -213,6 +228,7 @@ export struct VhdlEditorPanel {
       const pretty: string = VhdlCore.toVhdl(parsed.model);
       this.sourceText = pretty;
       this.onSourceChanged(pretty);
+      this.loadStructuredFromSource(false);
       this.setStatus('已生成规范 VHDL', false);
       this.showResult(pretty, false);
     } catch (err) {
@@ -276,6 +292,7 @@ export struct VhdlEditorPanel {
       const text: string = VhdlCore.template(entityName, ports);
       this.sourceText = text;
       this.onSourceChanged(text);
+      this.loadStructuredFromSource(false);
       const shownName: string = entityName.length === 0 ? 'circuit' : entityName;
       this.setStatus('已生成模板：实体 ' + shownName + '，' + ports.length + ' 个端口', false);
       this.showResult(text, false);
@@ -453,6 +470,387 @@ export struct VhdlEditorPanel {
     }
   }
 
+  private loadStructuredFromSource(announce: boolean): void {
+    const error: string = VhdlStructuredSupport.loadFromSource(this.sourceText, this.structState);
+    if (error.length > 0) {
+      if (announce) {
+        this.setStatus('当前源码解析失败，未修改源码：' + error, true);
+        this.showResult(error, true);
+      }
+      return;
+    }
+    this.structEntity = this.structState.entityName;
+    this.structPorts = this.structState.ports.slice();
+    this.structSignals = this.structState.signals.slice();
+    this.structStmts = this.structState.statements.join('\n');
+    if (announce) {
+      this.setStatus('已从源码同步结构化视图', false);
+      this.showResult('已从源码同步结构化视图', false);
+    }
+  }
+
+  private syncStructuredState(): void {
+    this.structState.entityName = this.structEntity.trim();
+    this.structState.ports = this.structPorts.slice();
+    this.structState.signals = this.structSignals.slice();
+    const lines: string[] = this.structStmts.split('\n');
+    const statements: string[] = [];
+    for (let i: number = 0; i < lines.length; i++) {
+      const trimmed: string = lines[i].trim();
+      if (trimmed.length > 0) {
+        statements.push(trimmed);
+      }
+    }
+    this.structState.statements = statements;
+  }
+
+  private applyStructured(): void {
+    this.syncStructuredState();
+    const result: VhdlStructuredResult = VhdlStructuredSupport.apply(this.structState);
+    if (result.error.length > 0) {
+      const firstLine: string = result.error.split('\n')[0];
+      this.setStatus('结构化编辑未应用：' + firstLine, true);
+      this.showResult('结构化编辑未应用：' + result.error, true);
+      return;
+    }
+    this.sourceText = result.text;
+    this.onSourceChanged(result.text);
+    this.parseAndValidate();
+    this.setStatus('结构化编辑已应用：' + this.structState.ports.length + ' 个端口，' +
+      this.structState.signals.length + ' 个信号，' + this.structState.statements.length +
+      ' 条语句', false);
+  }
+
+  private addStructuredPort(): void {
+    this.syncStructuredState();
+    let index: number = this.structPorts.length + 1;
+    let name: string = 'p' + index;
+    while (this.hasPortNamed(name)) {
+      index++;
+      name = 'p' + index;
+    }
+    this.structPorts = this.structPorts.concat([new VhdlPortRow(name, Direction.IN, 1)]);
+    this.applyStructured();
+  }
+
+  private hasPortNamed(name: string): boolean {
+    for (let i: number = 0; i < this.structPorts.length; i++) {
+      if (this.structPorts[i].name.toLowerCase() === name.toLowerCase()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private addStructuredSignal(): void {
+    this.syncStructuredState();
+    let index: number = this.structSignals.length + 1;
+    let name: string = 'sig' + index;
+    while (this.hasSignalNamed(name)) {
+      index++;
+      name = 'sig' + index;
+    }
+    this.structSignals = this.structSignals.concat([new VhdlSignalRow(name, 1)]);
+    this.applyStructured();
+  }
+
+  private hasSignalNamed(name: string): boolean {
+    for (let i: number = 0; i < this.structSignals.length; i++) {
+      if (this.structSignals[i].name.toLowerCase() === name.toLowerCase()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private removeStructuredPort(row: VhdlPortRow): void {
+    this.structPorts = this.structPorts.filter((item: VhdlPortRow) => item.key !== row.key);
+    this.applyStructured();
+  }
+
+  private removeStructuredSignal(row: VhdlSignalRow): void {
+    this.structSignals = this.structSignals.filter((item: VhdlSignalRow) => item.key !== row.key);
+    this.applyStructured();
+  }
+
+  private cyclePortDirection(row: VhdlPortRow): void {
+    row.direction = VhdlStructuredSupport.nextDirection(row.direction);
+    this.structPorts = this.structPorts.slice();
+    this.applyStructured();
+  }
+
+  private parseWidth(raw: string): number {
+    const trimmed: string = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return -1;
+    }
+    const value: number = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < 1 || value > 64) {
+      return -1;
+    }
+    return value;
+  }
+
+  private leftPorts(): VhdlPortRow[] {
+    return this.structPorts.filter((row: VhdlPortRow) => row.direction !== Direction.OUT);
+  }
+
+  private rightPorts(): VhdlPortRow[] {
+    return this.structPorts.filter((row: VhdlPortRow) => row.direction === Direction.OUT);
+  }
+
+  private portLabel(row: VhdlPortRow): string {
+    const name: string = row.name.trim().length > 0 ? row.name.trim() : '?';
+    return row.width > 1 ? name + '[' + (row.width - 1) + ':0]' : name;
+  }
+
+  @Builder
+  structAction(label: string, actionId: number) {
+    Text(label)
+      .fontSize(11)
+      .fontColor(ACCENT)
+      .backgroundColor('#16233a')
+      .borderRadius(7)
+      .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      .onClick(() => {
+        if (actionId === 0) {
+          this.applyStructured();
+        } else if (actionId === 1) {
+          this.loadStructuredFromSource(true);
+        } else if (actionId === 2) {
+          this.addStructuredPort();
+        } else if (actionId === 3) {
+          this.addStructuredSignal();
+        } else if (actionId === 4) {
+          const current: string = this.structStmts;
+          const addition: string = 'y <= a and b;';
+          this.structStmts = current.length > 0 ? current + '\n' + addition : addition;
+        }
+      })
+  }
+
+  @Builder
+  portRowEditor(row: VhdlPortRow) {
+    Row({ space: 4 }) {
+      TextInput({ text: row.name, placeholder: '名称' })
+        .fontSize(12)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_BG)
+        .borderRadius(6)
+        .height(30)
+        .layoutWeight(1)
+        .padding({ left: 6, right: 6 })
+        .onChange((value: string) => {
+          row.name = value;
+          this.structPorts = this.structPorts.slice();
+        })
+      Text(VhdlStructuredSupport.directionText(row.direction))
+        .fontSize(11)
+        .fontColor(TEXT)
+        .backgroundColor('#16233a')
+        .borderRadius(6)
+        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+        .onClick(() => {
+          this.cyclePortDirection(row);
+        })
+      TextInput({ text: String(row.width), placeholder: '位宽' })
+        .fontSize(12)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_BG)
+        .borderRadius(6)
+        .height(30)
+        .width(48)
+        .padding({ left: 4, right: 4 })
+        .onChange((value: string) => {
+          const width: number = this.parseWidth(value);
+          if (width > 0) {
+            row.width = width;
+            this.structPorts = this.structPorts.slice();
+          }
+        })
+      Text('×')
+        .fontSize(13)
+        .fontColor(ERROR_TEXT)
+        .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+        .onClick(() => {
+          this.removeStructuredPort(row);
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  signalRowEditor(row: VhdlSignalRow) {
+    Row({ space: 4 }) {
+      TextInput({ text: row.name, placeholder: '名称' })
+        .fontSize(12)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_BG)
+        .borderRadius(6)
+        .height(30)
+        .layoutWeight(1)
+        .padding({ left: 6, right: 6 })
+        .onChange((value: string) => {
+          row.name = value;
+          this.structSignals = this.structSignals.slice();
+        })
+      TextInput({ text: String(row.width), placeholder: '位宽' })
+        .fontSize(12)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_BG)
+        .borderRadius(6)
+        .height(30)
+        .width(56)
+        .padding({ left: 4, right: 4 })
+        .onChange((value: string) => {
+          const width: number = this.parseWidth(value);
+          if (width > 0) {
+            row.width = width;
+            this.structSignals = this.structSignals.slice();
+          }
+        })
+      Text('×')
+        .fontSize(13)
+        .fontColor(ERROR_TEXT)
+        .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+        .onClick(() => {
+          this.removeStructuredSignal(row);
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  entityDiagram() {
+    Row({ space: 4 }) {
+      Column({ space: 2 }) {
+        ForEach(this.leftPorts(), (row: VhdlPortRow) => {
+          Text(this.portLabel(row))
+            .fontSize(10)
+            .fontColor(TEXT)
+            .maxLines(1)
+        }, (row: VhdlPortRow) => row.key.toString())
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Column() {
+        Text(this.structEntity.trim().length > 0 ? this.structEntity.trim() : 'entity')
+          .fontSize(11)
+          .fontColor(TEXT)
+          .maxLines(1)
+      }
+      .justifyContent(FlexAlign.Center)
+      .height(54)
+      .width(110)
+      .backgroundColor(CARD_BG)
+      .border({ width: 1, color: ACCENT })
+      .borderRadius(8)
+
+      Column({ space: 2 }) {
+        ForEach(this.rightPorts(), (row: VhdlPortRow) => {
+          Text(this.portLabel(row))
+            .fontSize(10)
+            .fontColor(TEXT)
+            .maxLines(1)
+        }, (row: VhdlPortRow) => row.key.toString())
+      }
+      .alignItems(HorizontalAlign.End)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  structuredEditor() {
+    Column({ space: 4 }) {
+      Row({ space: 4 }) {
+        Text('实体名')
+          .fontSize(11)
+          .fontColor(MUTED)
+        TextInput({ text: this.structEntity, placeholder: 'half_adder' })
+          .fontSize(12)
+          .fontColor(TEXT)
+          .placeholderColor('#64748b')
+          .backgroundColor(CARD_DARK)
+          .borderRadius(6)
+          .height(30)
+          .layoutWeight(1)
+          .padding({ left: 6, right: 6 })
+          .onChange((value: string) => {
+            this.structEntity = value;
+          })
+        this.structAction('应用修改', 0)
+        this.structAction('从源码同步', 1)
+      }
+      .width('100%')
+
+      this.entityDiagram()
+
+      Row({ space: 4 }) {
+        Text('端口列表')
+          .fontSize(11)
+          .fontColor(MUTED)
+          .layoutWeight(1)
+        this.structAction('添加端口', 2)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      ForEach(this.structPorts, (row: VhdlPortRow) => {
+        this.portRowEditor(row)
+      }, (row: VhdlPortRow) => row.key.toString())
+
+      Row({ space: 4 }) {
+        Text('信号列表')
+          .fontSize(11)
+          .fontColor(MUTED)
+          .layoutWeight(1)
+        this.structAction('添加信号', 3)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      ForEach(this.structSignals, (row: VhdlSignalRow) => {
+        this.signalRowEditor(row)
+      }, (row: VhdlSignalRow) => row.key.toString())
+
+      Row({ space: 4 }) {
+        Text('并发语句（每行一条）')
+          .fontSize(11)
+          .fontColor(MUTED)
+          .layoutWeight(1)
+        this.structAction('插入赋值模板', 4)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      TextArea({ text: this.structStmts, placeholder: 's <= a xor b;' })
+        .fontSize(11)
+        .fontFamily('monospace')
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_DARK)
+        .border({ width: 1, color: BORDER })
+        .borderRadius(6)
+        .width('100%')
+        .height(56)
+        .onChange((value: string) => {
+          this.structStmts = value;
+        })
+    }
+    .width('100%')
+    .padding(6)
+    .backgroundColor(CARD_BG)
+    .border({ width: 1, color: BORDER })
+    .borderRadius(8)
+  }
+
   @Builder
   actionButton(label: string, accent: boolean, actionId: number) {
     Text(label)
@@ -514,11 +912,30 @@ export struct VhdlEditorPanel {
           this.actionButton('模板', false, 2)
           this.actionButton('仿真', false, 3)
           this.actionButton('导出/保存', false, 4)
+          Text(this.structExpanded ? '收起结构化编辑' : '结构化编辑')
+            .fontSize(12)
+            .fontColor(ACCENT)
+            .backgroundColor('#16233a')
+            .borderRadius(8)
+            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            .onClick(() => {
+              this.structExpanded = !this.structExpanded;
+            })
         }
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Auto)
       .width('100%')
+
+      if (this.structExpanded) {
+        Scroll() {
+          this.structuredEditor()
+        }
+        .scrollable(ScrollDirection.Vertical)
+        .scrollBar(BarState.Auto)
+        .width('100%')
+        .height(230)
+      }
 
       TextArea({ text: this.sourceText, placeholder: '在此输入 VHDL 源码（实体与结构体）' })
         .fontSize(12)

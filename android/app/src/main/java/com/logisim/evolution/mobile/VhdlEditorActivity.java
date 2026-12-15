@@ -6,10 +6,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -44,6 +50,7 @@ public final class VhdlEditorActivity extends Activity {
     private static final int COLOR_MUTED = 0xFF94A3B8;
     private static final int COLOR_ERROR = 0xFFF87171;
     private static final int COLOR_ACCENT = 0xFF38BDF8;
+    private static final int COLOR_INPUT_BG = 0xFF0E1728;
 
     private static final String SAMPLE_VHDL =
             "library ieee;\n"
@@ -94,6 +101,17 @@ public final class VhdlEditorActivity extends Activity {
     private TextView statusView;
     private TextView resultView;
 
+    private final VhdlStructured.State structState = new VhdlStructured.State();
+    private View structPanel;
+    private Button structToggleButton;
+    private LinearLayout portRowsContainer;
+    private LinearLayout signalRowsContainer;
+    private EditText structEntityInput;
+    private EditText structStmtInput;
+    private VhdlEntityDiagramView diagramView;
+    private boolean structVisible = true;
+    private boolean populatingStruct;
+
     private String circuitName = "";
     private String pendingExportText;
     private String pendingExportName;
@@ -143,6 +161,9 @@ public final class VhdlEditorActivity extends Activity {
         simButton.setOnClickListener(view -> simulate());
         exportButton.setOnClickListener(view -> exportVhdl());
         backButton.setOnClickListener(view -> finish());
+
+        setupStructuredUi();
+        reloadStructuredFromSource(false);
     }
 
     @Override
@@ -226,6 +247,7 @@ public final class VhdlEditorActivity extends Activity {
             }
             setStatus(getString(R.string.vhdl_parse_ok, entities, arches, checked.warnings), false);
             showResult(sb.toString(), false);
+            reloadStructuredFromSource(false);
         } else {
             final String diags = formatDiagnostics(checked);
             sb.append(getString(R.string.vhdl_parse_failed, checked.errors, checked.warnings));
@@ -246,6 +268,7 @@ public final class VhdlEditorActivity extends Activity {
         }
         final String pretty = VhdlCore.toVhdl(checked.model);
         sourceEditor.setText(pretty);
+        reloadStructuredFromSource(false);
         setStatus(getString(R.string.vhdl_normalized, pretty.getBytes(StandardCharsets.UTF_8).length),
                 false);
         showResult(pretty, false);
@@ -301,6 +324,7 @@ public final class VhdlEditorActivity extends Activity {
         try {
             final String text = VhdlCore.template(entityName, ports);
             sourceEditor.setText(text);
+            reloadStructuredFromSource(false);
             final String shownName = entityName.isEmpty() ? "circuit" : entityName;
             setStatus(getString(R.string.vhdl_template_done, shownName, ports.size()), false);
             showResult(text, false);
@@ -399,6 +423,352 @@ public final class VhdlEditorActivity extends Activity {
         } catch (RuntimeException error) {
             fail(describe(error));
         }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Structured graphical entity/architecture editing                    */
+    /* ------------------------------------------------------------------ */
+
+    private void setupStructuredUi() {
+        structPanel = findViewById(R.id.vhdl_struct_panel);
+        structToggleButton = findViewById(R.id.btn_vhdl_struct);
+        portRowsContainer = findViewById(R.id.vhdl_port_rows);
+        signalRowsContainer = findViewById(R.id.vhdl_signal_rows);
+        structEntityInput = findViewById(R.id.vhdl_struct_entity);
+        structStmtInput = findViewById(R.id.vhdl_struct_stmts);
+        diagramView = findViewById(R.id.vhdl_struct_diagram);
+        structEntityInput.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (!populatingStruct) {
+                    updateDiagram();
+                }
+            }
+        });
+
+        structToggleButton.setOnClickListener(view -> toggleStructured());
+        findViewById(R.id.btn_vhdl_struct_apply).setOnClickListener(view -> applyStructured());
+        findViewById(R.id.btn_vhdl_struct_reload)
+                .setOnClickListener(view -> reloadStructuredFromSource(true));
+        findViewById(R.id.btn_vhdl_add_port).setOnClickListener(view -> {
+            syncInputsToState();
+            structState.ports.add(new VhdlStructured.PortRow(
+                    nextPortName(), VhdlCore.Direction.IN, 1));
+            rebuildPortRows();
+            applyStructured();
+        });
+        findViewById(R.id.btn_vhdl_add_signal).setOnClickListener(view -> {
+            syncInputsToState();
+            structState.signals.add(new VhdlStructured.SignalRow(
+                    nextSignalName(), 1));
+            rebuildSignalRows();
+            applyStructured();
+        });
+        findViewById(R.id.btn_vhdl_insert_stmt).setOnClickListener(view -> {
+            final String current = structStmtInput.getText().toString();
+            final String addition = "y <= a and b;";
+            structStmtInput.setText(current.isEmpty() ? addition : current + "\n" + addition);
+            structStmtInput.setSelection(structStmtInput.getText().length());
+        });
+    }
+
+    private String nextPortName() {
+        int index = structState.ports.size() + 1;
+        while (hasPortNamed("p" + index)) {
+            index++;
+        }
+        return "p" + index;
+    }
+
+    private boolean hasPortNamed(String name) {
+        for (VhdlStructured.PortRow row : structState.ports) {
+            if (name.equalsIgnoreCase(row.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String nextSignalName() {
+        int index = structState.signals.size() + 1;
+        while (hasSignalNamed("sig" + index)) {
+            index++;
+        }
+        return "sig" + index;
+    }
+
+    private boolean hasSignalNamed(String name) {
+        for (VhdlStructured.SignalRow row : structState.signals) {
+            if (name.equalsIgnoreCase(row.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void toggleStructured() {
+        structVisible = !structVisible;
+        if (structVisible) {
+            structPanel.setVisibility(View.VISIBLE);
+            final ViewGroup.LayoutParams params = structPanel.getLayoutParams();
+            if (params instanceof LinearLayout.LayoutParams) {
+                final LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) params;
+                lp.height = 0;
+                lp.weight = 1.15f;
+                structPanel.setLayoutParams(lp);
+            } else {
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                structPanel.setLayoutParams(params);
+            }
+            structToggleButton.setText(R.string.vhdl_graphic_toggle_hide);
+        } else {
+            structPanel.setVisibility(View.GONE);
+            final ViewGroup.LayoutParams params = structPanel.getLayoutParams();
+            if (params instanceof LinearLayout.LayoutParams) {
+                final LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) params;
+                lp.height = 0;
+                lp.weight = 0f;
+                structPanel.setLayoutParams(lp);
+            } else {
+                params.height = 0;
+                structPanel.setLayoutParams(params);
+            }
+            structToggleButton.setText(R.string.vhdl_graphic_toggle);
+        }
+    }
+
+    private boolean reloadStructuredFromSource(boolean announce) {
+        final String error = VhdlStructured.loadFromSource(
+                sourceEditor.getText().toString(), structState);
+        if (error != null) {
+            if (announce) {
+                setStatus(getString(R.string.vhdl_graphic_source_parse_error, error), true);
+                showResult(error, true);
+            }
+            return false;
+        }
+        populateStructuredUi();
+        if (announce) {
+            setStatus(getString(R.string.vhdl_graphic_reloaded), false);
+            showResult(getString(R.string.vhdl_graphic_reloaded), false);
+        }
+        return true;
+    }
+
+    private void populateStructuredUi() {
+        populatingStruct = true;
+        structEntityInput.setText(structState.entityName);
+        final StringBuilder stmts = new StringBuilder();
+        for (String line : structState.statements) {
+            if (stmts.length() > 0) {
+                stmts.append('\n');
+            }
+            stmts.append(line);
+        }
+        structStmtInput.setText(stmts.toString());
+        rebuildPortRows();
+        rebuildSignalRows();
+        populatingStruct = false;
+    }
+
+    private void rebuildPortRows() {
+        portRowsContainer.removeAllViews();
+        for (int i = 0; i < structState.ports.size(); i++) {
+            portRowsContainer.addView(buildPortRow(structState.ports.get(i)));
+        }
+        updateDiagram();
+    }
+
+    private void rebuildSignalRows() {
+        signalRowsContainer.removeAllViews();
+        for (int i = 0; i < structState.signals.size(); i++) {
+            signalRowsContainer.addView(buildSignalRow(structState.signals.get(i)));
+        }
+    }
+
+    private void updateDiagram() {
+        if (diagramView != null) {
+            diagramView.setState(structEntityInput.getText().toString().trim(),
+                    structState.ports);
+        }
+    }
+
+    private EditText structEditText(String value, String hint, int widthWeight, int inputType) {
+        final EditText edit = new EditText(this);
+        edit.setText(value);
+        edit.setHint(hint);
+        edit.setTextSize(12);
+        edit.setTextColor(COLOR_TEXT);
+        edit.setHintTextColor(COLOR_MUTED);
+        edit.setBackgroundColor(COLOR_INPUT_BG);
+        edit.setPadding(8, 4, 8, 4);
+        edit.setSingleLine(true);
+        edit.setInputType(inputType);
+        final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, widthWeight);
+        lp.setMargins(0, 2, 6, 2);
+        edit.setLayoutParams(lp);
+        return edit;
+    }
+
+    private Button structButton(String text) {
+        final Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(11);
+        button.setTextColor(COLOR_TEXT);
+        button.setBackgroundResource(R.drawable.bg_button);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setPadding(10, 4, 10, 4);
+        return button;
+    }
+
+    private LinearLayout buildPortRow(VhdlStructured.PortRow row) {
+        final LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText nameEdit = structEditText(row.name,
+                getString(R.string.vhdl_graphic_name_hint), 1, InputType.TYPE_CLASS_TEXT);
+        final Button dirButton = structButton(VhdlStructured.directionText(row.direction));
+        final EditText widthEdit = structEditText(String.valueOf(row.width),
+                getString(R.string.vhdl_graphic_width_hint), 0, InputType.TYPE_CLASS_NUMBER);
+        widthEdit.setLayoutParams(new LinearLayout.LayoutParams(48, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final Button removeButton = structButton(getString(R.string.vhdl_graphic_remove));
+        removeButton.setLayoutParams(new LinearLayout.LayoutParams(38, 30));
+        dirButton.setLayoutParams(new LinearLayout.LayoutParams(54, 30));
+
+        nameEdit.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                row.name = s.toString().trim();
+                updateDiagram();
+            }
+        });
+        widthEdit.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                final int parsed = parseWidth(s.toString());
+                if (parsed > 0) {
+                    row.width = parsed;
+                }
+                updateDiagram();
+            }
+        });
+        dirButton.setOnClickListener(view -> {
+            syncInputsToState();
+            row.direction = VhdlStructured.nextDirection(row.direction);
+            dirButton.setText(VhdlStructured.directionText(row.direction));
+            applyStructured();
+        });
+        removeButton.setOnClickListener(view -> {
+            syncInputsToState();
+            structState.ports.remove(row);
+            rebuildPortRows();
+            applyStructured();
+        });
+
+        line.addView(nameEdit);
+        line.addView(dirButton);
+        line.addView(widthEdit);
+        line.addView(removeButton);
+        return line;
+    }
+
+    private LinearLayout buildSignalRow(VhdlStructured.SignalRow row) {
+        final LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText nameEdit = structEditText(row.name,
+                getString(R.string.vhdl_graphic_name_hint), 1, InputType.TYPE_CLASS_TEXT);
+        final EditText widthEdit = structEditText(String.valueOf(row.width),
+                getString(R.string.vhdl_graphic_width_hint), 0, InputType.TYPE_CLASS_NUMBER);
+        widthEdit.setLayoutParams(new LinearLayout.LayoutParams(56, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final Button removeButton = structButton(getString(R.string.vhdl_graphic_remove));
+        removeButton.setLayoutParams(new LinearLayout.LayoutParams(38, 30));
+
+        nameEdit.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                row.name = s.toString().trim();
+            }
+        });
+        widthEdit.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                final int parsed = parseWidth(s.toString());
+                if (parsed > 0) {
+                    row.width = parsed;
+                }
+            }
+        });
+        removeButton.setOnClickListener(view -> {
+            syncInputsToState();
+            structState.signals.remove(row);
+            rebuildSignalRows();
+            applyStructured();
+        });
+
+        line.addView(nameEdit);
+        line.addView(widthEdit);
+        line.addView(removeButton);
+        return line;
+    }
+
+    private static int parseWidth(String raw) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException error) {
+            return -1;
+        }
+    }
+
+    private static abstract class SimpleWatcher implements TextWatcher {
+        @Override
+        public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+        }
+
+        @Override
+        public void onTextChanged(CharSequence s, int start, int before, int count) {
+        }
+    }
+
+    private void syncInputsToState() {
+        if (populatingStruct) {
+            return;
+        }
+        structState.entityName = structEntityInput.getText().toString().trim();
+        structState.statements.clear();
+        for (String line : structStmtInput.getText().toString().split("\n")) {
+            final String trimmed = line.trim();
+            if (!trimmed.isEmpty()) {
+                structState.statements.add(trimmed);
+            }
+        }
+    }
+
+    private void applyStructured() {
+        syncInputsToState();
+        final VhdlStructured.Result result = VhdlStructured.apply(structState);
+        if (result.error != null) {
+            final String firstLine = result.error.split("\n")[0];
+            setStatus(getString(R.string.vhdl_graphic_apply_failed, firstLine), true);
+            showResult(getString(R.string.vhdl_graphic_apply_failed, result.error), true);
+            return;
+        }
+        sourceEditor.setText(result.text);
+        parseAndValidate();
+        setStatus(getString(R.string.vhdl_graphic_applied,
+                structState.ports.size(), structState.signals.size(),
+                structState.statements.size()), false);
     }
 
     private Value parseValue(VhdlCore.Port port, String raw) {

@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 
 import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.CircuitAppearance;
 import com.logisim.evolution.mobile.core.Value;
 
 import java.util.HashMap;
@@ -508,13 +509,17 @@ public final class CircDocumentView extends View {
             canvas.drawCircle(wire.from().x(), wire.from().y(), 4f, paint);
             canvas.drawCircle(wire.to().x(), wire.to().y(), 4f, paint);
         }
+        final CircuitAppearance.State appearance = CircuitAppearance.read(circuit);
+        final boolean evolution = CircuitAppearance.MODE_EVOLUTION.equals(appearance.mode);
         for (int i = 0; i < circuit.components().size(); i++) {
             final var component = circuit.components().get(i);
             final boolean dragged = contains(state.dragIndices, i);
             final int x = component.x() + (dragged ? state.dragDx : 0);
             final int y = component.y() + (dragged ? state.dragDy : 0);
+            final CircuitAppearance.PinEntry pinEntry = appearance.pin(i);
+            final String labelOverride = pinEntry == null ? "" : pinEntry.labelOverride;
             drawComponent(canvas, component, x, y, values.get(i),
-                    contains(state.selection, i), paint, text);
+                    contains(state.selection, i), paint, text, labelOverride, evolution);
         }
         if (state.hasPendingWireStart) {
             paint.setStyle(Paint.Style.STROKE);
@@ -576,19 +581,24 @@ public final class CircDocumentView extends View {
     }
 
     private static void drawComponent(Canvas canvas, CircProject.Component component,
-            int pointX, int pointY, Value value, boolean selected, Paint paint, Paint text) {
+            int pointX, int pointY, Value value, boolean selected, Paint paint, Paint text,
+            String labelOverride, boolean evolution) {
         boolean pin = "Pin".equals(component.name());
         boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
         RectF bounds = componentBounds(component, pointX, pointY);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(outputPin ? 0xff172554 : pin ? 0xff14532d : 0xff1e293b);
-        canvas.drawRoundRect(bounds, 5f, 5f, paint);
+        final float corner = evolution ? 7f : 2f;
+        canvas.drawRoundRect(bounds, corner, corner, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(selected ? 3f : 2f);
-        paint.setColor(selected ? 0xff38bdf8 : 0xff94a3b8);
-        canvas.drawRoundRect(bounds, 5f, 5f, paint);
+        paint.setColor(selected ? 0xff38bdf8 : (evolution ? 0xff38bdf8 : 0xff94a3b8));
+        canvas.drawRoundRect(bounds, corner, corner, paint);
         paint.setStrokeWidth(2f);
-        String label = component.attribute("label");
+        String label = labelOverride;
+        if (label == null || label.isEmpty()) {
+            label = component.attribute("label");
+        }
         if (label == null || label.isEmpty()) {
             label = component.name().replace(" Gate", "");
         }

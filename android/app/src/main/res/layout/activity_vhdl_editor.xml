@@ -43,6 +43,12 @@
                 android:text="@string/vhdl_normalize" />
 
             <Button
+                android:id="@+id/btn_vhdl_struct"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/vhdl_graphic_toggle" />
+
+            <Button
                 android:id="@+id/btn_vhdl_template"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
@@ -67,6 +73,174 @@
                 android:text="@string/vhdl_back" />
         </LinearLayout>
     </HorizontalScrollView>
+
+    <ScrollView
+        android:id="@+id/vhdl_struct_panel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1.15"
+        android:background="@drawable/bg_panel">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingLeft="8dp"
+            android:paddingTop="6dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/vhdl_graphic_entity_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/vhdl_struct_entity"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:hint="@string/vhdl_graphic_entity_hint"
+                    android:inputType="textNoSuggestions"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_vhdl_struct_apply"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_marginEnd="0dp"
+                    android:text="@string/vhdl_graphic_apply" />
+
+                <Button
+                    android:id="@+id/btn_vhdl_struct_reload"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_marginEnd="0dp"
+                    android:text="@string/vhdl_graphic_reload" />
+            </LinearLayout>
+
+            <com.logisim.evolution.mobile.VhdlEntityDiagramView
+                android:id="@+id/vhdl_struct_diagram"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/vhdl_graphic_ports_title"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_vhdl_add_port"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="0dp"
+                    android:text="@string/vhdl_graphic_add_port"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/vhdl_port_rows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/vhdl_graphic_signals_title"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_vhdl_add_signal"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="0dp"
+                    android:text="@string/vhdl_graphic_add_signal"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/vhdl_signal_rows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/vhdl_graphic_stmt_title"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_vhdl_insert_stmt"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="0dp"
+                    android:text="@string/vhdl_graphic_insert_stmt"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/vhdl_struct_stmts"
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:background="@color/panel_dark"
+                android:fontFamily="monospace"
+                android:gravity="top|start"
+                android:hint="@string/vhdl_graphic_stmt_hint"
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:padding="6dp"
+                android:scrollbars="vertical"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </ScrollView>
 
     <EditText
         android:id="@+id/vhdl_source"

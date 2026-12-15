@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -16,10 +15,12 @@ import java.util.TreeSet;
  * {@link ComponentNode}s.
  *
  * <p>A run starts with every net at {@link Value#unknown(int)}, offered to an {@link EventQueue}
- * with a one-tick delay. Each batch commits the delivered net values, evaluates the sink
- * components of every touched net (all components in the first batch, so source components fire),
- * and schedules changed outputs onto their driver nets one tick later. A net with several drivers
- * is resolved through {@link Net#resolve(Map)}, which also normalizes width mismatches.
+ * with a one-tick delay. Source components (components with no input ports) are evaluated once
+ * before the first batch so that stateful sinks observe source values instead of initial unknown
+ * nets on their first evaluation. Each batch commits the delivered net values, evaluates the sink
+ * components of every touched net (all components in the first batch), and schedules changed
+ * outputs onto their driver nets one tick later. A net with several drivers is resolved through
+ * {@link Net#resolve(Map)}, which also normalizes width mismatches.
  *
  * <p>Evaluation within a batch is simultaneous: all affected outputs are computed from the
  * committed net values before any new event is scheduled. The run is single-threaded; create one
@@ -85,12 +86,22 @@ public final class Simulator {
         }
     }
 
-    private final List<Net> nets;
+    private final Net[] nets;
+    private final int[] netIds;
+    private final Map<Integer, Integer> netIndexById;
     private final SimulationOptions.Config options;
-    private final Map<Integer, Net> netsById;
-    private final Map<String, ComponentNode> componentsById;
-    private final Map<String, Integer> sinkNetByEndpoint;
-    private final Map<String, List<Net>> driverNetsByEndpoint;
+
+    private final String[] componentIds;
+    private final ComponentNode[] components;
+    private final String[][] inputNames;
+    private final String[][] outputNames;
+    private final int[][] inputNetIndices;
+    private final int[][] drivenNetsByFlat;
+    private final String[] outputKeys;
+    private final int[] outputOffset;
+    private final int totalOutputs;
+    private final int[][] netSinkComponents;
+    private final int[] sourceOrder;
 
     /**
      * Validates the topology and prepares the id mappings used by {@link #simulate()}.
@@ -169,11 +180,6 @@ public final class Simulator {
             }
         }
 
-        final var frozenDriverNets = new LinkedHashMap<String, List<Net>>();
-        for (final var entry : driverNets.entrySet()) {
-            frozenDriverNets.put(entry.getKey(), List.copyOf(entry.getValue()));
-        }
-
         final var checkedOptions = Objects.requireNonNull(options,
                 "options must not be null");
         final var optionsError = SimulationOptions.validate(checkedOptions);
@@ -182,12 +188,113 @@ public final class Simulator {
                     "invalid simulation options: " + optionsError);
         }
         this.options = checkedOptions;
-        this.nets = List.copyOf(netList);
-        this.netsById = Collections.unmodifiableMap(byNetId);
-        this.componentsById = Collections.unmodifiableMap(byComponentId);
-        this.sinkNetByEndpoint = Collections.unmodifiableMap(sinkNets);
-        this.driverNetsByEndpoint = Collections.unmodifiableMap(frozenDriverNets);
+
+        final int netCount = netList.size();
+        this.nets = netList.toArray(new Net[0]);
+        this.netIds = new int[netCount];
+        final var netIndex = new HashMap<Integer, Integer>(netCount * 2);
+        for (int i = 0; i < netCount; i++) {
+            final var net = this.nets[i];
+            this.netIds[i] = net.id();
+            netIndex.put(net.id(), i);
+        }
+        this.netIndexById = netIndex;
+
+        final int compCount = byComponentId.size();
+        this.componentIds = new String[compCount];
+        this.components = new ComponentNode[compCount];
+        this.inputNames = new String[compCount][];
+        this.outputNames = new String[compCount][];
+        this.inputNetIndices = new int[compCount][];
+        this.outputOffset = new int[compCount];
+        final var componentIndexById = new HashMap<String, Integer>(compCount * 2);
+        int compIdx = 0;
+        for (final var entry : byComponentId.entrySet()) {
+            final var component = entry.getValue();
+            this.componentIds[compIdx] = entry.getKey();
+            componentIndexById.put(entry.getKey(), compIdx);
+            this.components[compIdx] = component;
+            final var inNames = component.inputs();
+            final var inNameArray = new String[inNames.size()];
+            final int[] inNets = new int[inNames.size()];
+            for (int p = 0; p < inNames.size(); p++) {
+                inNameArray[p] = inNames.get(p);
+                final var netId = sinkNets.get(endpointKey(entry.getKey(), p));
+                inNets[p] = netId == null ? -1 : netIndex.get(netId);
+            }
+            this.inputNames[compIdx] = inNameArray;
+            this.inputNetIndices[compIdx] = inNets;
+            final var outNames = component.outputs();
+            final var outNameArray = new String[outNames.size()];
+            for (int p = 0; p < outNames.size(); p++) {
+                outNameArray[p] = outNames.get(p);
+            }
+            this.outputNames[compIdx] = outNameArray;
+            compIdx++;
+        }
+
+        int flat = 0;
+        for (int c = 0; c < compCount; c++) {
+            this.outputOffset[c] = flat;
+            flat += this.outputNames[c].length;
+        }
+        this.totalOutputs = flat;
+        this.drivenNetsByFlat = new int[totalOutputs][];
+        this.outputKeys = new String[totalOutputs];
+        for (int c = 0; c < compCount; c++) {
+            final int base = this.outputOffset[c];
+            for (int p = 0; p < this.outputNames[c].length; p++) {
+                final String key = endpointKey(this.componentIds[c], p);
+                final int flatIdx = base + p;
+                this.outputKeys[flatIdx] = key;
+                final var driven = driverNets.get(key);
+                if (driven == null || driven.isEmpty()) {
+                    this.drivenNetsByFlat[flatIdx] = EMPTY_INTS;
+                } else {
+                    final int[] indices = new int[driven.size()];
+                    for (int i = 0; i < driven.size(); i++) {
+                        indices[i] = netIndex.get(driven.get(i).id());
+                    }
+                    this.drivenNetsByFlat[flatIdx] = indices;
+                }
+            }
+        }
+
+        this.netSinkComponents = new int[netCount][];
+        final boolean[] seenComp = new boolean[compCount];
+        final var sinkBuffer = new ArrayList<Integer>();
+        for (int n = 0; n < netCount; n++) {
+            sinkBuffer.clear();
+            for (final var sink : this.nets[n].sinks()) {
+                final Integer c = componentIndexById.get(sink.componentId());
+                if (c != null && !seenComp[c]) {
+                    seenComp[c] = true;
+                    sinkBuffer.add(c);
+                }
+            }
+            final int[] comps = new int[sinkBuffer.size()];
+            for (int i = 0; i < comps.length; i++) {
+                comps[i] = sinkBuffer.get(i);
+                seenComp[comps[i]] = false;
+            }
+            this.netSinkComponents[n] = comps;
+        }
+
+        final var sources = new ArrayList<Integer>();
+        for (int c = 0; c < compCount; c++) {
+            if (this.inputNames[c].length == 0) {
+                sources.add(c);
+            }
+        }
+        sources.sort((left, right) -> this.componentIds[left]
+                .compareTo(this.componentIds[right]));
+        this.sourceOrder = new int[sources.size()];
+        for (int i = 0; i < sourceOrder.length; i++) {
+            this.sourceOrder[i] = sources.get(i);
+        }
     }
+
+    private static final int[] EMPTY_INTS = new int[0];
 
     /** Effective simulation options used by this simulator. */
     public SimulationOptions.Config options() {
@@ -201,32 +308,59 @@ public final class Simulator {
      * {@link SimulationOptions.UndefinedInputPolicy} before each component evaluation.
      */
     public Result simulate() {
-        final var driverValues = new LinkedHashMap<String, Value>();
-        for (final var component : componentsById.values()) {
-            for (var portId = 0; portId < component.outputs().size(); portId++) {
-                driverValues.put(endpointKey(component.id(), portId), Value.UNKNOWN);
+        final int netCount = nets.length;
+        final int compCount = components.length;
+        final var netValues = new Value[netCount];
+        for (int i = 0; i < netCount; i++) {
+            netValues[i] = Value.unknown(nets[i].width());
+        }
+
+        final var drivenState = new Value[totalOutputs];
+        final var driverValues = new HashMap<String, Value>(totalOutputs * 2 + 1);
+        for (int flat = 0; flat < totalOutputs; flat++) {
+            drivenState[flat] = Value.UNKNOWN;
+            driverValues.put(outputKeys[flat], Value.UNKNOWN);
+        }
+
+        final var latestEvents = new CircuitEvent[netCount];
+        final var pending = new boolean[netCount];
+        final var queue = new EventQueue();
+        boolean saturated = false;
+
+        for (int i = 0; i < netCount; i++) {
+            try {
+                latestEvents[i] = queue.offer(netIds[i], netValues[i], EventQueue.MIN_DELAY);
+                pending[i] = true;
+            } catch (IllegalStateException capacity) {
+                pending[i] = true;
+                saturated = true;
+                break;
             }
         }
 
-        final var netValues = new LinkedHashMap<Integer, Value>();
-        for (final var net : nets) {
-            netValues.put(net.id(), Value.unknown(net.width()));
-        }
+        final var changedOuts = new int[totalOutputs];
+        final var touchedNets = new int[netCount];
+        final var touchedNetStamp = new int[netCount];
+        final var batchTouched = new int[netCount];
+        final var batchTouchedStamp = new int[netCount];
+        final var affected = new int[compCount];
+        final var compStamp = new int[compCount];
+        final var undefinedPolicy = options.undefinedPolicy();
+        int token = 0;
 
-        final var latestEvents = new HashMap<Integer, CircuitEvent>();
-        final var pendingNets = new TreeSet<Integer>();
-        final var queue = new EventQueue();
-        var saturated = false;
-
-        for (final var net : nets) {
-            try {
-                latestEvents.put(net.id(),
-                        queue.offer(net.id(), netValues.get(net.id()), EventQueue.MIN_DELAY));
-                pendingNets.add(net.id());
-            } catch (IllegalStateException capacity) {
-                pendingNets.add(net.id());
-                saturated = true;
-                break;
+        // Sources have no input ports; apply their outputs before the first batch so that
+        // stateful sinks and feedback nets resolve from driven source values, matching ArkTS.
+        if (!saturated && sourceOrder.length > 0) {
+            int changedCount = 0;
+            for (final int c : sourceOrder) {
+                changedCount = evaluateComponent(c, netValues, drivenState, driverValues,
+                        changedOuts, changedCount, undefinedPolicy);
+            }
+            if (changedCount > 0) {
+                token++;
+                saturated = scheduleChanged(changedCount, changedOuts, drivenNetsByFlat,
+                        touchedNets, touchedNetStamp, token, driverValues, netValues,
+                        latestEvents, pending, queue);
             }
         }
 
@@ -235,105 +369,135 @@ public final class Simulator {
         while (!saturated && !queue.isEmpty() && iterations < limit) {
             final var batch = queue.drainBatch();
             iterations++;
+            token++;
 
-            final var touched = new LinkedHashSet<Integer>();
+            int touchedCount = 0;
             for (final var event : batch) {
-                if (latestEvents.get(event.netId()) != event) {
+                final Integer netIdx = netIndexById.get(event.netId());
+                if (netIdx == null || latestEvents[netIdx] != event) {
                     continue;
                 }
-                latestEvents.remove(event.netId());
-                pendingNets.remove(event.netId());
-                netValues.put(event.netId(), event.value());
-                touched.add(event.netId());
+                final int idx = netIdx;
+                latestEvents[idx] = null;
+                pending[idx] = false;
+                netValues[idx] = event.value();
+                if (batchTouchedStamp[idx] != token) {
+                    batchTouchedStamp[idx] = token;
+                    batchTouched[touchedCount++] = idx;
+                }
             }
-            if (touched.isEmpty()) {
+            if (touchedCount == 0) {
                 continue;
             }
 
-            final var affected = new LinkedHashSet<String>();
+            int affectedCount = 0;
             if (iterations == 1) {
-                affected.addAll(componentsById.keySet());
-            }
-            for (final var netId : touched) {
-                final var net = netsById.get(netId);
-                if (net == null) {
-                    continue;
-                }
-                for (final var sink : net.sinks()) {
-                    affected.add(sink.componentId());
+                for (int c = 0; c < compCount; c++) {
+                    compStamp[c] = token;
+                    affected[affectedCount++] = c;
                 }
             }
-
-            final var changedEndpoints = new LinkedHashSet<String>();
-            for (final var componentId : affected) {
-                final var component = componentsById.get(componentId);
-                final var inputs = new LinkedHashMap<String, Value>();
-                for (var portId = 0; portId < component.inputs().size(); portId++) {
-                    final var netId = sinkNetByEndpoint.get(endpointKey(componentId, portId));
-                    final var value = netId == null ? null : netValues.get(netId);
-                    inputs.put(component.inputs().get(portId),
-                            SimulationOptions.applyUndefinedPolicy(
-                                    value == null ? Value.UNKNOWN : value,
-                                    options.undefinedPolicy()));
-                }
-
-                final var outputs = Objects.requireNonNull(
-                        component.evaluate(Collections.unmodifiableMap(inputs)),
-                        "component " + componentId + " returned null outputs");
-                for (var portId = 0; portId < component.outputs().size(); portId++) {
-                    final var value = outputs.get(component.outputs().get(portId));
-                    if (value == null) {
-                        continue;
+            for (int i = 0; i < touchedCount; i++) {
+                for (final int c : netSinkComponents[batchTouched[i]]) {
+                    if (compStamp[c] != token) {
+                        compStamp[c] = token;
+                        affected[affectedCount++] = c;
                     }
-                    final var endpoint = endpointKey(componentId, portId);
-                    if (value.equals(driverValues.get(endpoint))) {
-                        continue;
-                    }
-                    driverValues.put(endpoint, value);
-                    changedEndpoints.add(endpoint);
                 }
             }
 
-            final var touchedNets = new LinkedHashSet<Integer>();
-            for (final var endpoint : changedEndpoints) {
-                final var drivenNets = driverNetsByEndpoint.get(endpoint);
-                if (drivenNets == null) {
-                    continue;
-                }
-                for (final var net : drivenNets) {
-                    touchedNets.add(net.id());
-                }
+            int changedCount = 0;
+            for (int i = 0; i < affectedCount; i++) {
+                changedCount = evaluateComponent(affected[i], netValues, drivenState,
+                        driverValues, changedOuts, changedCount, undefinedPolicy);
             }
-
-            for (final var netId : touchedNets) {
-                final var net = netsById.get(netId);
-                if (net == null) {
-                    continue;
-                }
-                final var resolved = net.resolve(driverValues);
-                final var lastEvent = latestEvents.get(netId);
-                final var expected = lastEvent != null
-                        ? lastEvent.value()
-                        : netValues.get(netId);
-                if (resolved.equals(expected)) {
-                    continue;
-                }
-                try {
-                    latestEvents.put(netId,
-                            queue.offer(netId, resolved, EventQueue.MIN_DELAY));
-                    pendingNets.add(netId);
-                } catch (IllegalStateException capacity) {
-                    pendingNets.add(netId);
-                    saturated = true;
-                    break;
-                }
+            if (changedCount == 0) {
+                continue;
             }
+            saturated = scheduleChanged(changedCount, changedOuts, drivenNetsByFlat,
+                    touchedNets, touchedNetStamp, token, driverValues, netValues,
+                    latestEvents, pending, queue);
         }
 
         final boolean limitExceeded = saturated
                 || (iterations >= limit && !queue.isEmpty());
-        return new Result(netValues, new ArrayList<>(pendingNets), iterations,
-                limitExceeded);
+        final var finalValues = new LinkedHashMap<Integer, Value>(netCount * 2 + 1);
+        final var oscillating = new ArrayList<Integer>();
+        for (int i = 0; i < netCount; i++) {
+            finalValues.put(netIds[i], netValues[i]);
+            if (pending[i]) {
+                oscillating.add(netIds[i]);
+            }
+        }
+        return new Result(finalValues, oscillating, iterations, limitExceeded);
+    }
+
+    private int evaluateComponent(int componentIndex, Value[] netValues,
+            Value[] drivenState, Map<String, Value> driverValues, int[] changedOuts,
+            int changedCount, SimulationOptions.UndefinedInputPolicy undefinedPolicy) {
+        final String[] inNames = inputNames[componentIndex];
+        final int[] inNets = inputNetIndices[componentIndex];
+        final var inputs = new LinkedHashMap<String, Value>(
+                inNames.length == 0 ? 1 : inNames.length * 2);
+        for (int p = 0; p < inNames.length; p++) {
+            final int netIdx = inNets[p];
+            final Value raw = netIdx < 0 ? Value.UNKNOWN : netValues[netIdx];
+            inputs.put(inNames[p],
+                    SimulationOptions.applyUndefinedPolicy(raw, undefinedPolicy));
+        }
+        final ComponentNode component = components[componentIndex];
+        final var outputs = Objects.requireNonNull(
+                component.evaluate(Collections.unmodifiableMap(inputs)),
+                "component " + componentIds[componentIndex] + " returned null outputs");
+        final String[] outNames = outputNames[componentIndex];
+        final int base = outputOffset[componentIndex];
+        for (int p = 0; p < outNames.length; p++) {
+            final Value value = outputs.get(outNames[p]);
+            if (value == null) {
+                continue;
+            }
+            final int flat = base + p;
+            if (value.equals(drivenState[flat])) {
+                continue;
+            }
+            drivenState[flat] = value;
+            driverValues.put(outputKeys[flat], value);
+            changedOuts[changedCount++] = flat;
+        }
+        return changedCount;
+    }
+
+    private boolean scheduleChanged(int changedCount, int[] changedOuts,
+            int[][] drivenNetsByFlat, int[] touchedNets, int[] touchedNetStamp, int token,
+            Map<String, Value> driverValues, Value[] netValues,
+            CircuitEvent[] latestEvents, boolean[] pending, EventQueue queue) {
+        int touchedCount = 0;
+        for (int i = 0; i < changedCount; i++) {
+            for (final int ni : drivenNetsByFlat[changedOuts[i]]) {
+                if (touchedNetStamp[ni] != token) {
+                    touchedNetStamp[ni] = token;
+                    touchedNets[touchedCount++] = ni;
+                }
+            }
+        }
+        for (int i = 0; i < touchedCount; i++) {
+            final int ni = touchedNets[i];
+            final var net = nets[ni];
+            final var resolved = net.resolve(driverValues);
+            final var lastEvent = latestEvents[ni];
+            final var expected = lastEvent != null ? lastEvent.value() : netValues[ni];
+            if (resolved.equals(expected)) {
+                continue;
+            }
+            try {
+                latestEvents[ni] = queue.offer(net.id(), resolved, EventQueue.MIN_DELAY);
+                pending[ni] = true;
+            } catch (IllegalStateException capacity) {
+                pending[ni] = true;
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String endpointKey(Net.Endpoint endpoint) {

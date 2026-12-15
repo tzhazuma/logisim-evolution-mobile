@@ -33,6 +33,7 @@ public final class Net {
     private final List<Point> points;
     private final List<Endpoint> drivers;
     private final List<Endpoint> sinks;
+    private final String[] driverKeys;
 
     public Net(int id, int width, List<Point> points,
             List<Endpoint> drivers, List<Endpoint> sinks) {
@@ -48,6 +49,11 @@ public final class Net {
         this.points = copyPoints(points);
         this.drivers = copyEndpoints(drivers, "drivers");
         this.sinks = copyEndpoints(sinks, "sinks");
+        this.driverKeys = new String[this.drivers.size()];
+        for (int i = 0; i < this.drivers.size(); i++) {
+            final var driver = this.drivers.get(i);
+            this.driverKeys[i] = driver.componentId() + ":" + driver.portId();
+        }
     }
 
     private static List<Point> copyPoints(List<Point> points) {
@@ -103,27 +109,30 @@ public final class Net {
         if (drivenValues == null) {
             return Value.unknown(width);
         }
-        var result = Value.NIL;
-        var any = false;
-        for (final var driver : drivers) {
-            var value = lookup(drivenValues, driver);
-            if (value == null) {
-                value = Value.unknown(width);
-            } else if (value.width() != width) {
-                value = fitWidth(value, width);
-            }
-            result = result.combine(value);
-            any = true;
+        final int driverCount = drivers.size();
+        if (driverCount == 0) {
+            return Value.unknown(width);
         }
-        return any ? result : Value.unknown(width);
+        if (driverCount == 1) {
+            return resolveDriver(drivenValues, drivers.get(0), driverKeys[0]);
+        }
+        var result = Value.NIL;
+        for (int i = 0; i < driverCount; i++) {
+            result = result.combine(resolveDriver(drivenValues, drivers.get(i), driverKeys[i]));
+        }
+        return result;
     }
 
-    private static Value lookup(Map<String, Value> drivenValues, Endpoint endpoint) {
-        var value = drivenValues.get(endpoint.componentId() + ":" + endpoint.portId());
+    private Value resolveDriver(Map<String, Value> drivenValues, Endpoint endpoint,
+            String key) {
+        var value = drivenValues.get(key);
         if (value == null) {
             value = drivenValues.get(endpoint.componentId());
         }
-        return value;
+        if (value == null) {
+            return Value.unknown(width);
+        }
+        return value.width() == width ? value : fitWidth(value, width);
     }
 
     private static Value fitWidth(Value value, int width) {

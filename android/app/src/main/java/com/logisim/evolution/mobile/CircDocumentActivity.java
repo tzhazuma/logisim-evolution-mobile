@@ -47,6 +47,7 @@ import com.logisim.evolution.mobile.core.CircSimulationOptionsStore;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.CircXmlWriter;
+import com.logisim.evolution.mobile.core.CircuitAppearance;
 import com.logisim.evolution.mobile.core.CircuitStatistics;
 import com.logisim.evolution.mobile.core.CircuitTree;
 import com.logisim.evolution.mobile.core.ComponentFavoritesStore;
@@ -374,6 +375,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         diagnoseWireButton.setOnClickListener(view -> runWireDiagnostics());
         historyButton.setOnClickListener(view -> showHistoryDialog());
         statsButton.setOnClickListener(view -> showStatisticsDialog());
+        findViewById(R.id.btn_circ_appearance).setOnClickListener(view -> showAppearanceDialog());
         frontButton.setOnClickListener(view -> bringSelectionToFront());
         backButton.setOnClickListener(view -> sendSelectionToBack());
         checkPendingDraft();
@@ -2530,6 +2532,228 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 })
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .show();
+    }
+
+    private void showAppearanceDialog() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final CircuitAppearance.State state = CircuitAppearance.read(circuit);
+        final int panelColor = getResources().getColor(R.color.panel_dark);
+        final int textColor = getResources().getColor(R.color.text_primary);
+        final int secondaryColor = getResources().getColor(R.color.text_secondary);
+        final int accentColor = getResources().getColor(R.color.accent);
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(panelColor);
+        final int pad = dp(16);
+        root.setPadding(pad, dp(12), pad, dp(12));
+
+        final TextView summary = new TextView(this);
+        summary.setTextColor(textColor);
+        summary.setTextSize(14f);
+        summary.setText(getString(R.string.appearance_mode_summary, state.mode,
+                state.modeExplicit ? getString(R.string.appearance_mode_explicit)
+                        : getString(R.string.appearance_mode_default)));
+        root.addView(summary);
+
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+        final LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setPadding(0, dp(8), 0, dp(8));
+        final Button classicButton = new Button(this);
+        classicButton.setText(R.string.appearance_mode_classic);
+        classicButton.setEnabled(!"classic".equals(state.mode));
+        classicButton.setOnClickListener(v -> {
+            if (dialogRef[0] != null) {
+                dialogRef[0].dismiss();
+            }
+            applyAppearanceMode(CircuitAppearance.MODE_CLASSIC);
+        });
+        modeRow.addView(classicButton);
+        final Button evolutionButton = new Button(this);
+        evolutionButton.setText(R.string.appearance_mode_evolution);
+        evolutionButton.setEnabled(!"evolution".equals(state.mode));
+        evolutionButton.setOnClickListener(v -> {
+            if (dialogRef[0] != null) {
+                dialogRef[0].dismiss();
+            }
+            applyAppearanceMode(CircuitAppearance.MODE_EVOLUTION);
+        });
+        modeRow.addView(evolutionButton);
+        root.addView(modeRow);
+
+        final TextView symbolsHeader = new TextView(this);
+        symbolsHeader.setTextColor(accentColor);
+        symbolsHeader.setText(R.string.appearance_symbol_label_hint);
+        root.addView(symbolsHeader);
+        final EditText symbolInput = new EditText(this);
+        symbolInput.setHint(circuit.name());
+        symbolInput.setText(state.symbolLabel);
+        symbolInput.setTextColor(textColor);
+        symbolInput.setHintTextColor(secondaryColor);
+        root.addView(symbolInput);
+
+        final TextView pinsHeader = new TextView(this);
+        pinsHeader.setTextColor(accentColor);
+        pinsHeader.setText(R.string.appearance_pins_header);
+        pinsHeader.setPadding(0, dp(10), 0, dp(4));
+        root.addView(pinsHeader);
+        if (state.pins.isEmpty()) {
+            final TextView empty = new TextView(this);
+            empty.setText(R.string.appearance_no_pins);
+            empty.setTextColor(secondaryColor);
+            root.addView(empty);
+        }
+        final Map<Integer, EditText> pinInputs = new LinkedHashMap<>();
+        final Map<Integer, String[]> pinPositions = new LinkedHashMap<>();
+        for (final CircuitAppearance.PinEntry pin : state.pins) {
+            final TextView pinTitle = new TextView(this);
+            final boolean overridden = !pin.labelOverride.isEmpty() || !"auto".equals(pin.position);
+            pinTitle.setText(getString(R.string.appearance_pin_row, pin.index, pin.name) + "  "
+                    + getString(overridden ? R.string.appearance_override_present
+                            : R.string.appearance_override_none, pin.effectiveLabel()));
+            pinTitle.setTextColor(textColor);
+            root.addView(pinTitle);
+            final LinearLayout pinRow = new LinearLayout(this);
+            pinRow.setOrientation(LinearLayout.HORIZONTAL);
+            pinRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            final EditText labelInput = new EditText(this);
+            labelInput.setHint(pin.defaultLabel);
+            labelInput.setText(pin.labelOverride);
+            labelInput.setTextColor(textColor);
+            labelInput.setHintTextColor(secondaryColor);
+            labelInput.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            pinRow.addView(labelInput);
+            pinInputs.put(pin.index, labelInput);
+            final String[] pos = {pin.position};
+            pinPositions.put(pin.index, pos);
+            final Button posButton = new Button(this);
+            posButton.setText(getString(R.string.appearance_pin_position, pos[0]));
+            posButton.setOnClickListener(v -> {
+                int next = 0;
+                for (int i = 0; i < CircuitAppearance.POSITIONS.length; i++) {
+                    if (CircuitAppearance.POSITIONS[i].equals(pos[0])) {
+                        next = (i + 1) % CircuitAppearance.POSITIONS.length;
+                        break;
+                    }
+                }
+                pos[0] = CircuitAppearance.POSITIONS[next];
+                posButton.setText(getString(R.string.appearance_pin_position, pos[0]));
+            });
+            pinRow.addView(posButton);
+            root.addView(pinRow);
+        }
+
+        final TextView paddingNote = new TextView(this);
+        paddingNote.setText(state.hasCustomAppearXml
+                ? R.string.appearance_unsupported_graphics
+                : R.string.appearance_no_custom_appear);
+        paddingNote.setTextColor(state.hasCustomAppearXml
+                ? getResources().getColor(R.color.signal_x) : secondaryColor);
+        paddingNote.setTextSize(11f);
+        paddingNote.setPadding(0, dp(8), 0, dp(4));
+        root.addView(paddingNote);
+
+        final TextView preview = new TextView(this);
+        final StringBuilder previewText = new StringBuilder();
+        for (final String line : CircuitAppearance.previewLines(circuit)) {
+            if (previewText.length() > 0) {
+                previewText.append('\n');
+            }
+            previewText.append(line);
+        }
+        preview.setText(previewText.toString());
+        preview.setTextColor(secondaryColor);
+        preview.setTypeface(android.graphics.Typeface.MONOSPACE);
+        preview.setTextSize(12f);
+        preview.setPadding(0, dp(6), 0, dp(8));
+        root.addView(preview);
+
+        final LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Button saveButton = new Button(this);
+        saveButton.setText(R.string.appearance_apply_overrides);
+        actionRow.addView(saveButton);
+        final Button resetButton = new Button(this);
+        resetButton.setText(R.string.appearance_reset);
+        actionRow.addView(resetButton);
+        root.addView(actionRow);
+
+        final ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(panelColor);
+        scroll.addView(root);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.appearance_title)
+                .setView(scroll)
+                .setNegativeButton(R.string.appearance_close, null)
+                .create();
+        saveButton.setOnClickListener(v -> {
+            final Map<Integer, String> labels = new LinkedHashMap<>();
+            final Map<Integer, String> positions = new LinkedHashMap<>();
+            for (final var entry : pinInputs.entrySet()) {
+                final String value = entry.getValue().getText().toString().trim();
+                if (!value.isEmpty()) {
+                    labels.put(entry.getKey(), value);
+                }
+                final String pos = pinPositions.get(entry.getKey())[0];
+                if (!"auto".equals(pos)) {
+                    positions.put(entry.getKey(), pos);
+                }
+            }
+            final CircProject updated;
+            try {
+                updated = CircuitAppearance.withOverrides(project, circuit.name(),
+                        symbolInput.getText().toString(), labels, positions);
+            } catch (RuntimeException error) {
+                showEditError(error);
+                return;
+            }
+            dialog.dismiss();
+            if (applyEdit(updated, getString(R.string.appearance_hist_overrides))) {
+                Toast.makeText(this, R.string.appearance_saved_overrides, Toast.LENGTH_SHORT).show();
+            }
+            showAppearanceDialog();
+        });
+        resetButton.setOnClickListener(v -> {
+            final CircProject updated;
+            try {
+                updated = CircuitAppearance.reset(project, circuit.name());
+            } catch (RuntimeException error) {
+                showEditError(error);
+                return;
+            }
+            dialog.dismiss();
+            if (applyEdit(updated, getString(R.string.appearance_hist_reset))) {
+                Toast.makeText(this, R.string.appearance_reset_done, Toast.LENGTH_SHORT).show();
+            }
+            showAppearanceDialog();
+        });
+        dialogRef[0] = dialog;
+        dialog.show();
+    }
+
+    private void applyAppearanceMode(String mode) {
+        if (project == null || circuit == null) {
+            return;
+        }
+        try {
+            final CircProject updated = CircuitAppearance.withMode(project, circuit.name(), mode);
+            if (applyEdit(updated, getString(R.string.appearance_hist_mode))) {
+                Toast.makeText(this, getString(R.string.appearance_saved_mode, mode),
+                        Toast.LENGTH_SHORT).show();
+            }
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        // Rebuild the dialog so the mode indicator reflects the edit.
+        if (!isFinishing()) {
+            showAppearanceDialog();
+        }
     }
 
     private void showStatisticsDialog() {
