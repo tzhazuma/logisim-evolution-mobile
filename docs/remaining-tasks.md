@@ -251,7 +251,7 @@ flowchart TD
 - [ ] 两端统一语料逐网络结果回归
 - [ ] 全部器件的无头行为验证
 - [x] `.circ` 上游/共享样例回归（15 个电路：两端读写稳定、序列化字节一致、展开映射仿真通过；修复 ArkTS 注释/未知节点保序与展平 PULL/分线器语义）
-- [ ] 两端新编辑器安装启动和交互验证
+- [ ] 两端新编辑器安装启动和交互验证（Android 模拟器已安装最新 APK，启动 Preferences/外部工具/Tcl/Verilog/VHDL/SoC 六个工作台无崩溃，SoC 汇编+运行 34 步 a0=0x37 通过；HarmonyOS 设备交互与余下界面交互待验证）
 - [ ] Android lint、APK 签名与发布包
 - [ ] HarmonyOS ArkTS 检查、签名 HAP 与安装验证
 - [ ] 全功能版本说明、限制说明和 GitHub 发布
