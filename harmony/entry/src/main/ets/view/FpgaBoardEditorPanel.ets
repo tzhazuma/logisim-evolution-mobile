@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - FPGA board editor panel.
  *
@@ -131,6 +139,26 @@ class EditorComponentRow {
 
 @Component
 export struct FpgaBoardEditorPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   boardId: string = '';
   rawfilePath: string = '';
   onBack: () => void = () => {};
@@ -174,6 +202,7 @@ export struct FpgaBoardEditorPanel {
   private draft: FpgaDraftBoard | null = null;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     this.loadDraft();
   }
 
@@ -743,13 +772,13 @@ export struct FpgaBoardEditorPanel {
     Column({ space: 3 }) {
       Text(label)
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       TextInput({ text: value, placeholder: label })
         .fontSize(13)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
+        .backgroundColor(this.palette().panel)
         .borderRadius(8)
         .height(36)
         .padding({ left: 10, right: 10 })
@@ -767,7 +796,7 @@ export struct FpgaBoardEditorPanel {
     Text(title)
       .fontSize(12)
       .fontWeight(700)
-      .fontColor(TEXT)
+      .fontColor(this.palette().text)
       .width('100%')
       .margin({ top: 4, bottom: 6 })
   }
@@ -782,18 +811,18 @@ export struct FpgaBoardEditorPanel {
         .width('100%')
       TextInput({ text: this.editName, placeholder: '引脚名称' })
         .fontSize(13)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
+        .backgroundColor(this.palette().panel)
         .borderRadius(8)
         .height(34)
         .padding({ left: 10, right: 10 })
         .onChange((value: string): void => {
           this.editName = value;
         })
-      Text('方向')
+      Text(this.t('方向', 'Direction'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(EDIT_DIRECTIONS, (dir: FpgaPinDirection) => {
@@ -808,9 +837,9 @@ export struct FpgaBoardEditorPanel {
         }, (dir: FpgaPinDirection) => dir)
       }
       .width('100%')
-      Text('IO 标准')
+      Text(this.t('IO 标准', 'IO standard'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(FPGA_EDITOR_IO_STANDARDS, (value: string) => {
@@ -825,9 +854,9 @@ export struct FpgaBoardEditorPanel {
         }, (value: string) => value)
       }
       .width('100%')
-      Text('上下拉行为')
+      Text(this.t('上下拉行为', 'Pull behavior'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(FPGA_EDITOR_PULL_BEHAVIORS, (value: string) => {
@@ -842,9 +871,9 @@ export struct FpgaBoardEditorPanel {
         }, (value: string) => value)
       }
       .width('100%')
-      Text('活动电平')
+      Text(this.t('活动电平', 'Activity level'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         EditorChip({
@@ -867,9 +896,9 @@ export struct FpgaBoardEditorPanel {
         }, (value: string) => value)
       }
       .width('100%')
-      Text('驱动强度')
+      Text(this.t('驱动强度', 'Drive strength'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(FPGA_EDITOR_DRIVE_STRENGTHS, (value: string) => {
@@ -902,9 +931,9 @@ export struct FpgaBoardEditorPanel {
     }
     .width('100%')
     .padding(8)
-    .backgroundColor(CARD_DARK)
+    .backgroundColor(this.palette().panel)
     .borderRadius(8)
-    .border({ width: 1, color: BORDER })
+    .border({ width: 1, color: this.palette().border })
     .alignItems(HorizontalAlign.Start)
     .margin({ top: 6 })
   }
@@ -919,9 +948,9 @@ export struct FpgaBoardEditorPanel {
         .width('100%')
       TextInput({ text: this.addPinName, placeholder: '引脚名称' })
         .fontSize(13)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
+        .backgroundColor(this.palette().panel)
         .borderRadius(8)
         .height(34)
         .padding({ left: 10, right: 10 })
@@ -961,9 +990,9 @@ export struct FpgaBoardEditorPanel {
     }
     .width('100%')
     .padding(8)
-    .backgroundColor(CARD_DARK)
+    .backgroundColor(this.palette().panel)
     .borderRadius(8)
-    .border({ width: 1, color: BORDER })
+    .border({ width: 1, color: this.palette().border })
     .alignItems(HorizontalAlign.Start)
     .margin({ top: 6 })
   }
@@ -978,9 +1007,9 @@ export struct FpgaBoardEditorPanel {
         .width('100%')
       TextInput({ text: this.bulkNames, placeholder: '引脚1, 引脚2, …（逗号分隔）' })
         .fontSize(13)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
+        .backgroundColor(this.palette().panel)
         .borderRadius(8)
         .height(34)
         .padding({ left: 10, right: 10 })
@@ -1020,9 +1049,9 @@ export struct FpgaBoardEditorPanel {
     }
     .width('100%')
     .padding(8)
-    .backgroundColor(CARD_DARK)
+    .backgroundColor(this.palette().panel)
     .borderRadius(8)
-    .border({ width: 1, color: BORDER })
+    .border({ width: 1, color: this.palette().border })
     .alignItems(HorizontalAlign.Start)
     .margin({ top: 6 })
   }
@@ -1030,14 +1059,14 @@ export struct FpgaBoardEditorPanel {
   @Builder
   addComponentForm() {
     Column({ space: 6 }) {
-      Text('添加 IO 组件')
+      Text(this.t('添加 IO 组件', 'Add IO component'))
         .fontSize(12)
         .fontWeight(600)
         .fontColor(ACCENT)
         .width('100%')
-      Text('组件类型')
+      Text(this.t('组件类型', 'Component type'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(FPGA_EDITOR_COMPONENT_TYPES, (type: string) => {
@@ -1054,9 +1083,9 @@ export struct FpgaBoardEditorPanel {
       .width('100%')
       TextInput({ text: this.newComponentLabel, placeholder: '组件标签' })
         .fontSize(13)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
+        .backgroundColor(this.palette().panel)
         .borderRadius(8)
         .height(34)
         .padding({ left: 10, right: 10 })
@@ -1082,9 +1111,9 @@ export struct FpgaBoardEditorPanel {
     }
     .width('100%')
     .padding(8)
-    .backgroundColor(CARD_DARK)
+    .backgroundColor(this.palette().panel)
     .borderRadius(8)
-    .border({ width: 1, color: BORDER })
+    .border({ width: 1, color: this.palette().border })
     .alignItems(HorizontalAlign.Start)
     .margin({ bottom: 8 })
   }
@@ -1092,23 +1121,23 @@ export struct FpgaBoardEditorPanel {
   build() {
     Column() {
       Row({ space: 10 }) {
-        Text('← 返回')
+        Text(this.t('← 返回', '← Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
+          .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding(8)
           .onClick(() => {
             this.onBack();
           })
         Column() {
-          Text('开发板编辑器')
+          Text(this.t('开发板编辑器', 'Board Editor'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.boardId + ' · ' + this.rawfilePath)
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 2 })
@@ -1123,7 +1152,7 @@ export struct FpgaBoardEditorPanel {
         Column({ space: 8 }) {
           Text(this.status)
             .fontSize(11)
-            .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+            .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
             .width('100%')
 
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
@@ -1200,7 +1229,7 @@ export struct FpgaBoardEditorPanel {
               })
               Text('时钟 IO 标准')
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(FPGA_EDITOR_IO_STANDARDS, (value: string) => {
@@ -1216,7 +1245,7 @@ export struct FpgaBoardEditorPanel {
               .width('100%')
               Text('时钟上下拉')
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(FPGA_EDITOR_PULL_BEHAVIORS, (value: string) => {
@@ -1232,7 +1261,7 @@ export struct FpgaBoardEditorPanel {
               .width('100%')
               Text('默认 IO 标准')
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(FPGA_EDITOR_IO_STANDARDS, (value: string) => {
@@ -1248,7 +1277,7 @@ export struct FpgaBoardEditorPanel {
               .width('100%')
               Text('未使用引脚上下拉')
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(FPGA_EDITOR_PULL_BEHAVIORS, (value: string) => {
@@ -1265,17 +1294,17 @@ export struct FpgaBoardEditorPanel {
             }
             .width('100%')
             .padding(10)
-            .backgroundColor(CARD_BG)
+            .backgroundColor(this.palette().card)
             .borderRadius(10)
-            .border({ width: 1, color: BORDER })
+            .border({ width: 1, color: this.palette().border })
             .alignItems(HorizontalAlign.Start)
 
             if (this.xmlOpen && this.xmlPreview.length > 0) {
               Column({ space: 4 }) {
-                Text('XML 预览')
+                Text(this.t('XML 预览', 'XML preview'))
                   .fontSize(12)
                   .fontWeight(700)
-                  .fontColor(TEXT)
+                  .fontColor(this.palette().text)
                   .width('100%')
                 Text(this.xmlPreview)
                   .fontSize(10)
@@ -1292,15 +1321,15 @@ export struct FpgaBoardEditorPanel {
               }
               .width('100%')
               .padding(10)
-              .backgroundColor(CARD_DARK)
+              .backgroundColor(this.palette().panel)
               .borderRadius(10)
-              .border({ width: 1, color: BORDER })
+              .border({ width: 1, color: this.palette().border })
               .alignItems(HorizontalAlign.Start)
             }
 
             Text('IO 组件与引脚（' + this.componentRows().length + ' 个组件）')
               .fontSize(12)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
 
             ForEach(this.componentRows(), (component: EditorComponentRow) => {
@@ -1343,9 +1372,9 @@ export struct FpgaBoardEditorPanel {
                   Row({ space: 6 }) {
                     TextInput({ text: this.renameComponentLabel, placeholder: '组件标签' })
                       .fontSize(13)
-                      .fontColor(TEXT)
+                      .fontColor(this.palette().text)
                       .placeholderColor('#64748b')
-                      .backgroundColor(CARD_DARK)
+                      .backgroundColor(this.palette().panel)
                       .borderRadius(8)
                       .height(34)
                       .padding({ left: 10, right: 10 })
@@ -1353,7 +1382,7 @@ export struct FpgaBoardEditorPanel {
                       .onChange((value: string): void => {
                         this.renameComponentLabel = value;
                       })
-                    Text('应用')
+                    Text(this.t('应用', 'Apply'))
                       .fontSize(12)
                       .fontColor('#0b1220')
                       .fontWeight(600)
@@ -1363,10 +1392,10 @@ export struct FpgaBoardEditorPanel {
                       .onClick(() => {
                         this.applyRenameComponent();
                       })
-                    Text('取消')
+                    Text(this.t('取消', 'Cancel'))
                       .fontSize(12)
                       .fontColor('#cbd5e1')
-                      .backgroundColor(CARD_DARK)
+                      .backgroundColor(this.palette().panel)
                       .borderRadius(8)
                       .padding({ left: 10, right: 10, top: 7, bottom: 7 })
                       .onClick(() => {
@@ -1379,16 +1408,16 @@ export struct FpgaBoardEditorPanel {
                 }
 
                 if (component.pins.length === 0) {
-                  Text('无引脚')
+                  Text(this.t('无引脚', 'No pins'))
                     .fontSize(11)
-                    .fontColor(MUTED)
+                    .fontColor(this.palette().muted)
                     .width('100%')
                 } else {
                   ForEach(component.pins, (pin: EditorPinRow) => {
                     Column({ space: 4 }) {
                       Text(pin.summary)
                         .fontSize(11)
-                        .fontColor(TEXT)
+                        .fontColor(this.palette().text)
                         .width('100%')
                       Flex({ wrap: FlexWrap.Wrap }) {
                         EditorChip({
@@ -1415,7 +1444,7 @@ export struct FpgaBoardEditorPanel {
                     }
                     .width('100%')
                     .padding({ left: 8, top: 4, bottom: 4 })
-                    .backgroundColor(CARD_DARK)
+                    .backgroundColor(this.palette().panel)
                     .borderRadius(8)
                     .alignItems(HorizontalAlign.Start)
                   }, (pin: EditorPinRow) => pin.key)
@@ -1434,18 +1463,18 @@ export struct FpgaBoardEditorPanel {
               }
               .width('100%')
               .padding(10)
-              .backgroundColor(CARD_BG)
+              .backgroundColor(this.palette().card)
               .borderRadius(10)
-              .border({ width: 1, color: BORDER })
+              .border({ width: 1, color: this.palette().border })
               .alignItems(HorizontalAlign.Start)
             }, (component: EditorComponentRow) => component.key)
           }
 
           if (this.diagnosticsText.length > 0) {
             Column({ space: 4 }) {
-              Text('校验诊断')
+              Text(this.t('校验诊断', 'Validation diagnostics'))
                 .fontSize(12)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
               Text(this.diagnosticsText)
                 .fontSize(11)
@@ -1455,9 +1484,9 @@ export struct FpgaBoardEditorPanel {
             }
             .width('100%')
             .padding(10)
-            .backgroundColor(CARD_DARK)
+            .backgroundColor(this.palette().panel)
             .borderRadius(10)
-            .border({ width: 1, color: BORDER })
+            .border({ width: 1, color: this.palette().border })
             .alignItems(HorizontalAlign.Start)
           }
         }
@@ -1469,6 +1498,6 @@ export struct FpgaBoardEditorPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

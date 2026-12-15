@@ -24,16 +24,33 @@ public final class CircuitSimulator {
         private final Map<String, LogicValue> values;
         public final boolean oscillating;
         public final int iterations;
+        private final String fallbackReason;
 
         Result(Map<String, LogicValue> values, boolean oscillating, int iterations) {
+            this(values, oscillating, iterations, null);
+        }
+
+        Result(Map<String, LogicValue> values, boolean oscillating, int iterations,
+                String fallbackReason) {
             this.values = Collections.unmodifiableMap(values);
             this.oscillating = oscillating;
             this.iterations = iterations;
+            this.fallbackReason = fallbackReason;
         }
 
         public LogicValue valueOf(String componentId) {
             LogicValue value = values.get(componentId);
             return value == null ? LogicValue.UNKNOWN : value;
+        }
+
+        /** True when the legacy single-bit simulator produced this result as a fallback. */
+        public boolean legacyFallback() {
+            return fallbackReason != null;
+        }
+
+        /** Reason the new core could not simulate the circuit, or null when it did. */
+        public String fallbackReason() {
+            return fallbackReason;
         }
     }
 

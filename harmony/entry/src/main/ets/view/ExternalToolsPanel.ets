@@ -1,3 +1,10 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
 /**
  * Logisim Mobile - external tools configuration and script workbench.
  *
@@ -42,6 +49,26 @@ const SAMPLE_VERILOG: string =
 
 @Component
 export struct ExternalToolsPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   /** Called when the user taps back. */
   onBack: () => void = () => {};
 
@@ -66,6 +93,7 @@ export struct ExternalToolsPanel {
   @State saving: boolean = false;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     const context: common.Context | undefined = this.getUIContext().getHostContext();
     this.store.open(context);
     this.service = new ExternalToolService(this.store);
@@ -120,7 +148,7 @@ export struct ExternalToolsPanel {
     if (state === 1) {
       return WARN_TEXT;
     }
-    return MUTED;
+    return this.palette().muted;
   }
 
   private savePaths(): void {
@@ -294,8 +322,8 @@ export struct ExternalToolsPanel {
       .fontColor('#cbd5e1')
       .textAlign(TextAlign.Center)
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(CARD_BG)
-      .border({ width: 1, color: BORDER })
+      .backgroundColor(this.palette().card)
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(9)
       .onClick(() => {
         this.toolAction(actionId);
@@ -308,14 +336,14 @@ export struct ExternalToolsPanel {
     Column() {
       Text(label)
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .margin({ top: 8, bottom: 4 })
       TextInput({ text: value, placeholder: hint })
         .fontSize(12)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
-        .border({ width: 1, color: BORDER })
+        .backgroundColor(this.palette().panel)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(8)
         .height(38)
         .width('100%')
@@ -343,7 +371,7 @@ export struct ExternalToolsPanel {
     Text(text)
       .fontSize(13)
       .fontWeight(700)
-      .fontColor(TEXT)
+      .fontColor(this.palette().text)
       .margin({ bottom: 4 })
   }
 
@@ -351,13 +379,13 @@ export struct ExternalToolsPanel {
     Column({ space: 8 }) {
       Row() {
         Column() {
-          Text('外部工具工作台')
+          Text(this.t('外部工具工作台', 'External Tools Workbench'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.headerStatus)
             .fontSize(11)
-            .fontColor(this.headerError ? ERROR_TEXT : MUTED)
+            .fontColor(this.headerError ? ERROR_TEXT : this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -365,11 +393,11 @@ export struct ExternalToolsPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -382,9 +410,9 @@ export struct ExternalToolsPanel {
         Column() {
           Column() {
             this.sectionTitle('工具路径（保存到偏好设置）')
-            Text('路径仅保存并校验可用性；移动端不会启动外部可执行程序。')
+            Text(this.t('路径仅保存并校验可用性；移动端不会启动外部可执行程序。', 'Paths are only stored and validated; no external executable is launched on mobile.'))
               .fontSize(11)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
             this.pathField('VHDL 仿真器路径（ModelSim/Questa vsim）',
               '例如 /opt/questa/bin/vsim', this.vhdlPath, this.vhdlStatus, this.vhdlState, 0)
@@ -393,7 +421,7 @@ export struct ExternalToolsPanel {
             this.pathField('FPGA 工具路径（Vivado/Quartus）', '例如 /opt/Xilinx/Vivado/bin',
               this.fpgaPath, this.fpgaStatus, this.fpgaState, 2)
             Row({ space: 6 }) {
-              Text('保存路径')
+              Text(this.t('保存路径', 'Save paths'))
                 .fontSize(12)
                 .fontColor('#04121f')
                 .fontWeight(600)
@@ -404,12 +432,12 @@ export struct ExternalToolsPanel {
                 .onClick(() => {
                   this.savePaths();
                 })
-              Text('刷新状态')
+              Text(this.t('刷新状态', 'Refresh status'))
                 .fontSize(12)
                 .fontColor('#cbd5e1')
                 .textAlign(TextAlign.Center)
-                .backgroundColor(CARD_BG)
-                .border({ width: 1, color: BORDER })
+                .backgroundColor(this.palette().card)
+                .border({ width: 1, color: this.palette().border })
                 .borderRadius(9)
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                 .onClick(() => {
@@ -422,24 +450,24 @@ export struct ExternalToolsPanel {
           .alignItems(HorizontalAlign.Start)
           .width('100%')
           .padding(12)
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
           .margin({ bottom: 10 })
 
           Column() {
             this.sectionTitle('源与顶层')
-            Text('Verilog 源（用于提取顶层并生成 Yosys 脚本）')
+            Text(this.t('Verilog 源（用于提取顶层并生成 Yosys 脚本）', 'Verilog source (used to extract top and generate Yosys script)'))
               .fontSize(11)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
             TextArea({ text: this.sourceText, placeholder: '在此输入 Verilog 源' })
               .fontSize(12)
               .fontFamily('monospace')
-              .fontColor(TEXT)
+              .fontColor(this.palette().text)
               .placeholderColor('#64748b')
-              .backgroundColor(CARD_DARK)
-              .border({ width: 1, color: BORDER })
+              .backgroundColor(this.palette().panel)
+              .border({ width: 1, color: this.palette().border })
               .borderRadius(8)
               .width('100%')
               .height(120)
@@ -447,17 +475,17 @@ export struct ExternalToolsPanel {
               .onChange((value: string) => {
                 this.sourceText = value;
               })
-            Text('顶层名称（用于 Questa/FPGA 脚本）')
+            Text(this.t('顶层名称（用于 Questa/FPGA 脚本）', 'Top name (for Questa/FPGA scripts)'))
               .fontSize(11)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
               .margin({ top: 8, bottom: 4 })
             TextInput({ text: this.topName, placeholder: '例如 top' })
               .fontSize(12)
-              .fontColor(TEXT)
+              .fontColor(this.palette().text)
               .placeholderColor('#64748b')
-              .backgroundColor(CARD_DARK)
-              .border({ width: 1, color: BORDER })
+              .backgroundColor(this.palette().panel)
+              .border({ width: 1, color: this.palette().border })
               .borderRadius(8)
               .height(38)
               .width('100%')
@@ -468,8 +496,8 @@ export struct ExternalToolsPanel {
           .alignItems(HorizontalAlign.Start)
           .width('100%')
           .padding(12)
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
           .margin({ bottom: 10 })
 
@@ -502,8 +530,8 @@ export struct ExternalToolsPanel {
           .alignItems(HorizontalAlign.Start)
           .width('100%')
           .padding(12)
-          .backgroundColor(CARD_DARK)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
           .margin({ bottom: 10 })
 
@@ -513,11 +541,11 @@ export struct ExternalToolsPanel {
             '2. 生成的脚本与路径用于导出到桌面端工具链，或未来受控执行服务。\n' +
             '3. 自定义库仅作为数据通过 JSON 清单与扩展名白名单校验，默认禁止 JAR/可执行/二进制条目。')
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .width('100%')
             .padding(10)
-            .backgroundColor(CARD_BG)
-            .border({ width: 1, color: BORDER })
+            .backgroundColor(this.palette().card)
+            .border({ width: 1, color: this.palette().border })
             .borderRadius(10)
             .margin({ bottom: 16 })
         }
@@ -529,6 +557,6 @@ export struct ExternalToolsPanel {
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

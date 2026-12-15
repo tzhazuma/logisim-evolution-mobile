@@ -39,6 +39,26 @@ import java.util.concurrent.Executors;
  */
 public final class VhdlEditorActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_vhdl_parse, preferences, R.string.vhdl_parse, "Parse/Validate");
+        PreferenceApplier.localize(this, R.id.btn_vhdl_normalize, preferences, R.string.vhdl_normalize, "Normalize VHDL");
+        PreferenceApplier.localize(this, R.id.btn_vhdl_template, preferences, R.string.vhdl_template, "Template");
+        PreferenceApplier.localize(this, R.id.btn_vhdl_sim, preferences, R.string.vhdl_sim, "Simulate");
+        PreferenceApplier.localize(this, R.id.btn_vhdl_export, preferences, R.string.vhdl_export, "Export/Save");
+        PreferenceApplier.localize(this, R.id.btn_vhdl_back, preferences, R.string.vhdl_back, "Back");
+    }
+
     public static final String EXTRA_VHDL_TEXT =
             "com.logisim.evolution.mobile.extra.VHDL_TEXT";
     public static final String EXTRA_CIRCUIT_NAME =
@@ -226,12 +246,12 @@ public final class VhdlEditorActivity extends Activity {
 
     private void setStatus(String text, boolean error) {
         statusView.setText(text);
-        statusView.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+        statusView.setTextColor(error ? COLOR_ERROR : primaryText());
     }
 
     private void showResult(String text, boolean error) {
         resultView.setText(text);
-        resultView.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+        resultView.setTextColor(error ? COLOR_ERROR : primaryText());
     }
 
     private void parseAndValidate() {
@@ -598,9 +618,9 @@ public final class VhdlEditorActivity extends Activity {
         edit.setText(value);
         edit.setHint(hint);
         edit.setTextSize(12);
-        edit.setTextColor(COLOR_TEXT);
+        edit.setTextColor(primaryText());
         edit.setHintTextColor(COLOR_MUTED);
-        edit.setBackgroundColor(COLOR_INPUT_BG);
+        edit.setBackgroundColor(palette != null ? palette.panel : COLOR_INPUT_BG);
         edit.setPadding(8, 4, 8, 4);
         edit.setSingleLine(true);
         edit.setInputType(inputType);
@@ -616,7 +636,7 @@ public final class VhdlEditorActivity extends Activity {
         button.setText(text);
         button.setAllCaps(false);
         button.setTextSize(11);
-        button.setTextColor(COLOR_TEXT);
+        button.setTextColor(primaryText());
         button.setBackgroundResource(R.drawable.bg_button);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
@@ -943,5 +963,9 @@ public final class VhdlEditorActivity extends Activity {
         }
         final String out = sb.toString().trim();
         return out.isEmpty() ? "circuit" : out;
+    }
+
+    private int primaryText() {
+        return palette != null ? palette.textPrimary : COLOR_TEXT;
     }
 }

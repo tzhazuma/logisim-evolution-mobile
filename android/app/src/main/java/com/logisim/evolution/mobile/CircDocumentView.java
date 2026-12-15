@@ -18,6 +18,7 @@ import com.logisim.evolution.mobile.core.Value;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /** Native renderer and touch surface for the original .circ canvas coordinates. */
 public final class CircDocumentView extends View {
@@ -70,6 +71,8 @@ public final class CircDocumentView extends View {
     private static final int MAX_EXPORT_PIXELS = 4_000_000;
     private static final float EXPORT_PADDING = 32f;
     private static final int GRID = 10;
+    private static final float CULL_MARGIN = 260f;
+    private static final int[] NO_INDICES = new int[0];
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -123,6 +126,12 @@ public final class CircDocumentView extends View {
     private boolean lightTheme;
     private boolean showPinValues = true;
     private boolean showWireValues = true;
+    private final RenderState frameState = new RenderState();
+    private final RectF scratchBounds = new RectF();
+    private final RectF scratchMarquee = new RectF();
+    private final int[] singleDragIndex = new int[1];
+    private CircProject.Circuit cachedRenderCircuit;
+    private RenderCache cachedRenderCache;
 
     public CircDocumentView(Context context) {
         this(context, null);
@@ -201,6 +210,9 @@ public final class CircDocumentView extends View {
         this.showPinValues = showPinValues;
         this.showWireValues = showWireValues;
         text.setColor(light ? 0xff0f172a : 0xffe2e8f0);
+        if (cachedRenderCache != null) {
+            cachedRenderCache.invalidateLabels();
+        }
         invalidate();
     }
 
@@ -365,17 +377,45 @@ public final class CircDocumentView extends View {
         if (circuit == null) {
             return;
         }
+        ensureRenderCache();
         drawScene(canvas, circuit, componentValues, scale, offsetX, offsetY, paint, text,
-                buildRenderState());
+                buildRenderState(), cachedRenderCache, scratchBounds);
+    }
+
+    private void ensureRenderCache() {
+        if (circuit == null) {
+            cachedRenderCircuit = null;
+            cachedRenderCache = null;
+            return;
+        }
+        if (cachedRenderCircuit != circuit || cachedRenderCache == null) {
+            cachedRenderCache = buildRenderCache(circuit);
+            cachedRenderCircuit = circuit;
+        }
     }
 
     private RenderState buildRenderState() {
-        final RenderState state = new RenderState();
+        final RenderState state = frameState;
+        state.reset();
+        final int width = getWidth();
+        final int height = getHeight();
+        if (scale > 0f && width > 0 && height > 0) {
+            state.cull = true;
+            state.viewLeft = -offsetX / scale;
+            state.viewTop = -offsetY / scale;
+            state.viewRight = (width - offsetX) / scale;
+            state.viewBottom = (height - offsetY) / scale;
+        }
         state.selection = selection;
         state.selectedWire = selectedWireIndex;
         state.diagnosticWires = diagnosticWireIndices;
         if (draggingComponent) {
-            state.dragIndices = dragBatch ? selection : new int[] {pressedIndex};
+            if (dragBatch) {
+                state.dragIndices = selection;
+            } else {
+                singleDragIndex[0] = pressedIndex;
+                state.dragIndices = singleDragIndex;
+            }
             state.dragDx = dragDx;
             state.dragDy = dragDy;
         }
@@ -388,8 +428,11 @@ public final class CircDocumentView extends View {
             state.wirePreviewY = dragWirePreviewY;
         }
         if (marqueeActive) {
-            state.marquee = normalizedRect(marqueeStartX, marqueeStartY,
-                    marqueeEndX, marqueeEndY);
+            scratchMarquee.set(Math.min(marqueeStartX, marqueeEndX),
+                    Math.min(marqueeStartY, marqueeEndY),
+                    Math.max(marqueeStartX, marqueeEndX),
+                    Math.max(marqueeStartY, marqueeEndY));
+            state.marquee = scratchMarquee;
         }
         if (hasPendingWireStart) {
             state.hasPendingWireStart = true;
@@ -449,11 +492,12 @@ public final class CircDocumentView extends View {
                 text.setColor(lightTheme ? 0xff0f172a : 0xffe2e8f0);
                 text.setTextAlign(Paint.Align.CENTER);
                 RenderState state = new RenderState();
+                state.reset();
                 state.lightTheme = lightTheme;
                 state.showPinValues = showPinValues;
                 state.showWireValues = showWireValues;
                 drawScene(target, circuit, values, renderScale, offsetX, offsetY, paint, text,
-                        state);
+                        state, buildRenderCache(circuit), new RectF());
                 return bitmap;
             } catch (RuntimeException | OutOfMemoryError error) {
                 bitmap.recycle();
@@ -514,10 +558,10 @@ public final class CircDocumentView extends View {
     }
 
     private static final class RenderState {
-        int[] selection = new int[0];
+        int[] selection = NO_INDICES;
         int selectedWire = -1;
-        int[] diagnosticWires = new int[0];
-        int[] dragIndices = new int[0];
+        int[] diagnosticWires = NO_INDICES;
+        int[] dragIndices = NO_INDICES;
         int dragDx;
         int dragDy;
         int wireDragIndex = -1;
@@ -533,17 +577,140 @@ public final class CircDocumentView extends View {
         boolean lightTheme;
         boolean showPinValues = true;
         boolean showWireValues = true;
+        boolean cull;
+        float viewLeft;
+        float viewTop;
+        float viewRight;
+        float viewBottom;
+
+        void reset() {
+            selection = NO_INDICES;
+            selectedWire = -1;
+            diagnosticWires = NO_INDICES;
+            dragIndices = NO_INDICES;
+            dragDx = 0;
+            dragDy = 0;
+            wireDragIndex = -1;
+            wireDragFrom = false;
+            wireFixedX = 0;
+            wireFixedY = 0;
+            wirePreviewX = 0;
+            wirePreviewY = 0;
+            marquee = null;
+            hasPendingWireStart = false;
+            pendingWireStartX = 0;
+            pendingWireStartY = 0;
+            lightTheme = false;
+            showPinValues = true;
+            showWireValues = true;
+            cull = false;
+            viewLeft = 0f;
+            viewTop = 0f;
+            viewRight = 0f;
+            viewBottom = 0f;
+        }
+    }
+
+    /** Per-circuit cached render metadata (appearance mode, labels, pin flags). */
+    private static final class RenderCache {
+        final boolean evolution;
+        final String[] pinLabelOverrides;
+        final String[] baseLabels;
+        final boolean[] pin;
+        final boolean[] outputPin;
+        Value[] cachedValues;
+        String[] cachedLabels;
+
+        RenderCache(boolean evolution, String[] pinLabelOverrides, String[] baseLabels,
+                boolean[] pin, boolean[] outputPin) {
+            this.evolution = evolution;
+            this.pinLabelOverrides = pinLabelOverrides;
+            this.baseLabels = baseLabels;
+            this.pin = pin;
+            this.outputPin = outputPin;
+            final int count = baseLabels.length;
+            cachedValues = new Value[count];
+            cachedLabels = new String[count];
+        }
+
+        void invalidateLabels() {
+            cachedValues = new Value[baseLabels.length];
+            cachedLabels = new String[baseLabels.length];
+        }
+
+        String labelFor(int index, String labelOverride, Value value, boolean showPinValues) {
+            final Value effective = value != null && (!pin[index] || showPinValues) ? value : null;
+            if (cachedLabels[index] != null && Objects.equals(cachedValues[index], effective)) {
+                return cachedLabels[index];
+            }
+            String label = labelOverride;
+            if (label == null || label.isEmpty()) {
+                label = baseLabels[index];
+            }
+            if (effective != null) {
+                label = label + "=" + effective.toHexString();
+            }
+            cachedValues[index] = effective;
+            cachedLabels[index] = label;
+            return label;
+        }
+    }
+
+    private static RenderCache buildRenderCache(CircProject.Circuit circuit) {
+        final CircuitAppearance.State appearance = CircuitAppearance.read(circuit);
+        final boolean evolution = CircuitAppearance.MODE_EVOLUTION.equals(appearance.mode);
+        final int count = circuit.components().size();
+        final String[] pinLabels = new String[count];
+        for (final var pin : appearance.pins) {
+            if (pin.index >= 0 && pin.index < count && !pin.labelOverride.isEmpty()) {
+                pinLabels[pin.index] = pin.labelOverride;
+            }
+        }
+        final String[] baseLabels = new String[count];
+        final boolean[] pinFlags = new boolean[count];
+        final boolean[] outputFlags = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            final var component = circuit.components().get(i);
+            final boolean isPin = "Pin".equals(component.name());
+            pinFlags[i] = isPin;
+            outputFlags[i] = isPin && Boolean.parseBoolean(component.attribute("output"));
+            String label = component.attribute("label");
+            if (label == null || label.isEmpty()) {
+                label = component.name().replace(" Gate", "");
+            }
+            baseLabels[i] = label;
+        }
+        return new RenderCache(evolution, pinLabels, baseLabels, pinFlags, outputFlags);
     }
 
     private static void drawScene(Canvas canvas, CircProject.Circuit circuit,
             Map<Integer, Value> values, float scale, float offsetX, float offsetY,
-            Paint paint, Paint text, RenderState state) {
+            Paint paint, Paint text, RenderState state, RenderCache cache, RectF bounds) {
         canvas.save();
         canvas.translate(offsetX, offsetY);
         canvas.scale(scale, scale);
         paint.setStyle(Paint.Style.STROKE);
+        final float cullLeft = state.viewLeft - CULL_MARGIN;
+        final float cullTop = state.viewTop - CULL_MARGIN;
+        final float cullRight = state.viewRight + CULL_MARGIN;
+        final float cullBottom = state.viewBottom + CULL_MARGIN;
+        final boolean cull = state.cull;
         for (int i = 0; i < circuit.wires().size(); i++) {
             final var wire = circuit.wires().get(i);
+            final int fx = wire.from().x();
+            final int fy = wire.from().y();
+            final int tx = wire.to().x();
+            final int ty = wire.to().y();
+            if (cull && state.wireDragIndex != i) {
+                final int minX = Math.min(fx, tx);
+                final int maxX = Math.max(fx, tx);
+                final int minY = Math.min(fy, ty);
+                final int maxY = Math.max(fy, ty);
+                if (maxX < state.viewLeft - 8f || minX > state.viewRight + 8f
+                        || maxY < state.viewTop - 8f || minY > state.viewBottom + 8f) {
+                    continue;
+                }
+            }
             if (state.wireDragIndex == i) {
                 paint.setStrokeWidth(3f);
                 paint.setColor(0xff38bdf8);
@@ -556,8 +723,7 @@ public final class CircDocumentView extends View {
             paint.setStrokeWidth(selected || issue ? 3f : 2f);
             final int baseWire = state.lightTheme ? 0xff94a3b8 : 0xff64748b;
             paint.setColor(selected ? 0xff38bdf8 : issue ? 0xfff59e0b : baseWire);
-            canvas.drawLine(wire.from().x(), wire.from().y(),
-                    wire.to().x(), wire.to().y(), paint);
+            canvas.drawLine(fx, fy, tx, ty, paint);
         }
         if (state.selectedWire >= 0 && state.selectedWire < circuit.wires().size()) {
             final var wire = circuit.wires().get(state.selectedWire);
@@ -566,18 +732,22 @@ public final class CircDocumentView extends View {
             canvas.drawCircle(wire.from().x(), wire.from().y(), 4f, paint);
             canvas.drawCircle(wire.to().x(), wire.to().y(), 4f, paint);
         }
-        final CircuitAppearance.State appearance = CircuitAppearance.read(circuit);
-        final boolean evolution = CircuitAppearance.MODE_EVOLUTION.equals(appearance.mode);
+        final boolean evolution = cache.evolution;
         for (int i = 0; i < circuit.components().size(); i++) {
             final var component = circuit.components().get(i);
             final boolean dragged = contains(state.dragIndices, i);
             final int x = component.x() + (dragged ? state.dragDx : 0);
             final int y = component.y() + (dragged ? state.dragDy : 0);
-            final CircuitAppearance.PinEntry pinEntry = appearance.pin(i);
-            final String labelOverride = pinEntry == null ? "" : pinEntry.labelOverride;
-            drawComponent(canvas, component, x, y, values.get(i),
+            componentBounds(cache, component, i, x, y, bounds);
+            if (cull && (bounds.right < cullLeft || bounds.left > cullRight
+                    || bounds.bottom < cullTop || bounds.top > cullBottom)) {
+                continue;
+            }
+            final String labelOverride = i < cache.pinLabelOverrides.length
+                    ? cache.pinLabelOverrides[i] : null;
+            drawComponent(canvas, component, i, x, y, bounds, values.get(i),
                     contains(state.selection, i), paint, text, labelOverride, evolution,
-                    state.showPinValues, state.lightTheme);
+                    state.showPinValues, state.lightTheme, cache);
         }
         if (state.hasPendingWireStart) {
             paint.setStyle(Paint.Style.STROKE);
@@ -619,12 +789,20 @@ public final class CircDocumentView extends View {
 
     private static RectF componentBounds(CircProject.Component component, int pointX,
             int pointY) {
-        boolean pin = "Pin".equals(component.name());
-        float halfWidth = pin ? 30f : 40f;
-        float halfHeight = pin ? 15f : 25f;
+        final RectF bounds = new RectF();
+        componentBounds(null, component, 0, pointX, pointY, bounds);
+        return bounds;
+    }
+
+    private static void componentBounds(RenderCache cache, CircProject.Component component,
+            int index, int pointX, int pointY, RectF out) {
+        final boolean pin = cache != null && index >= 0 && index < cache.pin.length
+                ? cache.pin[index] : "Pin".equals(component.name());
+        final float halfWidth = pin ? 30f : 40f;
+        final float halfHeight = pin ? 15f : 25f;
         float centerX = pointX;
         float centerY = pointY;
-        String facing = component.attribute("facing");
+        final String facing = component.attribute("facing");
         if ("east".equals(facing) || facing == null) {
             centerX -= halfWidth;
         } else if ("west".equals(facing)) {
@@ -634,17 +812,16 @@ public final class CircDocumentView extends View {
         } else if ("north".equals(facing)) {
             centerY += halfHeight;
         }
-        return new RectF(centerX - halfWidth, centerY - halfHeight,
+        out.set(centerX - halfWidth, centerY - halfHeight,
                 centerX + halfWidth, centerY + halfHeight);
     }
 
     private static void drawComponent(Canvas canvas, CircProject.Component component,
-            int pointX, int pointY, Value value, boolean selected, Paint paint, Paint text,
-            String labelOverride, boolean evolution, boolean showPinValues,
-            boolean lightTheme) {
-        boolean pin = "Pin".equals(component.name());
-        boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
-        RectF bounds = componentBounds(component, pointX, pointY);
+            int index, int pointX, int pointY, RectF bounds, Value value, boolean selected,
+            Paint paint, Paint text, String labelOverride, boolean evolution,
+            boolean showPinValues, boolean lightTheme, RenderCache cache) {
+        final boolean pin = cache.pin[index];
+        final boolean outputPin = cache.outputPin[index];
         int fill;
         if (lightTheme) {
             fill = outputPin ? 0xffdbeafe : pin ? 0xffdcfce7 : 0xffffffff;
@@ -661,16 +838,7 @@ public final class CircDocumentView extends View {
         paint.setColor(selected ? 0xff38bdf8 : (evolution ? 0xff38bdf8 : stroke));
         canvas.drawRoundRect(bounds, corner, corner, paint);
         paint.setStrokeWidth(2f);
-        String label = labelOverride;
-        if (label == null || label.isEmpty()) {
-            label = component.attribute("label");
-        }
-        if (label == null || label.isEmpty()) {
-            label = component.name().replace(" Gate", "");
-        }
-        if (value != null && (!pin || showPinValues)) {
-            label += "=" + value.toHexString();
-        }
+        final String label = cache.labelFor(index, labelOverride, value, showPinValues);
         text.setTextSize(pin ? 12f : 10f);
         canvas.drawText(label, bounds.centerX(), bounds.centerY() + 4f, text);
         paint.setStyle(Paint.Style.FILL);

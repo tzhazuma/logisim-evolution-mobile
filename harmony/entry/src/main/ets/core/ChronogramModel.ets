@@ -67,7 +67,7 @@ export function valueAtTick(history: TraceSample[], tick: number): Value | null 
 }
 
 export function traceValueAtTick(trace: SignalTrace, traceId: number, tick: number): Value | null {
-  return valueAtTick(trace.history(traceId), tick);
+  return trace.valueAtTick(traceId, tick);
 }
 
 /** Quotes a CSV field when it contains a separator, quote or line break. */

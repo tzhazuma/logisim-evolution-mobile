@@ -40,6 +40,26 @@ import java.util.function.Consumer;
  */
 public final class PlaEditorActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_pla_apply_size, preferences, R.string.pla_apply_size, "Apply size");
+        PreferenceApplier.localize(this, R.id.btn_pla_add_term, preferences, R.string.pla_add_term, "Add term");
+        PreferenceApplier.localize(this, R.id.btn_pla_copy_text, preferences, R.string.pla_copy_text, "Copy text");
+        PreferenceApplier.localize(this, R.id.btn_pla_copy_latex, preferences, R.string.pla_copy_latex, "Copy LaTeX");
+        PreferenceApplier.localize(this, R.id.btn_pla_back, preferences, R.string.pla_back, "Back");
+        PreferenceApplier.localize(this, R.id.btn_pla_apply_text, preferences, R.string.pla_apply_text, "Parse and apply text");
+    }
+
     /** A binding that loads the current table and receives committed edits. */
     public interface Definition {
         String label();
@@ -344,7 +364,7 @@ public final class PlaEditorActivity extends Activity {
             final int bit = table.inSize() - 1 - col;
             final CheckBox box = new CheckBox(this);
             box.setText("I" + bit);
-            box.setTextColor(getColor(R.color.text_primary));
+            box.setTextColor(palette != null ? palette.textPrimary : getColor(R.color.text_primary));
             box.setTextSize(12);
             box.setChecked(table.inputNegated(bit));
             box.setOnCheckedChangeListener((button, checked) -> {
@@ -359,7 +379,7 @@ public final class PlaEditorActivity extends Activity {
             final int bit = table.outSize() - 1 - col;
             final CheckBox box = new CheckBox(this);
             box.setText("O" + bit);
-            box.setTextColor(getColor(R.color.text_primary));
+            box.setTextColor(palette != null ? palette.textPrimary : getColor(R.color.text_primary));
             box.setTextSize(12);
             box.setChecked(table.outputNegated(bit));
             box.setOnCheckedChangeListener((button, checked) -> {
@@ -448,7 +468,7 @@ public final class PlaEditorActivity extends Activity {
             comment.setLayoutParams(new TableRow.LayoutParams(dp(84), dp(38)));
             comment.setSingleLine(true);
             comment.setTextSize(11);
-            comment.setTextColor(getColor(R.color.text_primary));
+            comment.setTextColor(palette != null ? palette.textPrimary : getColor(R.color.text_primary));
             comment.setText(row.comment == null ? "" : row.comment);
             comment.setOnFocusChangeListener((view, hasFocus) -> {
                 if (!hasFocus) {
@@ -479,7 +499,7 @@ public final class PlaEditorActivity extends Activity {
         final TextView cell = new TextView(this);
         cell.setText(text);
         cell.setGravity(Gravity.CENTER);
-        cell.setTextColor(getColor(R.color.text_secondary));
+        cell.setTextColor(palette != null ? palette.textSecondary : getColor(R.color.text_secondary));
         cell.setTextSize(12);
         cell.setTypeface(Typeface.DEFAULT_BOLD);
         cell.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -493,7 +513,7 @@ public final class PlaEditorActivity extends Activity {
         button.setMinimumWidth(0);
         button.setPadding(0, 0, 0, 0);
         button.setTextSize(13);
-        button.setTextColor(getColor(R.color.text_primary));
+        button.setTextColor(palette != null ? palette.textPrimary : getColor(R.color.text_primary));
         return button;
     }
 

@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - embeddable test vector panel.
  *
@@ -56,6 +64,26 @@ struct TestVectorButton {
 
 @Component
 export struct TestVectorPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   project: CircProject | null = null;
   circuitName: string = '';
   onBack: () => void = () => {};
@@ -397,14 +425,19 @@ export struct TestVectorPanel {
     }
     .width('100%')
     .padding(10)
-    .backgroundColor(PANEL_COLOR)
+    .backgroundColor(this.palette().card)
     .border({
       width: 1,
       color: report.status === TestVectorRowStatus.Fail ? '#7f1d1d' :
-        (report.status === TestVectorRowStatus.Error ? '#78350f' : BORDER_COLOR)
+        (report.status === TestVectorRowStatus.Error ? '#78350f' : this.palette().border)
     })
     .borderRadius(10)
     .margin({ bottom: 8 })
+  }
+
+
+  aboutToAppear(): void {
+    this.refreshPreferences();
   }
 
   build() {
@@ -426,10 +459,10 @@ export struct TestVectorPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(PANEL_COLOR)
+          .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -441,7 +474,7 @@ export struct TestVectorPanel {
 
       if (!this.loaded) {
         Column() {
-          Text('加载测试向量文本')
+          Text(this.t('加载测试向量文本', 'Load test vector text'))
             .fontSize(16)
             .fontWeight(600)
             .fontColor('#e2e8f0')
@@ -481,8 +514,8 @@ export struct TestVectorPanel {
         .justifyContent(FlexAlign.Center)
         .padding(20)
         .margin(16)
-        .backgroundColor(PANEL_COLOR)
-        .border({ width: 1, color: BORDER_COLOR })
+        .backgroundColor(this.palette().card)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(12)
         .layoutWeight(1)
         .width('92%')
@@ -499,7 +532,7 @@ export struct TestVectorPanel {
           Scroll() {
             Column() {
               if (this.reports.length === 0) {
-                Text('文件没有数据行')
+                Text(this.t('文件没有数据行', 'File has no data rows'))
                   .fontSize(13)
                   .fontColor('#94a3b8')
                   .margin({ top: 30 })
@@ -576,6 +609,6 @@ export struct TestVectorPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(BACKGROUND_COLOR)
+    .backgroundColor(this.palette().bg)
   }
 }

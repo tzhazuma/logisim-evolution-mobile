@@ -33,6 +33,26 @@ import java.util.concurrent.Executors;
  */
 public final class VerilogWorkbenchActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_verilog_parse, preferences, R.string.verilog_parse, "Parse/Validate");
+        PreferenceApplier.localize(this, R.id.btn_verilog_normalize, preferences, R.string.verilog_normalize, "Normalize output");
+        PreferenceApplier.localize(this, R.id.btn_verilog_sim, preferences, R.string.verilog_sim, "Simulate");
+        PreferenceApplier.localize(this, R.id.btn_verilog_clear, preferences, R.string.verilog_clear, "Clear");
+        PreferenceApplier.localize(this, R.id.btn_verilog_export, preferences, R.string.verilog_export, "Export Verilog");
+        PreferenceApplier.localize(this, R.id.btn_verilog_back, preferences, R.string.verilog_back, "Back");
+    }
+
     public static final String EXTRA_VERILOG_TEXT =
             "com.logisim.evolution.mobile.extra.VERILOG_TEXT";
     public static final String EXTRA_CIRCUIT_NAME =
@@ -194,12 +214,12 @@ public final class VerilogWorkbenchActivity extends Activity {
 
     private void setStatus(String text, boolean error) {
         statusView.setText(text);
-        statusView.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+        statusView.setTextColor(error ? COLOR_ERROR : primaryText());
     }
 
     private void showResult(String text, boolean error) {
         resultView.setText(text);
-        resultView.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+        resultView.setTextColor(error ? COLOR_ERROR : primaryText());
     }
 
     private void fail(String message) {
@@ -591,5 +611,9 @@ public final class VerilogWorkbenchActivity extends Activity {
         }
         final String out = sb.toString().trim();
         return out.isEmpty() ? "circuit" : out;
+    }
+
+    private int primaryText() {
+        return palette != null ? palette.textPrimary : COLOR_TEXT;
     }
 }

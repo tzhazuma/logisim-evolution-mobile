@@ -49,6 +49,32 @@ import java.util.concurrent.Future;
 /** Native truth table view over an in-memory {@link CircProject}. */
 public final class TruthTableActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        Button circuitButton = findViewById(R.id.btn_truth_circuit);
+        if (circuitButton != null) {
+            circuitButton.setText(PreferenceApplier.pick(preferences, "切换电路", "Switch circuit"));
+        }
+        Button backButton = findViewById(R.id.btn_truth_back);
+        if (backButton != null) {
+            backButton.setText(PreferenceApplier.pick(preferences, "返回", "Back"));
+        }
+        PreferenceApplier.localize(this, R.id.btn_truth_kmap, preferences, R.string.truth_kmap_button, "K-map");
+        PreferenceApplier.localize(this, R.id.btn_truth_import, preferences, R.string.truth_import_button, "Import");
+        PreferenceApplier.localize(this, R.id.btn_truth_export, preferences, R.string.truth_export_button, "Export");
+        PreferenceApplier.localize(this, R.id.btn_truth_build, preferences, R.string.truth_build_button, "Build circuit");
+    }
+
     private static final int MAX_INPUT_BITS = TruthTable.MAX_INPUTS;
     private static final int REQUEST_IMPORT = 92;
     private static final int REQUEST_EXPORT = 93;
@@ -441,7 +467,7 @@ public final class TruthTableActivity extends Activity {
     private void renderTable(List<String> headers, String[][] cells) {
         tableLayout.removeAllViews();
         final TableRow headerRow = new TableRow(this);
-        headerRow.setBackgroundColor(getColor(R.color.panel_dark));
+        headerRow.setBackgroundColor(palette != null ? palette.panel : getColor(R.color.panel_dark));
         for (final String header : headers) {
             headerRow.addView(makeCell(header, getColor(R.color.accent), true));
         }
@@ -898,7 +924,8 @@ public final class TruthTableActivity extends Activity {
     private TextView makeCell(String text, int color, boolean bold) {
         final TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(color);
+        view.setTextColor((palette != null && color == getColor(R.color.text_primary))
+                ? palette.textPrimary : color);
         view.setTextSize(13);
         view.setGravity(Gravity.CENTER);
         view.setPadding(12, 7, 12, 7);

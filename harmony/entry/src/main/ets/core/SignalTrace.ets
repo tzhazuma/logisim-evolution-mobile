@@ -6,6 +6,10 @@
  * so a repeated record at one time overwrites instead of appending. The
  * buffer is bounded; once the limit is reached the oldest sample is dropped,
  * which keeps the most recent window available for display and export.
+ *
+ * Global samples live in a ring buffer and each net keeps an indexed array
+ * with a head offset, so record/eviction are amortized O(1) and lookups do
+ * not copy the whole net history.
  */
 
 import { Value } from './Value';
@@ -42,10 +46,17 @@ export interface TraceTimeRange {
   readonly end: number;
 }
 
+interface NetHistory {
+  items: TraceSample[];
+  start: number;
+}
+
 export class SignalTrace {
   private readonly capacity: number;
-  private readonly samples: TraceSample[] = [];
-  private readonly index: Map<number, TraceSample[]> = new Map<number, TraceSample[]>();
+  private ring: TraceSample[] = [];
+  private head: number = 0;
+  private count: number = 0;
+  private readonly index: Map<number, NetHistory> = new Map<number, NetHistory>();
 
   constructor(capacity: number = DEFAULT_MAX_SAMPLES) {
     if (!Number.isSafeInteger(capacity) || capacity <= 0) {
@@ -60,39 +71,47 @@ export class SignalTrace {
    */
   record(time: number, netId: number, value: Value): void {
     const sample: TraceSample = new TraceSample(time, netId, value);
-    const count: number = this.samples.length;
-    if (count > 0) {
-      const lastTime: number = this.samples[count - 1].time;
+    if (this.count > 0) {
+      const lastTime: number = this.logicalAt(this.count - 1).time;
       if (time < lastTime) {
         throw new Error('SignalTrace time must not decrease');
       }
       if (time === lastTime) {
         const at: number = this.findInBlock(time, netId);
         if (at >= 0) {
-          this.samples[at] = sample;
-          const list: TraceSample[] | undefined = this.index.get(netId);
-          if (list !== undefined) {
-            list[list.length - 1] = sample;
+          const physical: number = (this.head + at) % this.ring.length;
+          this.ring[physical] = sample;
+          const list: NetHistory | undefined = this.index.get(netId);
+          if (list !== undefined && list.start < list.items.length) {
+            list.items[list.items.length - 1] = sample;
           }
           return;
         }
       }
     }
-    this.samples.push(sample);
-    let list: TraceSample[] | undefined = this.index.get(netId);
+    if (this.count === this.capacity) {
+      const dropped: TraceSample = this.ring[this.head];
+      this.ring[this.head] = sample;
+      this.head = (this.head + 1) % this.ring.length;
+      this.removeFromIndex(dropped);
+    } else {
+      this.append(sample);
+    }
+    let list: NetHistory | undefined = this.index.get(netId);
     if (list === undefined) {
-      list = [];
+      list = { items: [], start: 0 };
       this.index.set(netId, list);
     }
-    list.push(sample);
-    this.trim();
+    list.items.push(sample);
   }
 
   /** Net IDs that still have at least one retained sample, ascending. */
   netIds(): number[] {
     const ids: number[] = [];
-    this.index.forEach((list: TraceSample[], netId: number) => {
-      ids.push(netId);
+    this.index.forEach((list: NetHistory, netId: number) => {
+      if (list.start < list.items.length) {
+        ids.push(netId);
+      }
     });
     ids.sort((a: number, b: number): number => a - b);
     return ids;
@@ -100,49 +119,153 @@ export class SignalTrace {
 
   /** Retained changes of one net, in time order; empty when the net is unknown. */
   history(netId: number): TraceSample[] {
-    const list: TraceSample[] | undefined = this.index.get(netId);
-    if (list === undefined) {
+    const list: NetHistory | undefined = this.index.get(netId);
+    if (list === undefined || list.start >= list.items.length) {
       return [];
     }
-    return list.slice();
+    return list.items.slice(list.start);
+  }
+
+  /** Number of retained changes of one net (no array copy). */
+  historyCount(netId: number): number {
+    const list: NetHistory | undefined = this.index.get(netId);
+    if (list === undefined) {
+      return 0;
+    }
+    return list.items.length - list.start;
+  }
+
+  /** Retained change `position` of one net in time order, or null when out of range. */
+  historyAt(netId: number, position: number): TraceSample | null {
+    const list: NetHistory | undefined = this.index.get(netId);
+    if (list === undefined || position < 0) {
+      return null;
+    }
+    const at: number = list.start + position;
+    if (at >= list.items.length) {
+      return null;
+    }
+    return list.items[at];
+  }
+
+  /** Last retained position of `netId` with time <= tick, or -1 when none. */
+  lastIndexAtOrBefore(netId: number, tick: number): number {
+    const list: NetHistory | undefined = this.index.get(netId);
+    if (list === undefined || list.start >= list.items.length) {
+      return -1;
+    }
+    let low: number = list.start;
+    let high: number = list.items.length - 1;
+    let found: number = -1;
+    while (low <= high) {
+      const mid: number = Math.floor((low + high) / 2);
+      if (list.items[mid].time <= tick) {
+        found = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return found < 0 ? -1 : found - list.start;
+  }
+
+  /** Value holding at `tick` (last sample with time <= tick), or null before first sample. */
+  valueAtTick(netId: number, tick: number): Value | null {
+    if (tick < 0) {
+      return null;
+    }
+    const list: NetHistory | undefined = this.index.get(netId);
+    if (list === undefined || list.start >= list.items.length) {
+      return null;
+    }
+    let low: number = list.start;
+    let high: number = list.items.length - 1;
+    let found: number = -1;
+    while (low <= high) {
+      const mid: number = Math.floor((low + high) / 2);
+      if (list.items[mid].time <= tick) {
+        found = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return found < 0 ? null : list.items[found].value;
   }
 
   /** First and last retained time, or null before anything is recorded. */
   timeRange(): TraceTimeRange | null {
-    if (this.samples.length === 0) {
+    if (this.count === 0) {
       return null;
     }
     const range: TraceTimeRange = {
-      start: this.samples[0].time,
-      end: this.samples[this.samples.length - 1].time
+      start: this.ring[this.head].time,
+      end: this.logicalAt(this.count - 1).time
     };
     return range;
   }
 
   /** Retained sample count. */
   size(): number {
-    return this.samples.length;
+    return this.count;
   }
 
   /** All retained samples as CSV rows in time order. */
   toCsv(): string {
     const lines: string[] = [CSV_HEADER];
-    for (let i: number = 0; i < this.samples.length; i += 1) {
-      const sample: TraceSample = this.samples[i];
+    for (let i: number = 0; i < this.count; i += 1) {
+      const sample: TraceSample = this.logicalAt(i);
       lines.push(sample.time + ',' + sample.netId + ',' + sample.value.toBinaryString());
     }
     return lines.join('\n') + '\n';
   }
 
   clear(): void {
-    this.samples.length = 0;
+    this.ring = [];
+    this.head = 0;
+    this.count = 0;
     this.index.clear();
   }
 
-  /** Index of the net's sample inside the trailing block of `time`, or -1. */
+  private logicalAt(position: number): TraceSample {
+    return this.ring[(this.head + position) % this.ring.length];
+  }
+
+  private append(sample: TraceSample): void {
+    if (this.count < this.ring.length) {
+      this.ring[(this.head + this.count) % this.ring.length] = sample;
+      this.count += 1;
+      return;
+    }
+    const grown: number = Math.min(this.capacity, Math.max(16, this.ring.length * 2));
+    const next: TraceSample[] = new Array<TraceSample>(grown);
+    for (let i: number = 0; i < this.count; i += 1) {
+      next[i] = this.ring[(this.head + i) % this.ring.length];
+    }
+    next[this.count] = sample;
+    this.ring = next;
+    this.head = 0;
+    this.count += 1;
+  }
+
+  private removeFromIndex(dropped: TraceSample): void {
+    const list: NetHistory | undefined = this.index.get(dropped.netId);
+    if (list === undefined) {
+      return;
+    }
+    list.start += 1;
+    if (list.start >= list.items.length) {
+      this.index.delete(dropped.netId);
+    } else if (list.start >= 64 && list.start * 2 >= list.items.length) {
+      list.items = list.items.slice(list.start);
+      list.start = 0;
+    }
+  }
+
+  /** Logical index of the net's sample inside the trailing block of `time`, or -1. */
   private findInBlock(time: number, netId: number): number {
-    for (let i: number = this.samples.length - 1; i >= 0; i -= 1) {
-      const sample: TraceSample = this.samples[i];
+    for (let i: number = this.count - 1; i >= 0; i -= 1) {
+      const sample: TraceSample = this.logicalAt(i);
       if (sample.time !== time) {
         return -1;
       }
@@ -151,22 +274,5 @@ export class SignalTrace {
       }
     }
     return -1;
-  }
-
-  private trim(): void {
-    while (this.samples.length > this.capacity) {
-      const dropped: TraceSample | undefined = this.samples.shift();
-      if (dropped === undefined) {
-        return;
-      }
-      const list: TraceSample[] | undefined = this.index.get(dropped.netId);
-      if (list === undefined) {
-        continue;
-      }
-      list.shift();
-      if (list.length === 0) {
-        this.index.delete(dropped.netId);
-      }
-    }
   }
 }

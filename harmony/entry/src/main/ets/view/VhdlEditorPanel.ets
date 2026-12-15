@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - native VHDL editor and validation workbench.
  *
@@ -58,6 +66,26 @@ const SAMPLE_VHDL: string =
 
 @Component
 export struct VhdlEditorPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   /** Optional initial VHDL source; the sample half adder loads when blank. */
   @Prop initialText: string = '';
   /** Optional circuit name used for the suggested export file name. */
@@ -87,6 +115,7 @@ export struct VhdlEditorPanel {
   private structState: VhdlStructuredState = new VhdlStructuredState();
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     if (this.initialized) {
       return;
     }
@@ -634,9 +663,9 @@ export struct VhdlEditorPanel {
     Row({ space: 4 }) {
       TextInput({ text: row.name, placeholder: '名称' })
         .fontSize(12)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_BG)
+        .backgroundColor(this.palette().card)
         .borderRadius(6)
         .height(30)
         .layoutWeight(1)
@@ -647,7 +676,7 @@ export struct VhdlEditorPanel {
         })
       Text(VhdlStructuredSupport.directionText(row.direction))
         .fontSize(11)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .backgroundColor('#16233a')
         .borderRadius(6)
         .padding({ left: 8, right: 8, top: 6, bottom: 6 })
@@ -656,9 +685,9 @@ export struct VhdlEditorPanel {
         })
       TextInput({ text: String(row.width), placeholder: '位宽' })
         .fontSize(12)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_BG)
+        .backgroundColor(this.palette().card)
         .borderRadius(6)
         .height(30)
         .width(48)
@@ -686,9 +715,9 @@ export struct VhdlEditorPanel {
     Row({ space: 4 }) {
       TextInput({ text: row.name, placeholder: '名称' })
         .fontSize(12)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_BG)
+        .backgroundColor(this.palette().card)
         .borderRadius(6)
         .height(30)
         .layoutWeight(1)
@@ -699,9 +728,9 @@ export struct VhdlEditorPanel {
         })
       TextInput({ text: String(row.width), placeholder: '位宽' })
         .fontSize(12)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_BG)
+        .backgroundColor(this.palette().card)
         .borderRadius(6)
         .height(30)
         .width(56)
@@ -731,7 +760,7 @@ export struct VhdlEditorPanel {
         ForEach(this.leftPorts(), (row: VhdlPortRow) => {
           Text(this.portLabel(row))
             .fontSize(10)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
             .maxLines(1)
         }, (row: VhdlPortRow) => row.key.toString())
       }
@@ -741,13 +770,13 @@ export struct VhdlEditorPanel {
       Column() {
         Text(this.structEntity.trim().length > 0 ? this.structEntity.trim() : 'entity')
           .fontSize(11)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .maxLines(1)
       }
       .justifyContent(FlexAlign.Center)
       .height(54)
       .width(110)
-      .backgroundColor(CARD_BG)
+      .backgroundColor(this.palette().card)
       .border({ width: 1, color: ACCENT })
       .borderRadius(8)
 
@@ -755,7 +784,7 @@ export struct VhdlEditorPanel {
         ForEach(this.rightPorts(), (row: VhdlPortRow) => {
           Text(this.portLabel(row))
             .fontSize(10)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
             .maxLines(1)
         }, (row: VhdlPortRow) => row.key.toString())
       }
@@ -770,14 +799,14 @@ export struct VhdlEditorPanel {
   structuredEditor() {
     Column({ space: 4 }) {
       Row({ space: 4 }) {
-        Text('实体名')
+        Text(this.t('实体名', 'Entity name'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.structEntity, placeholder: 'half_adder' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(CARD_DARK)
+          .backgroundColor(this.palette().panel)
           .borderRadius(6)
           .height(30)
           .layoutWeight(1)
@@ -793,9 +822,9 @@ export struct VhdlEditorPanel {
       this.entityDiagram()
 
       Row({ space: 4 }) {
-        Text('端口列表')
+        Text(this.t('端口列表', 'Port list'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .layoutWeight(1)
         this.structAction('添加端口', 2)
       }
@@ -807,9 +836,9 @@ export struct VhdlEditorPanel {
       }, (row: VhdlPortRow) => row.key.toString())
 
       Row({ space: 4 }) {
-        Text('信号列表')
+        Text(this.t('信号列表', 'Signal list'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .layoutWeight(1)
         this.structAction('添加信号', 3)
       }
@@ -821,9 +850,9 @@ export struct VhdlEditorPanel {
       }, (row: VhdlSignalRow) => row.key.toString())
 
       Row({ space: 4 }) {
-        Text('并发语句（每行一条）')
+        Text(this.t('并发语句（每行一条）', 'Concurrent statements (one per line)'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .layoutWeight(1)
         this.structAction('插入赋值模板', 4)
       }
@@ -833,10 +862,10 @@ export struct VhdlEditorPanel {
       TextArea({ text: this.structStmts, placeholder: 's <= a xor b;' })
         .fontSize(11)
         .fontFamily('monospace')
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
-        .border({ width: 1, color: BORDER })
+        .backgroundColor(this.palette().panel)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(6)
         .width('100%')
         .height(56)
@@ -846,8 +875,8 @@ export struct VhdlEditorPanel {
     }
     .width('100%')
     .padding(6)
-    .backgroundColor(CARD_BG)
-    .border({ width: 1, color: BORDER })
+    .backgroundColor(this.palette().card)
+    .border({ width: 1, color: this.palette().border })
     .borderRadius(8)
   }
 
@@ -878,13 +907,13 @@ export struct VhdlEditorPanel {
     Column({ space: 8 }) {
       Row() {
         Column() {
-          Text('VHDL 编辑器')
+          Text(this.t('VHDL 编辑器', 'VHDL Editor'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.statusText)
             .fontSize(11)
-            .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+            .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -892,11 +921,11 @@ export struct VhdlEditorPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -940,10 +969,10 @@ export struct VhdlEditorPanel {
       TextArea({ text: this.sourceText, placeholder: '在此输入 VHDL 源码（实体与结构体）' })
         .fontSize(12)
         .fontFamily('monospace')
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
-        .border({ width: 1, color: BORDER })
+        .backgroundColor(this.palette().panel)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(8)
         .width('100%')
         .layoutWeight(1)
@@ -952,14 +981,14 @@ export struct VhdlEditorPanel {
         })
 
       Row({ space: 6 }) {
-        Text('实体')
+        Text(this.t('实体', 'Entity'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.entityText, placeholder: 'half_adder' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(CARD_DARK)
+          .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .height(32)
           .layoutWeight(1)
@@ -967,14 +996,14 @@ export struct VhdlEditorPanel {
           .onChange((value: string) => {
             this.entityText = value;
           })
-        Text('端口')
+        Text(this.t('端口', 'Ports'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.portsText, placeholder: 'a:in,b:in,s:out,c:out' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(CARD_DARK)
+          .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .height(32)
           .layoutWeight(2)
@@ -986,14 +1015,14 @@ export struct VhdlEditorPanel {
       .width('100%')
 
       Row({ space: 6 }) {
-        Text('激励')
+        Text(this.t('激励', 'Stimulus'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.stimulusText, placeholder: 'a=1,b=0（逗号分隔）' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(CARD_DARK)
+          .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .height(32)
           .layoutWeight(1)
@@ -1025,13 +1054,13 @@ export struct VhdlEditorPanel {
       .width('100%')
       .height(130)
       .padding(8)
-      .backgroundColor(CARD_DARK)
-      .border({ width: 1, color: BORDER })
+      .backgroundColor(this.palette().panel)
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(8)
     }
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

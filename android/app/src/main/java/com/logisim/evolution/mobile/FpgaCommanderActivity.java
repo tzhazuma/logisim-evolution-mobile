@@ -49,6 +49,32 @@ import java.util.concurrent.Future;
  */
 public final class FpgaCommanderActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_fpga_board, preferences, R.string.fpga_choose_board, "Choose board");
+        PreferenceApplier.localize(this, R.id.btn_fpga_edit_board, preferences, R.string.fpga_edit_board, "Edit board");
+        PreferenceApplier.localize(this, R.id.btn_fpga_extract, preferences, R.string.fpga_extract_ports, "Extract ports");
+        PreferenceApplier.localize(this, R.id.btn_fpga_auto, preferences, R.string.fpga_auto_assign, "Auto assign");
+        PreferenceApplier.localize(this, R.id.btn_fpga_drc, preferences, R.string.fpga_run_drc, "Run DRC");
+        PreferenceApplier.localize(this, R.id.btn_fpga_report, preferences, R.string.fpga_report_action, "Flow report");
+        PreferenceApplier.localize(this, R.id.btn_fpga_export_text, preferences, R.string.fpga_export_text, "Export text");
+        PreferenceApplier.localize(this, R.id.btn_fpga_export_csv, preferences, R.string.fpga_export_csv, "Export CSV");
+        PreferenceApplier.localize(this, R.id.btn_fpga_vhdl, preferences, R.string.fpga_export_vhdl, "Export VHDL");
+        PreferenceApplier.localize(this, R.id.btn_fpga_verilog, preferences, R.string.fpga_export_verilog, "Export Verilog");
+        PreferenceApplier.localize(this, R.id.btn_fpga_clear, preferences, R.string.fpga_clear_assignments, "Clear");
+        PreferenceApplier.localize(this, R.id.btn_fpga_back, preferences, R.string.fpga_back, "Back");
+    }
+
     public static final String EXTRA_PROJECT_XML = "com.logisim.evolution.mobile.extra.FPGA_PROJECT_XML";
     public static final String EXTRA_CIRCUIT_NAME =
             "com.logisim.evolution.mobile.extra.FPGA_CIRCUIT_NAME";
@@ -197,7 +223,7 @@ public final class FpgaCommanderActivity extends Activity {
 
     private void setStatus(String message, boolean error) {
         status.setText(message);
-        status.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+        status.setTextColor(error ? COLOR_ERROR : primaryText());
     }
 
     private void showToast(String message) {
@@ -264,7 +290,7 @@ public final class FpgaCommanderActivity extends Activity {
                 assignments = new ArrayList<>();
                 if (boardInfo != null) {
                     boardInfo.setText(R.string.fpga_board_none);
-                    boardInfo.setTextColor(COLOR_TEXT_DIM);
+                    boardInfo.setTextColor(palette != null ? palette.textSecondary : COLOR_TEXT_DIM);
                 }
                 if (finalCatalogError != null) {
                     setStatus(getString(R.string.fpga_catalog_failed, finalCatalogError), true);
@@ -428,7 +454,7 @@ public final class FpgaCommanderActivity extends Activity {
         lastDrcReport = null;
         lastDrcError = "";
         boardInfo.setText(boardSummary(board));
-        boardInfo.setTextColor(COLOR_TEXT);
+        boardInfo.setTextColor(primaryText());
         if (ports.isEmpty()) {
             setStatus(getString(R.string.fpga_board_selected, board.id()), false);
             renderAssignments();
@@ -602,7 +628,7 @@ public final class FpgaCommanderActivity extends Activity {
         if (ports.isEmpty()) {
             final TextView empty = new TextView(this);
             empty.setText(R.string.fpga_ports_none);
-            empty.setTextColor(COLOR_TEXT_DIM);
+            empty.setTextColor(palette != null ? palette.textSecondary : COLOR_TEXT_DIM);
             empty.setTextSize(13f);
             empty.setPadding(dp(4), dp(8), dp(4), dp(8));
             assignmentsContainer.addView(empty);
@@ -636,19 +662,19 @@ public final class FpgaCommanderActivity extends Activity {
                 ? getString(R.string.fpga_unassigned) : String.join(", ", assignment.pins());
         final TextView pinsView = new TextView(this);
         pinsView.setText(getString(R.string.fpga_row_pins, pins));
-        pinsView.setTextColor(COLOR_TEXT);
+        pinsView.setTextColor(primaryText());
         pinsView.setTextSize(12f);
         row.addView(pinsView);
 
         final TextView ioView = new TextView(this);
         ioView.setText(getString(R.string.fpga_row_io, ioStandardText(assignment)));
-        ioView.setTextColor(COLOR_TEXT_DIM);
+        ioView.setTextColor(palette != null ? palette.textSecondary : COLOR_TEXT_DIM);
         ioView.setTextSize(12f);
         row.addView(ioView);
 
         final TextView componentView = new TextView(this);
         componentView.setText(getString(R.string.fpga_row_components, componentText(assignment)));
-        componentView.setTextColor(COLOR_TEXT_DIM);
+        componentView.setTextColor(palette != null ? palette.textSecondary : COLOR_TEXT_DIM);
         componentView.setTextSize(12f);
         row.addView(componentView);
 
@@ -671,7 +697,7 @@ public final class FpgaCommanderActivity extends Activity {
     private Button makeRowButton(int labelRes) {
         final Button button = new Button(this);
         button.setText(labelRes);
-        button.setTextColor(COLOR_TEXT);
+        button.setTextColor(primaryText());
         button.setTextSize(12f);
         button.setAllCaps(false);
         button.setMinimumWidth(0);
@@ -691,7 +717,7 @@ public final class FpgaCommanderActivity extends Activity {
         final FpgaPinAssignment current = assignmentFor(port.name());
         final EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setTextColor(COLOR_TEXT);
+        input.setTextColor(primaryText());
         input.setHintTextColor(COLOR_TEXT_DIM);
         input.setHint(R.string.fpga_edit_hint);
         input.setText(current == null ? "" : String.join(", ", current.pins()));
@@ -1395,7 +1421,7 @@ public final class FpgaCommanderActivity extends Activity {
         final ScrollView scroll = new ScrollView(this);
         final TextView view = new TextView(this);
         view.setText(report);
-        view.setTextColor(COLOR_TEXT);
+        view.setTextColor(primaryText());
         view.setTextSize(12f);
         view.setTypeface(Typeface.MONOSPACE);
         view.setTextIsSelectable(true);
@@ -1434,5 +1460,9 @@ public final class FpgaCommanderActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private int primaryText() {
+        return palette != null ? palette.textPrimary : COLOR_TEXT;
     }
 }

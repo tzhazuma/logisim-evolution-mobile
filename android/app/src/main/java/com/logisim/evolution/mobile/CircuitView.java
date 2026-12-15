@@ -498,7 +498,7 @@ public class CircuitView extends View {
         if (circuit == null) {
             return;
         }
-        simulation = CircuitSimulator.simulate(circuit);
+        simulation = LegacySimulationBridge.simulate(circuit);
         if (listener != null) {
             listener.onCircuitUpdated(circuit, simulation);
         }

@@ -1,3 +1,12 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
+import { common } from '@kit.AbilityKit';
 import {
   MAX_SIMULATION_LIMIT,
   MIN_SIMULATION_LIMIT,
@@ -56,6 +65,26 @@ function parseSeedText(raw: string): number {
 /** Compact editor for the current circuit's simulation options. */
 @Component
 export struct SimulationOptionsPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   initial: SimulationOptionsConfig = defaultSimulationOptions();
   onApply: (config: SimulationOptionsConfig) => void = () => {};
   onCancel: () => void = () => {};
@@ -68,6 +97,7 @@ export struct SimulationOptionsPanel {
   @State errorText: string = '';
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     const config: SimulationOptionsConfig = copySimulationOptions(this.initial);
     this.limitText = String(config.simulationLimit);
     this.policy = policyToken(config.undefinedPolicy);
@@ -129,12 +159,12 @@ export struct SimulationOptionsPanel {
     Row({ space: 8 }) {
       Text(label)
         .fontSize(13)
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .layoutWeight(1)
       Text(value)
         .fontSize(12)
-        .fontColor(enabled ? '#4ade80' : MUTED)
-        .backgroundColor(enabled ? '#10281c' : PANEL_DARK)
+        .fontColor(enabled ? '#4ade80' : this.palette().muted)
+        .backgroundColor(enabled ? '#10281c' : this.palette().panel)
         .borderRadius(8)
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
     }
@@ -148,15 +178,15 @@ export struct SimulationOptionsPanel {
   build() {
     Column() {
       Row({ space: 8 }) {
-        Text('仿真选项')
+        Text(this.t('仿真选项', 'Simulation Options'))
           .fontSize(17)
           .fontWeight(700)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .layoutWeight(1)
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(12)
           .fontColor('#cbd5e1')
-          .backgroundColor(PANEL_BG)
+          .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
           .onClick(() => {
@@ -171,13 +201,13 @@ export struct SimulationOptionsPanel {
           Text('传播步数上限（simlimit，' + MIN_SIMULATION_LIMIT + '–' +
             MAX_SIMULATION_LIMIT + '）')
             .fontSize(12)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .width('100%')
           TextInput({ text: this.limitText, placeholder: '1000' })
             .type(InputType.Number)
             .fontSize(13)
-            .fontColor(TEXT)
-            .backgroundColor(PANEL_DARK)
+            .fontColor(this.palette().text)
+            .backgroundColor(this.palette().panel)
             .borderRadius(8)
             .height(38)
             .width('100%')
@@ -186,9 +216,9 @@ export struct SimulationOptionsPanel {
               this.limitText = value;
             })
 
-          Text('未定义输入策略')
+          Text(this.t('未定义输入策略', 'Undefined input policy'))
             .fontSize(12)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .width('100%')
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
             this.policyChip('传播', 'propagate')
@@ -201,12 +231,12 @@ export struct SimulationOptionsPanel {
 
           Text('随机种子（randomSeed）')
             .fontSize(12)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .width('100%')
           TextInput({ text: this.seedText, placeholder: '0' })
             .fontSize(13)
-            .fontColor(TEXT)
-            .backgroundColor(PANEL_DARK)
+            .fontColor(this.palette().text)
+            .backgroundColor(this.palette().panel)
             .borderRadius(8)
             .height(38)
             .width('100%')
@@ -233,26 +263,26 @@ export struct SimulationOptionsPanel {
           }
 
           Row({ space: 10 }) {
-            Text('恢复默认')
+            Text(this.t('恢复默认', 'Restore defaults'))
               .fontSize(13)
               .fontColor('#cbd5e1')
-              .backgroundColor(PANEL_BG)
+              .backgroundColor(this.palette().panel)
               .borderRadius(9)
               .padding({ left: 14, right: 14, top: 9, bottom: 9 })
               .onClick(() => {
                 this.resetDefaults();
               })
             Blank()
-            Text('取消')
+            Text(this.t('取消', 'Cancel'))
               .fontSize(13)
               .fontColor('#cbd5e1')
-              .backgroundColor(PANEL_BG)
+              .backgroundColor(this.palette().panel)
               .borderRadius(9)
               .padding({ left: 14, right: 14, top: 9, bottom: 9 })
               .onClick(() => {
                 this.onCancel();
               })
-            Text('应用')
+            Text(this.t('应用', 'Apply'))
               .fontSize(13)
               .fontWeight(700)
               .fontColor('#0b1220')

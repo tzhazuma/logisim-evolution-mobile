@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - interactive console for the bounded Tcl subset interpreter.
  *
@@ -40,6 +48,26 @@ const SAMPLE_SCRIPT: string =
 
 @Component
 export struct TclConsolePanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   /** Called when the user taps back. */
   onBack: () => void = () => {};
 
@@ -164,8 +192,8 @@ export struct TclConsolePanel {
       .fontColor(enabled ? '#cbd5e1' : '#475569')
       .textAlign(TextAlign.Center)
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(enabled ? CARD_BG : '#0a1322')
-      .border({ width: 1, color: enabled ? BORDER : '#101a2b' })
+      .backgroundColor(enabled ? this.palette().card : '#0a1322')
+      .border({ width: 1, color: enabled ? this.palette().border : '#101a2b' })
       .borderRadius(9)
       .onClick(() => {
         if (actionId === 0) {
@@ -184,17 +212,22 @@ export struct TclConsolePanel {
       })
   }
 
+
+  aboutToAppear(): void {
+    this.refreshPreferences();
+  }
+
   build() {
     Column({ space: 8 }) {
       Row() {
         Column() {
-          Text('Tcl 控制台')
+          Text(this.t('Tcl 控制台', 'Tcl Console'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.statusText)
             .fontSize(11)
-            .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+            .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -202,11 +235,11 @@ export struct TclConsolePanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -229,18 +262,18 @@ export struct TclConsolePanel {
       .scrollBar(BarState.Auto)
       .width('100%')
 
-      Text('Tcl 脚本（有界子集，无文件/网络命令）')
+      Text(this.t('Tcl 脚本（有界子集，无文件/网络命令）', 'Tcl script (bounded subset, no file/network commands)'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
 
       TextArea({ text: this.scriptText, placeholder: '在此输入 Tcl 脚本' })
         .fontSize(12)
         .fontFamily('monospace')
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
-        .border({ width: 1, color: BORDER })
+        .backgroundColor(this.palette().panel)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(8)
         .width('100%')
         .layoutWeight(1.2)
@@ -248,9 +281,9 @@ export struct TclConsolePanel {
           this.scriptText = value;
         })
 
-      Text('输出')
+      Text(this.t('输出', 'Output'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
 
       Scroll() {
@@ -265,13 +298,13 @@ export struct TclConsolePanel {
       .width('100%')
       .layoutWeight(1)
       .padding(8)
-      .backgroundColor(CARD_DARK)
-      .border({ width: 1, color: BORDER })
+      .backgroundColor(this.palette().panel)
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(8)
     }
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

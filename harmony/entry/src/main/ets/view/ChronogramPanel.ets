@@ -29,9 +29,9 @@ import {
   buildChronogramCsv,
   ChronogramCsvColumn,
   matchesFilter,
+  normalizeFilter,
   rebuildTraceHistory,
-  traceValueAtTick,
-  visibleIndices
+  traceValueAtTick
 } from '../core/ChronogramModel';
 import {
   AcquisitionMode,
@@ -1095,11 +1095,19 @@ export struct ChronogramPanel {
   }
 
   private currentVisibleIndices(): number[] {
-    const labels: string[] = [];
-    for (let i: number = 0; i < this.rows.length; i++) {
-      labels.push(this.rows[i].label);
+    const out: number[] = [];
+    const count: number = Math.min(this.rows.length, this.selectedFlags.length);
+    const needle: string = normalizeFilter(this.filterText);
+    for (let i: number = 0; i < count; i++) {
+      if (!this.selectedFlags[i]) {
+        continue;
+      }
+      if (needle.length > 0 && this.rows[i].label.toLowerCase().indexOf(needle) < 0) {
+        continue;
+      }
+      out.push(i);
     }
-    return visibleIndices(labels, this.selectedFlags, this.filterText);
+    return out;
   }
 
   private refreshViewState(): void {
@@ -1354,8 +1362,8 @@ export struct ChronogramPanel {
     y: number, rowHeight: number, plotLeft: number, plotRight: number,
     startTick: number, endTick: number, xOf: (tick: number) => number): void {
 
-    const history: TraceSample[] = this.trace.history(row.traceId);
-    if (history.length === 0) {
+    const count: number = this.trace.historyCount(row.traceId);
+    if (count === 0) {
       return;
     }
     const yHigh: number = y + 5;
@@ -1363,15 +1371,25 @@ export struct ChronogramPanel {
     const yMid: number = (yHigh + yLow) / 2;
     let prevY: number = -1;
     let prevDrawn: boolean = false;
+    let startIndex: number = this.trace.lastIndexAtOrBefore(row.traceId, startTick);
+    if (startIndex < 0) {
+      startIndex = 0;
+    }
 
-    for (let i: number = 0; i < history.length; i++) {
-      const sample: TraceSample = history[i];
-      const nextTime: number = i + 1 < history.length ? history[i + 1].time : endTick + 1;
-      if (nextTime <= startTick || sample.time > endTick + 0.0001) {
-        if (nextTime > startTick) {
-          prevDrawn = false;
-        }
+    for (let i: number = startIndex; i < count; i++) {
+      const sample: TraceSample | null = this.trace.historyAt(row.traceId, i);
+      if (sample === null) {
+        break;
+      }
+      const nextSample: TraceSample | null = i + 1 < count ?
+        this.trace.historyAt(row.traceId, i + 1) : null;
+      const nextTime: number = nextSample !== null ? nextSample.time : endTick + 1;
+      if (nextTime <= startTick) {
+        prevDrawn = false;
         continue;
+      }
+      if (sample.time > endTick + 0.0001) {
+        break;
       }
       const x1: number = Math.max(plotLeft, xOf(sample.time));
       const x2: number = Math.min(plotRight, xOf(nextTime));

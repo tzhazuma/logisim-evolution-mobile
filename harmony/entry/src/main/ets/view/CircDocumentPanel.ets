@@ -429,6 +429,8 @@ export struct CircDocumentPanel {
   simulation: SimulationResult | null = null;
 
   private wireNetIds: number[] = [];
+  private wireColorCache: Map<number, string> = new Map<number, string>();
+  private wireColorSim: SimulationResult | null = null;
   private ready: boolean = false;
   private viewFitted: boolean = false;
   private busy: boolean = false;
@@ -3407,8 +3409,8 @@ export struct CircDocumentPanel {
     ctx.save();
     ctx.scale(scale, scale);
     ctx.translate(IMAGE_PADDING - bounds.x, IMAGE_PADDING - bounds.y);
-    this.drawWires(ctx, circuit);
-    this.drawComponents(ctx, circuit);
+    this.drawWires(ctx, circuit, null);
+    this.drawComponents(ctx, circuit, null);
     ctx.restore();
     return { offscreen: offscreen, ctx: ctx, width: pxW, height: pxH };
   }
@@ -4468,14 +4470,23 @@ export struct CircDocumentPanel {
     if (circuit === null) {
       return;
     }
+    let viewport: WorldRect | null = null;
+    if (this.zoom > 0) {
+      viewport = {
+        minX: -this.panX / this.zoom,
+        minY: -this.panY / this.zoom,
+        maxX: (w - this.panX) / this.zoom,
+        maxY: (h - this.panY) / this.zoom
+      };
+    }
     ctx.save();
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
-    this.drawWires(ctx, circuit);
+    this.drawWires(ctx, circuit, viewport);
     if (this.editMode) {
       this.drawWireEditHighlights(ctx, circuit);
     }
-    this.drawComponents(ctx, circuit);
+    this.drawComponents(ctx, circuit, viewport);
     if (this.editMode) {
       this.drawEditOverlays(ctx, circuit);
     }
@@ -4950,13 +4961,24 @@ export struct CircDocumentPanel {
   /* Drawing                                                           */
   /* ---------------------------------------------------------------- */
 
-  private drawWires(ctx: CanvasRenderer, circuit: CircCircuit): void {
+  private drawWires(ctx: CanvasRenderer, circuit: CircCircuit,
+    viewport: WorldRect | null): void {
     const wires: CircWire[] = circuit.wires;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const fallback: string = this.wireFallbackColor();
     for (let i: number = 0; i < wires.length; i++) {
       const wire: CircWire = wires[i];
+      if (viewport !== null) {
+        const minX: number = wire.from.x < wire.to.x ? wire.from.x : wire.to.x;
+        const maxX: number = wire.from.x < wire.to.x ? wire.to.x : wire.from.x;
+        const minY: number = wire.from.y < wire.to.y ? wire.from.y : wire.to.y;
+        const maxY: number = wire.from.y < wire.to.y ? wire.to.y : wire.from.y;
+        if (maxX < viewport.minX - 12 || minX > viewport.maxX + 12 ||
+          maxY < viewport.minY - 12 || minY > viewport.maxY + 12) {
+          continue;
+        }
+      }
       let color: string = fallback;
       if (i < this.wireNetIds.length) {
         color = this.netColor(this.wireNetIds[i], fallback);
@@ -4975,11 +4997,21 @@ export struct CircDocumentPanel {
     if (sim === null || netId < 0) {
       return fallback;
     }
+    if (sim !== this.wireColorSim) {
+      this.wireColorCache.clear();
+      this.wireColorSim = sim;
+    }
+    const cached: string | undefined = this.wireColorCache.get(netId);
+    if (cached !== undefined) {
+      return cached;
+    }
     const value: Value | undefined = sim.values.get(netId);
     if (value === undefined) {
       return fallback;
     }
-    return CircDocumentPanel.valueColor(value.toBinaryString());
+    const color: string = CircDocumentPanel.valueColor(value.toBinaryString());
+    this.wireColorCache.set(netId, color);
+    return color;
   }
 
   private static valueColor(text: string): string {
@@ -5000,11 +5032,27 @@ export struct CircDocumentPanel {
     return '#64748b';
   }
 
-  private drawComponents(ctx: CanvasRenderer, circuit: CircCircuit): void {
+  private drawComponents(ctx: CanvasRenderer, circuit: CircCircuit,
+    viewport: WorldRect | null): void {
     const components: CircComponent[] = circuit.components;
     for (let i: number = 0; i < components.length; i++) {
       const component: CircComponent = components[i];
       const loc: CircPoint = this.displayLoc(component, i);
+      if (viewport !== null) {
+        let extent: number = 140;
+        if (component.name === 'Probe') {
+          extent = 150;
+        } else if (component.name !== 'Pin') {
+          const sizeText: string = CircDocumentPanel.attr(component, 'size', '50');
+          const parsedSize: number = Number(sizeText);
+          const size: number = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 50;
+          extent = size + 160;
+        }
+        if (loc.x + extent < viewport.minX || loc.x - extent > viewport.maxX ||
+          loc.y + extent < viewport.minY || loc.y - extent > viewport.maxY) {
+          continue;
+        }
+      }
       if (component.name === 'Pin') {
         this.drawPin(ctx, component, i, loc);
       } else if (component.name === 'Probe') {

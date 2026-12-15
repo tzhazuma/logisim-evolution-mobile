@@ -44,6 +44,27 @@ import java.util.concurrent.Executors;
  */
 public final class FpgaBoardEditorActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_validate, preferences, R.string.fpga_editor_action_validate, "Validate");
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_save, preferences, R.string.fpga_editor_action_save, "Save");
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_reset, preferences, R.string.fpga_editor_action_reset, "Reset");
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_add_pin, preferences, R.string.fpga_editor_action_add_pin, "Add pin");
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_bulk_add, preferences, R.string.fpga_editor_action_bulk_add, "Bulk add pins");
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_add_component, preferences, R.string.fpga_editor_action_add_component, "Add component");
+        PreferenceApplier.localize(this, R.id.btn_fpga_editor_back, preferences, R.string.fpga_editor_action_back, "Back");
+    }
+
     public static final String EXTRA_BOARD_ID =
             "com.logisim.evolution.mobile.extra.FPGA_BOARD_ID";
 
@@ -201,7 +222,7 @@ public final class FpgaBoardEditorActivity extends Activity {
 
     private void setStatus(String message, boolean error) {
         status.setText(message);
-        status.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+        status.setTextColor(error ? COLOR_ERROR : primaryText());
     }
 
     private void showToast(String message) {
@@ -327,7 +348,7 @@ public final class FpgaBoardEditorActivity extends Activity {
         if (components.isEmpty()) {
             final TextView empty = new TextView(this);
             empty.setText(R.string.fpga_editor_pin_empty);
-            empty.setTextColor(COLOR_TEXT_DIM);
+            empty.setTextColor(palette != null ? palette.textSecondary : COLOR_TEXT_DIM);
             empty.setTextSize(12f);
             empty.setPadding(dp(8), dp(8), dp(8), dp(8));
             componentsContainer.addView(empty);
@@ -374,7 +395,7 @@ public final class FpgaBoardEditorActivity extends Activity {
         if (component.pins.isEmpty()) {
             final TextView empty = new TextView(this);
             empty.setText(R.string.fpga_editor_pin_empty);
-            empty.setTextColor(COLOR_TEXT_DIM);
+            empty.setTextColor(palette != null ? palette.textSecondary : COLOR_TEXT_DIM);
             empty.setTextSize(12f);
             card.addView(empty);
         } else {
@@ -397,7 +418,7 @@ public final class FpgaBoardEditorActivity extends Activity {
         summary.setText(getString(R.string.fpga_editor_pin_title,
                 pin.name, direction, pin.ioStandard, pin.pullBehavior, activity,
                 pin.driveStrength));
-        summary.setTextColor(COLOR_TEXT);
+        summary.setTextColor(primaryText());
         summary.setTextSize(12f);
         row.addView(summary);
 
@@ -419,7 +440,7 @@ public final class FpgaBoardEditorActivity extends Activity {
     private Button makeRowButton(int labelRes) {
         final Button button = new Button(this);
         button.setText(labelRes);
-        button.setTextColor(COLOR_TEXT);
+        button.setTextColor(primaryText());
         button.setTextSize(12f);
         button.setAllCaps(false);
         button.setMinimumWidth(0);
@@ -934,7 +955,7 @@ public final class FpgaBoardEditorActivity extends Activity {
     private EditText makeInput(String text, String hint) {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setTextColor(COLOR_TEXT);
+        input.setTextColor(primaryText());
         input.setHintTextColor(COLOR_TEXT_DIM);
         input.setHint(hint);
         input.setText(text == null ? "" : text);
@@ -951,5 +972,9 @@ public final class FpgaBoardEditorActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private int primaryText() {
+        return palette != null ? palette.textPrimary : COLOR_TEXT;
     }
 }

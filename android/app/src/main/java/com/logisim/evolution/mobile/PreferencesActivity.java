@@ -196,10 +196,28 @@ public final class PreferencesActivity extends Activity {
         Toast.makeText(this, R.string.pref_saved, Toast.LENGTH_SHORT).show();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        store = new PreferencesStore(this);
+        applyLanguage(store.resolveEffectiveLanguage());
+        applyTheme(store.resolveEffectiveTheme(this));
+    }
+
     private void applyTheme(String effectiveTheme) {
         boolean light = PreferencesStore.THEME_LIGHT.equals(effectiveTheme);
+        PreferenceApplier.Palette palette = PreferenceApplier.resolvePalette(this, store);
         root.setBackgroundColor(light ? COLOR_LIGHT_BG : COLOR_DARK_BG);
         title.setTextColor(light ? COLOR_TEXT_LIGHT : COLOR_TEXT_DARK);
+        PreferenceApplier.applyActivityTheme(this, palette);
+        for (int id : new int[] {
+                R.id.pref_language_hint, R.id.pref_theme_hint, R.id.pref_speed_hint,
+                R.id.pref_tools_hint, R.id.pref_experimental_hint }) {
+            View hint = findViewById(id);
+            if (hint instanceof TextView) {
+                ((TextView) hint).setTextColor(palette.textSecondary);
+            }
+        }
     }
 
     private void applyLanguage(String effectiveLanguage) {
@@ -207,12 +225,12 @@ public final class PreferencesActivity extends Activity {
         if (english) {
             setBilingual(R.id.pref_title, R.string.pref_title, "Preferences");
             languageLabel.setText("Language");
-            languageHint.setText("Applies to this settings screen; other screens use Chinese resources.");
+            languageHint.setText("Applies to all app screens and dialogs that support runtime switching.");
             languageSystem.setText("System");
             languageZh.setText("中文");
             languageEn.setText("English");
             themeLabel.setText("Theme");
-            themeHint.setText("Existing screens use a fixed dark palette; the app background follows this choice.");
+            themeHint.setText("Applies to primary and secondary workbench screens.");
             themeDark.setText("Dark");
             themeLight.setText("Light");
             themeSystem.setText("System");
@@ -238,11 +256,13 @@ public final class PreferencesActivity extends Activity {
             setBilingual(R.id.pref_title, R.string.pref_title, null);
             languageLabel.setText(R.string.pref_language_label);
             languageHint.setText(R.string.pref_language_hint);
+            languageHint.setText("作用于支持运行时切换的主要界面与次级工作台界面");
             languageSystem.setText(R.string.pref_language_system);
             languageZh.setText(R.string.pref_language_zh);
             languageEn.setText(R.string.pref_language_en);
             themeLabel.setText(R.string.pref_theme_label);
             themeHint.setText(R.string.pref_theme_hint);
+            themeHint.setText("主要界面与次级工作台界面均会应用此配色");
             themeDark.setText(R.string.pref_theme_dark);
             themeLight.setText(R.string.pref_theme_light);
             themeSystem.setText(R.string.pref_theme_system);

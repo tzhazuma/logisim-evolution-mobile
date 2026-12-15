@@ -23,6 +23,25 @@ import java.util.Locale;
 /** Native RV32IM SoC assembly workbench: edit, assemble, list, run and step programs. */
 public final class SocWorkbenchActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_soc_assemble, preferences, R.string.soc_btn_assemble, "Assemble");
+        PreferenceApplier.localize(this, R.id.btn_soc_disassemble, preferences, R.string.soc_btn_disassemble, "Disassemble");
+        PreferenceApplier.localize(this, R.id.btn_soc_run, preferences, R.string.soc_btn_run, "Run");
+        PreferenceApplier.localize(this, R.id.btn_soc_step, preferences, R.string.soc_btn_step, "Step");
+        PreferenceApplier.localize(this, R.id.btn_soc_reset, preferences, R.string.soc_btn_reset, "Reset");
+    }
+
     private static final int REQUEST_EXPORT = 71;
     private static final int MAX_STEPS = 100000;
 
@@ -150,6 +169,7 @@ public final class SocWorkbenchActivity extends Activity {
     private void setStatus(String text) {
         if (statusView != null) {
             statusView.setText(text);
+            statusView.setTextColor(palette != null ? palette.textPrimary : 0xFFE2E8F0);
         }
     }
 

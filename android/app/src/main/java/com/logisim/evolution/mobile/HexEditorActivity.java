@@ -37,6 +37,52 @@ import java.util.concurrent.Executors;
  */
 public final class HexEditorActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        Button jump = findViewById(R.id.btn_hex_jump);
+        if (jump != null) {
+            jump.setText(PreferenceApplier.pick(preferences, "跳转", "Jump"));
+        }
+        Button open = findViewById(R.id.btn_hex_open);
+        if (open != null) {
+            open.setText(PreferenceApplier.pick(preferences, "打开镜像", "Open image"));
+        }
+        Button save = findViewById(R.id.btn_hex_save);
+        if (save != null) {
+            save.setText(PreferenceApplier.pick(preferences, "保存镜像", "Save image"));
+        }
+        Button write = findViewById(R.id.btn_hex_write);
+        if (write != null) {
+            write.setText(PreferenceApplier.pick(preferences, "写入", "Write"));
+        }
+        Button prev = findViewById(R.id.btn_hex_prev);
+        if (prev != null) {
+            prev.setText(PreferenceApplier.pick(preferences, "上一页", "Prev"));
+        }
+        Button next = findViewById(R.id.btn_hex_next);
+        if (next != null) {
+            next.setText(PreferenceApplier.pick(preferences, "下一页", "Next"));
+        }
+        Button clear = findViewById(R.id.btn_hex_clear);
+        if (clear != null) {
+            clear.setText(PreferenceApplier.pick(preferences, "清空", "Clear"));
+        }
+        Button back = findViewById(R.id.btn_hex_back);
+        if (back != null) {
+            back.setText(PreferenceApplier.pick(preferences, "返回", "Back"));
+        }
+    }
+
     private static final int REQUEST_OPEN = 51;
     private static final int REQUEST_SAVE = 52;
     private static final int ROWS_PER_PAGE = 16;
@@ -214,7 +260,7 @@ public final class HexEditorActivity extends Activity {
         final LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(8, 10, 8, 10);
-        row.setBackgroundColor(getColor(R.color.panel));
+        row.setBackgroundColor(palette != null ? palette.panel : getColor(R.color.panel));
 
         final TextView addressView = new TextView(this);
         addressView.setText(addressText);
@@ -227,7 +273,7 @@ public final class HexEditorActivity extends Activity {
 
         final TextView valueView = new TextView(this);
         valueView.setText(valueText);
-        valueView.setTextColor(getColor(R.color.text_primary));
+        valueView.setTextColor(palette != null ? palette.textPrimary : getColor(R.color.text_primary));
         valueView.setTextSize(14);
         valueView.setTypeface(Typeface.MONOSPACE);
         valueView.setGravity(Gravity.END);

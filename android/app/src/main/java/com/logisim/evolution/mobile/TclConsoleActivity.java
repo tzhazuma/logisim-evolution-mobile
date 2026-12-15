@@ -26,6 +26,26 @@ import java.util.concurrent.Executors;
  */
 public final class TclConsoleActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_tcl_run, preferences, R.string.tcl_btn_run, "Run");
+        PreferenceApplier.localize(this, R.id.btn_tcl_sample, preferences, R.string.tcl_btn_sample, "Insert sample");
+        PreferenceApplier.localize(this, R.id.btn_tcl_clear_editor, preferences, R.string.tcl_btn_clear_editor, "Clear editor");
+        PreferenceApplier.localize(this, R.id.btn_tcl_clear_output, preferences, R.string.tcl_btn_clear_output, "Clear output");
+        PreferenceApplier.localize(this, R.id.btn_tcl_save_script, preferences, R.string.tcl_btn_save_script, "Save script");
+        PreferenceApplier.localize(this, R.id.btn_tcl_save_output, preferences, R.string.tcl_btn_save_output, "Save output");
+    }
+
     private static final int REQUEST_SAVE_SCRIPT = 71;
     private static final int REQUEST_SAVE_OUTPUT = 72;
     private static final int MAX_COMMANDS = TclInterpreter.DEFAULT_MAX_COMMANDS;
@@ -113,7 +133,7 @@ public final class TclConsoleActivity extends Activity {
 
     private void setStatus(String text, boolean error) {
         statusView.setText(text);
-        statusView.setTextColor(error ? 0xFFF87171 : 0xFFE2E8F0);
+        statusView.setTextColor(error ? 0xFFF87171 : (palette != null ? palette.textPrimary : 0xFFE2E8F0));
     }
 
     private void runScript() {

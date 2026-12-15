@@ -101,6 +101,7 @@ public final class ChronogramActivity extends Activity {
 
     private static final class Signal {
         final String name;
+        final String displayName;
         final String componentId;
         final int netId;
         final int width;
@@ -108,6 +109,7 @@ public final class ChronogramActivity extends Activity {
 
         Signal(String name, String componentId, int netId, int width, boolean input) {
             this.name = name;
+            this.displayName = width > 1 ? name + " [" + width + "]" : name;
             this.componentId = componentId;
             this.netId = netId;
             this.width = width;
@@ -1429,14 +1431,7 @@ public final class ChronogramActivity extends Activity {
                 paint.setColor(COLOR_TEXT_DIM);
                 paint.setTextSize(13f * density);
                 final float maxWidth = Math.max(0f, width - leftWidth - 32f * density);
-                String shown = emptyMessage;
-                if (maxWidth > 0f && paint.measureText(shown) > maxWidth) {
-                    while (shown.length() > 1
-                            && paint.measureText(shown + "…") > maxWidth) {
-                        shown = shown.substring(0, shown.length() - 1);
-                    }
-                    shown = shown + "…";
-                }
+                final String shown = ellipsize(paint, emptyMessage, maxWidth);
                 c.drawText(shown, leftWidth + 16f * density,
                         headerHeight + 36f * density, paint);
                 paint.setTextSize(10f * density);
@@ -1473,6 +1468,28 @@ public final class ChronogramActivity extends Activity {
             c.restore();
         }
 
+        private static String ellipsize(Paint target, String value, float maxWidth) {
+            if (maxWidth <= 0f || target.measureText(value) <= maxWidth) {
+                return value;
+            }
+            int low = 1;
+            int high = value.length();
+            int best = 0;
+            while (low <= high) {
+                final int mid = (low + high) >>> 1;
+                if (target.measureText(value.substring(0, mid) + "…") <= maxWidth) {
+                    best = mid;
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            if (best <= 0) {
+                return value.substring(0, 1) + "…";
+            }
+            return value.substring(0, best) + "…";
+        }
+
         private void drawWave(Canvas c, Signal signal, List<SignalTrace.Sample> history,
                 float leftWidth, int width, long endTick, float yTop, float yBottom, float yMid) {
             final long endExclusive = endTick + 1;
@@ -1483,11 +1500,17 @@ public final class ChronogramActivity extends Activity {
                 return;
             }
             final float viewStartTick = Math.max(0f, (scrollX) / pxPerTick);
-            final float viewEndTick = (scrollX + width) / pxPerTick;
             int startIndex = 0;
-            while (startIndex + 1 < history.size()
-                    && history.get(startIndex + 1).time() <= viewStartTick) {
-                startIndex++;
+            int low = 0;
+            int high = history.size() - 1;
+            while (low <= high) {
+                final int mid = (low + high) >>> 1;
+                if (history.get(mid).time() <= viewStartTick) {
+                    startIndex = mid;
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
             }
             Value value = history.get(startIndex).value();
             long segStart = history.get(startIndex).time();
@@ -1595,17 +1618,9 @@ public final class ChronogramActivity extends Activity {
                 }
                 labelPaint.setColor(signal.input ? COLOR_BUS : COLOR_TEXT);
                 labelPaint.setTextSize(12f * density);
-                final String name = signal.name + (signal.width > 1
-                        ? " [" + signal.width + "]" : "");
+                final String name = signal.displayName;
                 final float maxTextWidth = leftWidth - 8f * density;
-                String shown = name;
-                if (labelPaint.measureText(shown) > maxTextWidth) {
-                    while (shown.length() > 1
-                            && labelPaint.measureText(shown + "…") > maxTextWidth) {
-                        shown = shown.substring(0, shown.length() - 1);
-                    }
-                    shown = shown + "…";
-                }
+                final String shown = ellipsize(labelPaint, name, maxTextWidth);
                 final float baseline = top + rowHeight / 2f + 4f * density;
                 c.drawText(shown, 6f * density, baseline, labelPaint);
             }

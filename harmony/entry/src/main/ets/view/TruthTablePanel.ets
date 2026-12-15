@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 import { common } from '@kit.AbilityKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -316,6 +324,26 @@ class CircuitTruthEvaluator implements Evaluator {
  */
 @Component
 export struct TruthTablePanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   project: CircProject | null = null;
   circuitName: string = '';
   onBack: () => void = () => {};
@@ -355,6 +383,7 @@ export struct TruthTablePanel {
   }
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     const names: string[] = this.project !== null ? this.project.circuitNames() : [];
     this.circuitNames = names;
     let selected: string = this.circuitName;
@@ -937,10 +966,10 @@ export struct TruthTablePanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(PANEL_COLOR)
+          .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -973,7 +1002,7 @@ export struct TruthTablePanel {
                 .fontColor(name === this.currentCircuit ? '#7dd3fc' : '#dbeafe')
                 .width('100%')
                 .padding(14)
-                .border({ width: { bottom: 1 }, color: BORDER_COLOR })
+                .border({ width: { bottom: 1 }, color: this.palette().border })
                 .onClick(() => {
                   this.selectCircuit(name);
                 })
@@ -1019,7 +1048,7 @@ export struct TruthTablePanel {
                 .width('100%')
                 .margin({ top: 4, bottom: 8 })
 
-              Text('输出表达式')
+              Text(this.t('输出表达式', 'Output expressions'))
                 .fontSize(12)
                 .fontWeight(600)
                 .fontColor('#94a3b8')
@@ -1056,7 +1085,7 @@ export struct TruthTablePanel {
           .width('100%')
 
           Row({ space: 8 }) {
-            Text('导出生成电路 (.circ)')
+            Text(this.t('导出生成电路 (.circ)', 'Export generated circuit (.circ)'))
               .fontSize(13)
               .fontColor('#0b1220')
               .textAlign(TextAlign.Center)
@@ -1068,13 +1097,13 @@ export struct TruthTablePanel {
               .onClick(() => {
                 this.exportGeneratedCircuit();
               })
-            Text('返回表格')
+            Text(this.t('返回表格', 'Back to table'))
               .fontSize(13)
               .fontColor('#cbd5e1')
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .padding({ top: 9, bottom: 9 })
-              .backgroundColor(PANEL_COLOR)
+              .backgroundColor(this.palette().card)
               .borderRadius(9)
               .onClick(() => {
                 this.showGenerated = false;
@@ -1101,7 +1130,7 @@ export struct TruthTablePanel {
             .padding({ left: 16, right: 16, bottom: 6 })
 
           Column() {
-            Text('布尔表达式（逐输出列）')
+            Text(this.t('布尔表达式（逐输出列）', 'Boolean expressions (per output column)'))
               .fontSize(12)
               .fontWeight(600)
               .fontColor('#94a3b8')
@@ -1118,7 +1147,7 @@ export struct TruthTablePanel {
                         .fontColor('#cbd5e1')
                         .layoutWeight(1)
                       if (item.available && !item.minimized) {
-                        Text('未最小化')
+                        Text(this.t('未最小化', 'Not minimized'))
                           .fontSize(10)
                           .fontColor('#fbbf24')
                           .backgroundColor('#3a2f14')
@@ -1156,7 +1185,7 @@ export struct TruthTablePanel {
                   }
                   .width('100%')
                   .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                  .border({ width: { bottom: 1 }, color: BORDER_COLOR })
+                  .border({ width: { bottom: 1 }, color: this.palette().border })
                 }, (item: ExpressionItem, index: number) => index + ':' + item.label)
               }
               .width('100%')
@@ -1168,8 +1197,8 @@ export struct TruthTablePanel {
           }
           .width('100%')
           .margin({ left: 16, right: 16, bottom: 8 })
-          .backgroundColor(PANEL_COLOR)
-          .border({ width: 1, color: BORDER_COLOR })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
 
           Scroll() {
@@ -1195,7 +1224,7 @@ export struct TruthTablePanel {
                         this.tableCell(cell, false)
                       }, (cell: string, index: number) => index + ':' + cell)
                     }
-                    .backgroundColor(row.index % 2 === 0 ? '#0e1728' : BACKGROUND_COLOR)
+                    .backgroundColor(row.index % 2 === 0 ? '#0e1728' : this.palette().bg)
                   }, (row: TableRowData) => row.index.toString())
                 }
                 .width(this.tableWidth)
@@ -1225,7 +1254,7 @@ export struct TruthTablePanel {
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .padding({ top: 9, bottom: 9 })
-              .backgroundColor(this.showKarnaugh || this.showGenerated ? '#7dd3fc' : PANEL_COLOR)
+              .backgroundColor(this.showKarnaugh || this.showGenerated ? '#7dd3fc' : this.palette().card)
               .borderRadius(9)
               .onClick(() => {
                 this.showChooser = false;
@@ -1240,24 +1269,24 @@ export struct TruthTablePanel {
                 }
               })
           }
-          Text('切换电路')
+          Text(this.t('切换电路', 'Switch circuit'))
             .fontSize(13)
             .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 9, bottom: 9 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(9)
             .onClick(() => {
               this.showChooser = !this.showChooser;
             })
-          Text('重新生成')
+          Text(this.t('重新生成', 'Regenerate'))
             .fontSize(13)
             .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 9, bottom: 9 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(9)
             .onClick(() => {
               this.regenerate();
@@ -1269,7 +1298,7 @@ export struct TruthTablePanel {
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .padding({ top: 9, bottom: 9 })
-              .backgroundColor(PANEL_COLOR)
+              .backgroundColor(this.palette().card)
               .borderRadius(9)
               .onClick(() => {
                 if (this.hasGenerated) {
@@ -1283,61 +1312,61 @@ export struct TruthTablePanel {
         .width('100%')
 
         Row({ space: 6 }) {
-          Text('导入表')
+          Text(this.t('导入表', 'Import table'))
             .fontSize(11)
             .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 8, bottom: 8 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(8)
             .opacity(this.working ? 0.5 : 1)
             .onClick(() => {
               this.importTable();
             })
-          Text('导出CSV')
+          Text(this.t('导出CSV', 'Export CSV'))
             .fontSize(11)
             .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 8, bottom: 8 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(8)
             .opacity(this.working ? 0.5 : 1)
             .onClick(() => {
               this.exportCsv();
             })
-          Text('导出TXT')
+          Text(this.t('导出TXT', 'Export TXT'))
             .fontSize(11)
             .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 8, bottom: 8 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(8)
             .opacity(this.working ? 0.5 : 1)
             .onClick(() => {
               this.exportTxt();
             })
-          Text('导出TeX')
+          Text(this.t('导出TeX', 'Export TeX'))
             .fontSize(11)
             .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 8, bottom: 8 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(8)
             .opacity(this.working ? 0.5 : 1)
             .onClick(() => {
               this.exportLatex();
             })
-          Text('导出电路')
+          Text(this.t('导出电路', 'Export circuit'))
             .fontSize(11)
             .fontColor(this.hasGenerated ? '#cbd5e1' : '#4b5b73')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 8, bottom: 8 })
-            .backgroundColor(PANEL_COLOR)
+            .backgroundColor(this.palette().card)
             .borderRadius(8)
             .opacity(this.working ? 0.5 : 1)
             .onClick(() => {
@@ -1351,6 +1380,6 @@ export struct TruthTablePanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(BACKGROUND_COLOR)
+    .backgroundColor(this.palette().bg)
   }
 }

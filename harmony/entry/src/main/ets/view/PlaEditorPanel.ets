@@ -1,3 +1,12 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
+import { common } from '@kit.AbilityKit';
 /**
  * Logisim Mobile - embeddable PLA product-term table editor.
  *
@@ -59,6 +68,26 @@ class PlaRowView {
 
 @Component
 export struct PlaEditorPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   /** Live Gates PLA evaluator (real component state). */
   plaState: PlaEvaluator | null = null;
   /** Alias for plaState, convenient for callers that name it evaluator. */
@@ -90,6 +119,7 @@ export struct PlaEditorPanel {
   private ready: boolean = false;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     this.initialize();
   }
 
@@ -426,7 +456,7 @@ export struct PlaEditorPanel {
       .fontColor(negated ? '#fbbf24' : '#cbd5e1')
       .textAlign(TextAlign.Center)
       .backgroundColor(negated ? '#3b2f12' : '#16233a')
-      .border({ width: 1, color: BORDER })
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(4)
       .onClick(() => {
         if (isOutput) {
@@ -447,7 +477,7 @@ export struct PlaEditorPanel {
       .fontColor(this.cellColor(cell.bit))
       .textAlign(TextAlign.Center)
       .backgroundColor(this.cellBackground(cell.bit, output))
-      .border({ width: 1, color: BORDER })
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(4)
       .onClick(() => {
         if (output) {
@@ -467,7 +497,7 @@ export struct PlaEditorPanel {
             .width(HEADER_WIDTH)
             .height(28)
             .fontSize(10)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .textAlign(TextAlign.Center)
           ForEach(this.inputLabels, (label: string, index: number) => {
             this.headerCell(label, CELL_SIZE, this.inputNegatedView[index],
@@ -477,17 +507,17 @@ export struct PlaEditorPanel {
             .width(SEPARATOR_WIDTH)
             .height(28)
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .textAlign(TextAlign.Center)
           ForEach(this.outputLabels, (label: string, index: number) => {
             this.headerCell(label, CELL_SIZE, this.outputNegatedView[index],
               index, true)
           }, (label: string, index: number) => 'oh' + index + ':' + label)
-          Text('操作')
+          Text(this.t('操作', 'Actions'))
             .width(ACTION_WIDTH)
             .height(28)
             .fontSize(10)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .textAlign(TextAlign.Center)
         }
         .padding({ left: 4, right: 4, top: 4 })
@@ -495,7 +525,7 @@ export struct PlaEditorPanel {
         if (this.rowsView.length === 0) {
           Text('暂无产品项，点按“新增项”添加一行（输入 0/1/-，输出 0/1/X）')
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .padding({ top: 14, bottom: 14 })
         } else {
           ForEach(this.rowsView, (row: PlaRowView) => {
@@ -504,7 +534,7 @@ export struct PlaEditorPanel {
                 .width(HEADER_WIDTH)
                 .height(CELL_SIZE)
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .textAlign(TextAlign.Center)
               ForEach(row.inputCells, (cell: PlaCellView) => {
                 this.bitCell(cell, false)
@@ -513,12 +543,12 @@ export struct PlaEditorPanel {
                 .width(SEPARATOR_WIDTH)
                 .height(CELL_SIZE)
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .textAlign(TextAlign.Center)
               ForEach(row.outputCells, (cell: PlaCellView) => {
                 this.bitCell(cell, true)
               }, (cell: PlaCellView) => 'o' + cell.row + ':' + cell.col + ':' + cell.bit)
-              Text('删除')
+              Text(this.t('删除', 'Delete'))
                 .width(ACTION_WIDTH)
                 .height(CELL_SIZE)
                 .fontSize(11)
@@ -542,7 +572,7 @@ export struct PlaEditorPanel {
     .width('100%')
     .height(280)
     .backgroundColor('#0e1728')
-    .border({ width: 1, color: BORDER })
+    .border({ width: 1, color: this.palette().border })
     .borderRadius(8)
   }
 
@@ -550,13 +580,13 @@ export struct PlaEditorPanel {
     Column({ space: 8 }) {
       Row() {
         Column() {
-          Text('PLA 表格编辑器')
+          Text(this.t('PLA 表格编辑器', 'PLA Table Editor'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.summary)
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -564,11 +594,11 @@ export struct PlaEditorPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -578,12 +608,12 @@ export struct PlaEditorPanel {
       .width('100%')
 
       Row({ space: 6 }) {
-        Text('输入')
+        Text(this.t('输入', 'Inputs'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.inWidthText, placeholder: '1..64' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
           .backgroundColor('#0e1728')
           .borderRadius(8)
@@ -593,12 +623,12 @@ export struct PlaEditorPanel {
           .onChange((value: string) => {
             this.inWidthText = value;
           })
-        Text('输出')
+        Text(this.t('输出', 'Outputs'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.outWidthText, placeholder: '1..64' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
           .backgroundColor('#0e1728')
           .borderRadius(8)
@@ -628,11 +658,11 @@ export struct PlaEditorPanel {
         Column({ space: 6 }) {
           Text('标准文本（PlatTable 紧凑/灵活格式，0/1/x 与 # 注释）')
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .width('100%')
           TextArea({ text: this.standardText, placeholder: '例如：00 00\n01 10' })
             .fontSize(12)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
             .placeholderColor('#64748b')
             .backgroundColor('#0e1728')
             .borderRadius(8)
@@ -649,7 +679,7 @@ export struct PlaEditorPanel {
           if (this.latexText.length > 0) {
             Text('LaTeX')
               .fontSize(11)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
             Scroll() {
               Text(this.latexText)
@@ -662,7 +692,7 @@ export struct PlaEditorPanel {
             .width('100%')
             .padding(8)
             .backgroundColor('#0e1728')
-            .border({ width: 1, color: BORDER })
+            .border({ width: 1, color: this.palette().border })
             .borderRadius(8)
           }
         }
@@ -676,7 +706,7 @@ export struct PlaEditorPanel {
       if (this.status.length > 0) {
         Text(this.status)
           .fontSize(11)
-          .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+          .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
           .width('100%')
           .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -685,6 +715,6 @@ export struct PlaEditorPanel {
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

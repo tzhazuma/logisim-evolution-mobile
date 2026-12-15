@@ -1,7 +1,11 @@
 package com.logisim.evolution.mobile;
 
+import android.app.Activity;
 import android.content.Context;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 /**
@@ -80,5 +84,122 @@ public final class PreferenceApplier {
             ((TextView) view).setTextColor(primaryText
                     ? palette.textPrimary : palette.textSecondary);
         }
+    }
+
+    /**
+     * Applies the palette to an activity's whole content view tree. Only colors that match
+     * the stock dark/light theme literals are remapped, so semantic accent/error colors
+     * survive. Intended for secondary workbench screens and dialogs.
+     */
+    public static void applyActivityTheme(Activity activity, Palette palette) {
+        if (activity == null || palette == null) {
+            return;
+        }
+        View content = activity.findViewById(android.R.id.content);
+        if (content == null) {
+            return;
+        }
+        content.setBackgroundColor(palette.background);
+        tintTree(content, palette);
+    }
+
+    public static void tintTree(View view, Palette palette) {
+        if (view == null || palette == null) {
+            return;
+        }
+        Drawable background = view.getBackground();
+        if (background instanceof ColorDrawable) {
+            Integer mapped = mapBackground(((ColorDrawable) background).getColor(), palette);
+            if (mapped != null) {
+                view.setBackgroundColor(mapped);
+            }
+        }
+        if (view instanceof TextView) {
+            TextView text = (TextView) view;
+            Integer mapped = mapText(text.getCurrentTextColor(), palette);
+            if (mapped != null) {
+                text.setTextColor(mapped);
+            }
+            Integer hint = mapText(text.getHintTextColors() != null
+                    && text.getHintTextColors().isStateful()
+                    ? text.getHintTextColors().getDefaultColor() : palette.textSecondary,
+                    palette);
+            if (hint != null) {
+                text.setHintTextColor(hint);
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                tintTree(group.getChildAt(i), palette);
+            }
+        }
+    }
+
+    private static Integer mapBackground(int color, Palette palette) {
+        switch (color) {
+            case 0xFF0F172A:
+            case 0xFF050A12:
+            case 0xFF070D17:
+            case 0xFFF1F5F9:
+            case 0xFFF8FAFC:
+                return palette.background;
+            case 0xFF0B1220:
+            case 0xFF0A1322:
+            case 0xFF0E1728:
+            case 0xFF111C2E:
+            case 0xFF111827:
+            case 0xFF1E293B:
+            case 0xFFFFFFFF:
+                return palette.panel;
+            case 0xFF24344D:
+            case 0xFF23334D:
+            case 0xFF334155:
+                return palette.border;
+            case 0xFFCBD5E1:
+            case 0xFFE2E8F0:
+                return palette.border;
+            default:
+                return null;
+        }
+    }
+
+    private static Integer mapText(int color, Palette palette) {
+        switch (color) {
+            case 0xFFE2E8F0:
+            case 0xFFF1F5F9:
+            case 0xFFF8FAFC:
+            case 0xFF0F172A:
+            case 0xFFCBD5E1:
+                return palette.textPrimary;
+            case 0xFF94A3B8:
+            case 0xFF475569:
+            case 0xFF64748B:
+                return palette.textSecondary;
+            default:
+                return null;
+        }
+    }
+
+    /** Sets a button/label text to its English string when English is active, else zhRes. */
+    public static void localize(Activity activity, int viewId, PreferencesStore store,
+            int zhRes, String english) {
+        if (activity == null) {
+            return;
+        }
+        View view = activity.findViewById(viewId);
+        if (view instanceof TextView) {
+            ((TextView) view).setText(activity.getString(zhRes));
+            if (isEnglish(store)) {
+                ((TextView) view).setText(english);
+            }
+        }
+    }
+
+    /** Resolves palette and applies tree theming for an activity. */
+    public static Palette apply(Activity activity, PreferencesStore store) {
+        Palette palette = resolvePalette(activity, store);
+        applyActivityTheme(activity, palette);
+        return palette;
     }
 }

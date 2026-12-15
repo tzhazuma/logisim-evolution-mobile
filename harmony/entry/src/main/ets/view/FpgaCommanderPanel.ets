@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - FPGA Commander panel.
  *
@@ -100,6 +108,26 @@ struct FpgaActionChip {
 
 @Component
 export struct FpgaCommanderPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   project: CircProject | null = null;
   circuitName: string = '';
   onBack: () => void = () => {};
@@ -143,6 +171,7 @@ export struct FpgaCommanderPanel {
   private lastReportExportName: string = '';
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     this.extractProjectPorts();
     this.loadCatalog();
   }
@@ -1092,10 +1121,10 @@ export struct FpgaCommanderPanel {
       } else {
         Column() {
           Row({ space: 10 }) {
-        Text('← 返回')
+        Text(this.t('← 返回', '← Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
+          .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding(8)
           .onClick(() => {
@@ -1105,10 +1134,10 @@ export struct FpgaCommanderPanel {
           Text('FPGA Commander')
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.circuitName.length > 0 ? '电路：' + this.circuitName : 'FPGA 引脚约束')
             .fontSize(11)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 2 })
@@ -1124,12 +1153,12 @@ export struct FpgaCommanderPanel {
           Column({ space: 3 }) {
             Text(this.status)
               .fontSize(11)
-              .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+              .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
               .width('100%')
             if (this.portsMessage.length > 0) {
               Text(this.portsMessage)
                 .fontSize(11)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
             }
           }
@@ -1141,12 +1170,12 @@ export struct FpgaCommanderPanel {
               Text('开发板')
                 .fontSize(13)
                 .fontWeight(700)
-                .fontColor(TEXT)
+                .fontColor(this.palette().text)
                 .layoutWeight(1)
               Text(this.boardChooserOpen ? '收起列表' : '选择开发板')
                 .fontSize(12)
                 .fontColor(ACCENT)
-                .backgroundColor(CARD_DARK)
+                .backgroundColor(this.palette().panel)
                 .borderRadius(8)
                 .padding({ left: 9, right: 9, top: 6, bottom: 6 })
                 .onClick(() => {
@@ -1163,7 +1192,7 @@ export struct FpgaCommanderPanel {
                 if (this.catalogEntries.length === 0) {
                   Text('没有可用的开发板条目')
                     .fontSize(12)
-                    .fontColor(MUTED)
+                    .fontColor(this.palette().muted)
                     .width('100%')
                     .padding(10)
                 } else {
@@ -1171,17 +1200,17 @@ export struct FpgaCommanderPanel {
                     Column() {
                       Text(entry.id + ' · ' + entry.name)
                         .fontSize(13)
-                        .fontColor(TEXT)
+                        .fontColor(this.palette().text)
                         .width('100%')
                       Text(entry.rawfilePath + ' · ' + entry.ioPinCount + ' 个引脚')
                         .fontSize(10)
-                        .fontColor(MUTED)
+                        .fontColor(this.palette().muted)
                         .width('100%')
                         .margin({ top: 2 })
                     }
                     .width('100%')
                     .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                    .backgroundColor(this.selectedBoardId === entry.id ? '#16263d' : CARD_DARK)
+                    .backgroundColor(this.selectedBoardId === entry.id ? '#16263d' : this.palette().panel)
                     .borderRadius(8)
                     .margin({ bottom: 4 })
                     .onClick(() => {
@@ -1202,7 +1231,7 @@ export struct FpgaCommanderPanel {
             } else {
               Text('尚未选择开发板（请选择一个板卡）')
                 .fontSize(12)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
             }
             if (this.boardWarnings.length > 0) {
@@ -1214,9 +1243,9 @@ export struct FpgaCommanderPanel {
           }
           .width('100%')
           .padding(10)
-          .backgroundColor(CARD_BG)
+          .backgroundColor(this.palette().card)
           .borderRadius(10)
-          .border({ width: 1, color: BORDER })
+          .border({ width: 1, color: this.palette().border })
           .alignItems(HorizontalAlign.Start)
 
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
@@ -1287,16 +1316,16 @@ export struct FpgaCommanderPanel {
 
           Text('引脚分配（' + this.portCount + ' 个端口）')
             .fontSize(12)
-            .fontColor(MUTED)
+            .fontColor(this.palette().muted)
             .width('100%')
 
           if (this.rows.length === 0) {
             Text(this.portsMessage.length > 0 ? this.portsMessage : '当前工程没有顶层 Pin 端口')
               .fontSize(12)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
               .padding(10)
-              .backgroundColor(CARD_DARK)
+              .backgroundColor(this.palette().panel)
               .borderRadius(9)
           } else {
             ForEach(this.rows, (row: FpgaPortRow) => {
@@ -1310,31 +1339,31 @@ export struct FpgaCommanderPanel {
                       .width('100%')
                     Text('引脚：' + row.pinsText)
                       .fontSize(11)
-                      .fontColor(TEXT)
+                      .fontColor(this.palette().text)
                       .width('100%')
                     Text('IO 标准：' + row.ioText)
                       .fontSize(11)
-                      .fontColor(MUTED)
+                      .fontColor(this.palette().muted)
                       .width('100%')
                     Text('板卡组件：' + row.componentText)
                       .fontSize(11)
-                      .fontColor(MUTED)
+                      .fontColor(this.palette().muted)
                       .width('100%')
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
 
                   Column({ space: 4 }) {
-                    Text('编辑')
+                    Text(this.t('编辑', 'Edit'))
                       .fontSize(11)
                       .fontColor('#cbd5e1')
-                      .backgroundColor(CARD_DARK)
+                      .backgroundColor(this.palette().panel)
                       .borderRadius(8)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                       .onClick(() => {
                         this.startEdit(row.index);
                       })
-                    Text('清除')
+                    Text(this.t('清除', 'Clear'))
                       .fontSize(11)
                       .fontColor('#fca5a5')
                       .backgroundColor('#2a1518')
@@ -1352,13 +1381,13 @@ export struct FpgaCommanderPanel {
                   Column({ space: 6 }) {
                     Text('编辑 ' + row.name + '（按 bit 顺序输入板卡引脚，逗号分隔；留空清除）')
                       .fontSize(11)
-                      .fontColor(MUTED)
+                      .fontColor(this.palette().muted)
                       .width('100%')
                     TextInput({ text: this.editingText, placeholder: '引脚1, 引脚2, …' })
                       .fontSize(13)
-                      .fontColor(TEXT)
+                      .fontColor(this.palette().text)
                       .placeholderColor('#64748b')
-                      .backgroundColor(CARD_DARK)
+                      .backgroundColor(this.palette().panel)
                       .borderRadius(8)
                       .height(36)
                       .padding({ left: 10, right: 10 })
@@ -1366,7 +1395,7 @@ export struct FpgaCommanderPanel {
                         this.editingText = value;
                       })
                     Row({ space: 6 }) {
-                      Text('保存')
+                      Text(this.t('保存', 'Save'))
                         .fontSize(12)
                         .fontColor('#0b1220')
                         .fontWeight(600)
@@ -1376,10 +1405,10 @@ export struct FpgaCommanderPanel {
                         .onClick(() => {
                           this.applyEdit();
                         })
-                      Text('取消')
+                      Text(this.t('取消', 'Cancel'))
                         .fontSize(12)
                         .fontColor('#cbd5e1')
-                        .backgroundColor(CARD_DARK)
+                        .backgroundColor(this.palette().panel)
                         .borderRadius(8)
                         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                         .onClick(() => {
@@ -1389,15 +1418,15 @@ export struct FpgaCommanderPanel {
                   }
                   .width('100%')
                   .padding(8)
-                  .backgroundColor(CARD_DARK)
+                  .backgroundColor(this.palette().panel)
                   .borderRadius(8)
                 }
               }
               .width('100%')
               .padding(10)
-              .backgroundColor(CARD_BG)
+              .backgroundColor(this.palette().card)
               .borderRadius(10)
-              .border({ width: 1, color: BORDER })
+              .border({ width: 1, color: this.palette().border })
               .alignItems(HorizontalAlign.Start)
             }, (row: FpgaPortRow) => row.key)
           }
@@ -1405,9 +1434,9 @@ export struct FpgaCommanderPanel {
           if (this.drcText.length > 0) {
             Column({ space: 4 }) {
               Row() {
-                Text('DRC 结果')
+                Text(this.t('DRC 结果', 'DRC results'))
                   .fontSize(12)
-                  .fontColor(MUTED)
+                  .fontColor(this.palette().muted)
                   .layoutWeight(1)
                 if (this.drcSummary.length > 0) {
                   Text(this.drcSummary)
@@ -1424,16 +1453,16 @@ export struct FpgaCommanderPanel {
             }
             .width('100%')
             .padding(10)
-            .backgroundColor(CARD_DARK)
+            .backgroundColor(this.palette().panel)
             .borderRadius(10)
-            .border({ width: 1, color: BORDER })
+            .border({ width: 1, color: this.palette().border })
             .alignItems(HorizontalAlign.Start)
           }
           if (this.hdlText.length > 0) {
             Column({ space: 4 }) {
-              Text('HDL 网表分析')
+              Text(this.t('HDL 网表分析', 'HDL netlist analysis'))
                 .fontSize(12)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width('100%')
               Text(this.hdlText)
                 .fontSize(11)
@@ -1443,20 +1472,20 @@ export struct FpgaCommanderPanel {
             }
             .width('100%')
             .padding(10)
-            .backgroundColor(CARD_DARK)
+            .backgroundColor(this.palette().panel)
             .borderRadius(10)
-            .border({ width: 1, color: BORDER })
+            .border({ width: 1, color: this.palette().border })
             .alignItems(HorizontalAlign.Start)
           }
           if (this.reportGenerating || this.reportText.length > 0) {
             Column({ space: 6 }) {
               Row() {
-                Text('流程报告')
+                Text(this.t('流程报告', 'Flow report'))
                   .fontSize(12)
-                  .fontColor(MUTED)
+                  .fontColor(this.palette().muted)
                   .layoutWeight(1)
                 if (this.reportGenerating) {
-                  Text('取消')
+                  Text(this.t('取消', 'Cancel'))
                     .fontSize(11)
                     .fontColor('#fca5a5')
                     .backgroundColor('#2a1518')
@@ -1466,17 +1495,17 @@ export struct FpgaCommanderPanel {
                       this.cancelReportGeneration();
                     })
                 } else {
-                  Text('刷新报告')
+                  Text(this.t('刷新报告', 'Refresh report'))
                     .fontSize(11)
                     .fontColor('#cbd5e1')
-                    .backgroundColor(CARD_BG)
+                    .backgroundColor(this.palette().card)
                     .borderRadius(8)
                     .padding({ left: 9, right: 9, top: 5, bottom: 5 })
                     .margin({ right: 6 })
                     .onClick(() => {
                       this.generateReport();
                     })
-                  Text('导出报告')
+                  Text(this.t('导出报告', 'Export report'))
                     .fontSize(11)
                     .fontColor('#0b1220')
                     .fontWeight(600)
@@ -1493,7 +1522,7 @@ export struct FpgaCommanderPanel {
               if (this.reportGenerating) {
                 Text('正在生成流程报告…')
                   .fontSize(11)
-                  .fontColor(MUTED)
+                  .fontColor(this.palette().muted)
                   .width('100%')
               }
               if (this.reportText.length > 0) {
@@ -1506,9 +1535,9 @@ export struct FpgaCommanderPanel {
             }
             .width('100%')
             .padding(10)
-            .backgroundColor(CARD_DARK)
+            .backgroundColor(this.palette().panel)
             .borderRadius(10)
-            .border({ width: 1, color: BORDER })
+            .border({ width: 1, color: this.palette().border })
             .alignItems(HorizontalAlign.Start)
           }
         }
@@ -1520,11 +1549,11 @@ export struct FpgaCommanderPanel {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(PANEL_BG)
+        .backgroundColor(this.palette().panel)
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

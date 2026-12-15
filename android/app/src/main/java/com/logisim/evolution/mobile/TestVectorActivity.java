@@ -32,6 +32,25 @@ import java.util.concurrent.Future;
 /** Native test vector runner for an in-memory {@link CircProject}. */
 public final class TestVectorActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_test_vector_open, preferences, R.string.test_vector_open, "Choose vector file");
+        PreferenceApplier.localize(this, R.id.btn_test_vector_run, preferences, R.string.test_vector_run, "Run");
+        PreferenceApplier.localize(this, R.id.btn_test_vector_stop, preferences, R.string.test_vector_stop, "Stop");
+        PreferenceApplier.localize(this, R.id.btn_test_vector_reset, preferences, R.string.test_vector_reset, "Reset");
+        PreferenceApplier.localize(this, R.id.btn_test_vector_back, preferences, R.string.circ_back, "Back");
+    }
+
     private static final int REQUEST_OPEN_VECTOR = 91;
 
     private static final int COLOR_PASS_BG = 0x3322C55E;
@@ -370,7 +389,7 @@ public final class TestVectorActivity extends Activity {
             return;
         }
         final var header = new TableRow(this);
-        header.setBackgroundColor(COLOR_CELL_BG);
+        header.setBackgroundColor(palette != null ? palette.panel : COLOR_CELL_BG);
         addCell(header, getString(R.string.test_vector_col_line), true);
         addCell(header, getString(R.string.test_vector_col_status), true);
         if (vector.hasSetColumn()) {
@@ -441,7 +460,7 @@ public final class TestVectorActivity extends Activity {
         final var vectorRow = vector.rows().get(result.rowIndex());
         for (var col = 0; col < views.cells.length; col++) {
             views.cells[col].setText(vectorRow.cell(col).token());
-            views.cells[col].setTextColor(Color.parseColor("#E2E8F0"));
+            views.cells[col].setTextColor(palette != null ? palette.textPrimary : Color.parseColor("#E2E8F0"));
         }
         for (final var failure : result.failures()) {
             if (failure.columnIndex() >= 0 && failure.columnIndex() < views.cells.length) {
@@ -490,7 +509,7 @@ public final class TestVectorActivity extends Activity {
         view.setPadding(dp(8), dp(6), dp(8), dp(6));
         view.setTextSize(12f);
         view.setTypeface(Typeface.MONOSPACE, header ? Typeface.BOLD : Typeface.NORMAL);
-        view.setTextColor(header ? 0xFF38BDF8 : (fail ? COLOR_FAIL_TEXT : 0xFFE2E8F0));
+        view.setTextColor(header ? 0xFF38BDF8 : (fail ? COLOR_FAIL_TEXT : (palette != null ? palette.textPrimary : 0xFFE2E8F0)));
         view.setSingleLine(true);
     }
 

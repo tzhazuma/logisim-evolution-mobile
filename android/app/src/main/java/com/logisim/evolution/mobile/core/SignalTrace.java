@@ -1,9 +1,11 @@
 package com.logisim.evolution.mobile.core;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
@@ -16,6 +18,10 @@ import java.util.TreeSet;
  * retained; the oldest samples are dropped first.
  *
  * <p>{@link Value} instances are immutable and shared between samples.
+ *
+ * <p>Storage is a fixed-capacity ring buffer for global time order plus a
+ * per-net deque index, so recording, oldest-sample eviction and per-net
+ * history extraction are O(1) amortized.
  */
 public final class SignalTrace {
 
@@ -34,7 +40,10 @@ public final class SignalTrace {
     public record TimeRange(long start, long end) {
     }
 
-    private final List<Sample> samples = new ArrayList<>();
+    private final Sample[] ring = new Sample[MAX_SAMPLES];
+    private final TreeMap<Integer, ArrayDeque<Sample>> byNet = new TreeMap<>();
+    private int head;
+    private int size;
 
     /**
      * Records {@code value} for {@code netId} at {@code time}.
@@ -49,57 +58,82 @@ public final class SignalTrace {
         if (value == null) {
             throw new IllegalArgumentException("value must not be null");
         }
-        if (!samples.isEmpty()) {
-            final var lastTime = samples.get(samples.size() - 1).time();
+        if (size > 0) {
+            final long lastTime = ring[(head + size - 1) % MAX_SAMPLES].time();
             if (time < lastTime) {
                 throw new IllegalArgumentException(
                         "time must be non-decreasing: " + time + " < " + lastTime);
             }
-            for (var i = samples.size() - 1; i >= 0; i--) {
-                final var sample = samples.get(i);
-                if (sample.time() != time) {
-                    break;
-                }
-                if (sample.netId() == netId) {
-                    samples.set(i, new Sample(time, netId, value));
-                    return;
+            if (time == lastTime) {
+                final Sample replacement = new Sample(time, netId, value);
+                for (int offset = 0; offset < size; offset++) {
+                    final int index = Math.floorMod(head + size - 1 - offset, MAX_SAMPLES);
+                    final Sample sample = ring[index];
+                    if (sample.time() != time) {
+                        break;
+                    }
+                    if (sample.netId() == netId) {
+                        ring[index] = replacement;
+                        final ArrayDeque<Sample> history = byNet.get(netId);
+                        if (history != null && !history.isEmpty()) {
+                            history.removeLast();
+                            history.addLast(replacement);
+                        }
+                        return;
+                    }
                 }
             }
         }
-        samples.add(new Sample(time, netId, value));
-        while (samples.size() > MAX_SAMPLES) {
-            samples.remove(0);
+        final Sample sample = new Sample(time, netId, value);
+        if (size == MAX_SAMPLES) {
+            final Sample dropped = ring[head];
+            ring[head] = sample;
+            head = (head + 1) % MAX_SAMPLES;
+            removeFromNet(dropped);
+        } else {
+            ring[(head + size) % MAX_SAMPLES] = sample;
+            size++;
+        }
+        byNet.computeIfAbsent(netId, key -> new ArrayDeque<>()).addLast(sample);
+    }
+
+    private void removeFromNet(Sample sample) {
+        final ArrayDeque<Sample> history = byNet.get(sample.netId());
+        if (history == null) {
+            return;
+        }
+        if (!history.isEmpty() && history.peekFirst() == sample) {
+            history.removeFirst();
+        } else {
+            history.remove(sample);
+        }
+        if (history.isEmpty()) {
+            byNet.remove(sample.netId());
         }
     }
 
     /** Net identifiers that currently have at least one sample, ascending. */
     public Set<Integer> netIds() {
-        final var result = new TreeSet<Integer>();
-        for (final var sample : samples) {
-            result.add(sample.netId());
-        }
-        return Collections.unmodifiableSet(result);
+        return Collections.unmodifiableSet(new TreeSet<>(byNet.keySet()));
     }
 
     /** Immutable history of {@code netId} in time order. */
     public List<Sample> history(int netId) {
-        final var result = new ArrayList<Sample>();
-        for (final var sample : samples) {
-            if (sample.netId() == netId) {
-                result.add(sample);
-            }
+        final ArrayDeque<Sample> history = byNet.get(netId);
+        if (history == null || history.isEmpty()) {
+            return Collections.unmodifiableList(new ArrayList<>(0));
         }
-        return Collections.unmodifiableList(result);
+        return Collections.unmodifiableList(new ArrayList<>(history));
     }
 
     /** Time range covered by the retained samples, or {@code null} when empty. */
     public TimeRange timeRange() {
-        if (samples.isEmpty()) {
+        if (size == 0) {
             return null;
         }
         return new TimeRange(
-                samples.get(0).time(),
-                samples.get(samples.size() - 1).time());
+                ring[head].time(),
+                ring[(head + size - 1) % MAX_SAMPLES].time());
     }
 
     /**
@@ -110,7 +144,8 @@ public final class SignalTrace {
     public String toCsv() {
         final var result = new StringBuilder();
         result.append("time,netId,value");
-        for (final var sample : samples) {
+        for (int i = 0; i < size; i++) {
+            final Sample sample = ring[(head + i) % MAX_SAMPLES];
             result.append('\n')
                     .append(sample.time()).append(',')
                     .append(sample.netId()).append(',')
@@ -121,15 +156,22 @@ public final class SignalTrace {
 
     /** Drops every recorded sample. */
     public void clear() {
-        samples.clear();
+        if (size > 0) {
+            for (int i = 0; i < size; i++) {
+                ring[(head + i) % MAX_SAMPLES] = null;
+            }
+        }
+        head = 0;
+        size = 0;
+        byNet.clear();
     }
 
     /** Number of retained samples. */
     public int size() {
-        return samples.size();
+        return size;
     }
 
     public boolean isEmpty() {
-        return samples.isEmpty();
+        return size == 0;
     }
 }

@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - embeddable RAM/ROM HEX editor panel.
  *
@@ -44,6 +52,26 @@ class HexRowItem {
 
 @Component
 export struct HexEditorPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   memory: MemoryDefinition | null = null;
 
   @State rows: HexRowItem[] = [];
@@ -65,6 +93,7 @@ export struct HexEditorPanel {
   private busy: boolean = false;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     this.initialize();
     this.refresh();
   }
@@ -374,13 +403,13 @@ export struct HexEditorPanel {
   build() {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text('HEX 编辑器')
+        Text(this.t('HEX 编辑器', 'HEX Editor'))
           .fontSize(15)
           .fontWeight(700)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
         Text(this.sourceLabel + (this.dirty ? ' · 未保存' : ''))
           .fontSize(11)
-          .fontColor(this.dirty ? '#fbbf24' : MUTED)
+          .fontColor(this.dirty ? '#fbbf24' : this.palette().muted)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -398,7 +427,7 @@ export struct HexEditorPanel {
       Row({ space: 6 }) {
         TextInput({ text: this.jumpText, placeholder: '地址（十六进制，如 0010）' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
           .backgroundColor('#0e1728')
           .borderRadius(8)
@@ -424,7 +453,7 @@ export struct HexEditorPanel {
         this.actionButton('上一页', 5)
         Text(this.pageText)
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .textAlign(TextAlign.Center)
           .layoutWeight(1)
         this.actionButton('下一页', 6)
@@ -432,13 +461,13 @@ export struct HexEditorPanel {
       .width('100%')
 
       Row() {
-        Text('地址')
+        Text(this.t('地址', 'Address'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .width(64)
-        Text('值')
+        Text(this.t('值', 'Value'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .layoutWeight(1)
       }
       .width('100%')
@@ -450,17 +479,17 @@ export struct HexEditorPanel {
             Row() {
               Text(row.addressText)
                 .fontSize(12)
-                .fontColor(MUTED)
+                .fontColor(this.palette().muted)
                 .width(64)
               Text(row.valueText)
                 .fontSize(12)
-                .fontColor(TEXT)
+                .fontColor(this.palette().text)
                 .layoutWeight(1)
             }
             .width('100%')
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .backgroundColor(row.address === this.selectedAddress ? '#1e3a5f' :
-              (index % 2 === 0 ? ROW_EVEN : ROW_ODD))
+              (index % 2 === 0 ? this.palette().card : this.palette().panel))
             .border({ width: { bottom: 1 }, color: '#1b2a40' })
             .onClick(() => {
               this.selectRow(row);
@@ -472,14 +501,14 @@ export struct HexEditorPanel {
       .layoutWeight(1)
       .scrollable(ScrollDirection.Vertical)
       .scrollBar(BarState.Auto)
-      .border({ width: 1, color: BORDER })
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(8)
       .width('100%')
 
       Row({ space: 6 }) {
         TextInput({ text: this.editAddress, placeholder: '地址' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
           .backgroundColor('#0e1728')
           .borderRadius(8)
@@ -491,7 +520,7 @@ export struct HexEditorPanel {
           })
         TextInput({ text: this.editValue, placeholder: '字值（十六进制）' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
           .backgroundColor('#0e1728')
           .borderRadius(8)
@@ -508,7 +537,7 @@ export struct HexEditorPanel {
       if (this.status.length > 0) {
         Text(this.status)
           .fontSize(11)
-          .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+          .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
           .width('100%')
           .maxLines(3)
       }
@@ -516,6 +545,6 @@ export struct HexEditorPanel {
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

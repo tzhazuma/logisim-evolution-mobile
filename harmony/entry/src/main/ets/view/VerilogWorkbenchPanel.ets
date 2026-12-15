@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 /**
  * Logisim Mobile - native Verilog workbench.
  *
@@ -57,6 +65,26 @@ interface VerilogChecked {
 
 @Component
 export struct VerilogWorkbenchPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   /** Optional initial Verilog source; the sample 4-bit adder loads when blank. */
   @Prop initialText: string = '';
   /** Optional circuit name used for the suggested export file name. */
@@ -76,6 +104,7 @@ export struct VerilogWorkbenchPanel {
   private initialized: boolean = false;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     if (this.initialized) {
       return;
     }
@@ -532,13 +561,13 @@ export struct VerilogWorkbenchPanel {
     Column({ space: 8 }) {
       Row() {
         Column() {
-          Text('Verilog 工作台')
+          Text(this.t('Verilog 工作台', 'Verilog Workbench'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           Text(this.statusText)
             .fontSize(11)
-            .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+            .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -546,11 +575,11 @@ export struct VerilogWorkbenchPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor('#cbd5e1')
-          .backgroundColor(CARD_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().card)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -575,10 +604,10 @@ export struct VerilogWorkbenchPanel {
       TextArea({ text: this.sourceText, placeholder: '在此输入 Verilog 源码（module / endmodule）' })
         .fontSize(12)
         .fontFamily('monospace')
-        .fontColor(TEXT)
+        .fontColor(this.palette().text)
         .placeholderColor('#64748b')
-        .backgroundColor(CARD_DARK)
-        .border({ width: 1, color: BORDER })
+        .backgroundColor(this.palette().panel)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(8)
         .width('100%')
         .layoutWeight(1)
@@ -587,14 +616,14 @@ export struct VerilogWorkbenchPanel {
         })
 
       Row({ space: 6 }) {
-        Text('激励')
+        Text(this.t('激励', 'Stimulus'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         TextInput({ text: this.stimulusText, placeholder: 'a=3,b=1,clk=1（逗号分隔）' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(CARD_DARK)
+          .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .height(32)
           .layoutWeight(1)
@@ -626,13 +655,13 @@ export struct VerilogWorkbenchPanel {
       .width('100%')
       .height(130)
       .padding(8)
-      .backgroundColor(CARD_DARK)
-      .border({ width: 1, color: BORDER })
+      .backgroundColor(this.palette().panel)
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(8)
     }
     .width('100%')
     .height('100%')
     .padding(12)
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }

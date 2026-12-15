@@ -642,6 +642,9 @@ public class MainActivity extends Activity implements CircuitView.Listener {
             if (result.oscillating) {
                 text += " | oscillating";
             }
+            if (result.legacyFallback()) {
+                text += " | legacy fallback";
+            }
         } else {
             text = getString(R.string.status_format,
                     circuit.name,
@@ -650,6 +653,9 @@ public class MainActivity extends Activity implements CircuitView.Listener {
                     result.iterations);
             if (result.oscillating) {
                 text += getString(R.string.status_oscillating);
+            }
+            if (result.legacyFallback()) {
+                text += " | 旧模拟器回退";
             }
         }
         statusText.setText(text);

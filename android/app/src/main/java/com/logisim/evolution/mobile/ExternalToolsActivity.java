@@ -30,6 +30,23 @@ import java.util.concurrent.Executors;
  */
 public final class ExternalToolsActivity extends Activity {
 
+    private PreferencesStore preferences;
+    private PreferenceApplier.Palette palette;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        preferences = new PreferencesStore(this);
+        palette = PreferenceApplier.apply(this, preferences);
+        applyLocalization();
+    }
+
+    private void applyLocalization() {
+        PreferenceApplier.localize(this, R.id.btn_external_save_paths, preferences, R.string.external_tools_btn_save_paths, "Save paths");
+        PreferenceApplier.localize(this, R.id.btn_external_refresh, preferences, R.string.external_tools_btn_refresh, "Refresh status");
+        PreferenceApplier.localize(this, R.id.btn_external_back, preferences, R.string.verilog_back, "Back");
+    }
+
     private static final int REQUEST_SAVE_SCRIPT = 81;
 
     private static final String SAMPLE_VERILOG =
@@ -162,12 +179,12 @@ public final class ExternalToolsActivity extends Activity {
                 getString(labelRes), status.describe()));
         view.setTextColor(status.isAvailable() ? 0xFF4ADE80
                 : (status.availability == ExternalToolService.Availability.EMPTY
-                ? 0xFF94A3B8 : 0xFFFBBF24));
+                ? (palette != null ? palette.textSecondary : 0xFF94A3B8) : 0xFFFBBF24));
     }
 
     private void setHeaderStatus(String text, boolean error) {
-        headerStatusView.setText(error ? text : getString(R.string.external_tools_title) + " · " + text);
-        headerStatusView.setTextColor(error ? 0xFFF87171 : 0xFFE2E8F0);
+        headerStatusView.setText(error ? text : PreferenceApplier.pick(preferences, getString(R.string.external_tools_title), "External Tools Workbench") + " · " + text);
+        headerStatusView.setTextColor(error ? 0xFFF87171 : (palette != null ? palette.textPrimary : 0xFFE2E8F0));
     }
 
     private ExternalToolService.ScriptDescriptor buildDescriptor(int kind) {

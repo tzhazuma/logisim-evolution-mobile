@@ -1,3 +1,12 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
+import { common } from '@kit.AbilityKit';
 /**
  * Workflow panels for the .circ document screen:
  * - FavoritesCatalogPanel: component catalog with favorite filter/toggle.
@@ -18,6 +27,26 @@ const ACCENT: string = '#38bdf8';
 
 @Component
 export struct FavoritesCatalogPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   entries: CatalogEntry[] = [];
   errorText: string = '';
   favoriteKeys: string[] = [];
@@ -64,14 +93,19 @@ export struct FavoritesCatalogPanel {
       })
   }
 
+
+  aboutToAppear(): void {
+    this.refreshPreferences();
+  }
+
   build() {
     Column() {
       Row({ space: 8 }) {
         TextInput({ text: this.query, placeholder: '按名称/库搜索器件' })
           .fontSize(13)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(PANEL_DARK)
+          .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .height(36)
           .layoutWeight(1)
@@ -81,7 +115,7 @@ export struct FavoritesCatalogPanel {
           })
         Text(this.visible().length + '/' + this.entries.length)
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 6 })
@@ -97,9 +131,9 @@ export struct FavoritesCatalogPanel {
           .onClick(() => {
             this.onlyFavorites = !this.onlyFavorites;
           })
-        Text('长按或点星标收藏/取消收藏')
+        Text(this.t('长按或点星标收藏/取消收藏', 'Long-press or tap star to favorite/unfavorite'))
           .fontSize(10)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -134,13 +168,13 @@ export struct FavoritesCatalogPanel {
           if (this.entries.length === 0) {
             Text(this.errorText.length > 0 ? '目录不可用' : '正在加载器件目录…')
               .fontSize(13)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
               .padding(20)
           } else if (this.visible().length === 0) {
             Text(this.onlyFavorites ? '没有收藏的器件' : '没有匹配的器件')
               .fontSize(13)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .width('100%')
               .padding(20)
           }
@@ -156,19 +190,19 @@ export struct FavoritesCatalogPanel {
               Column() {
                 Text(entry.componentName)
                   .fontSize(13)
-                  .fontColor(TEXT)
+                  .fontColor(this.palette().text)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 Text(entry.library + ' · ' + entry.category)
                   .fontSize(10)
-                  .fontColor(MUTED)
+                  .fontColor(this.palette().muted)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
 
-              Text('放置')
+              Text(this.t('放置', 'Place'))
                 .fontSize(11)
                 .fontColor(ACCENT)
                 .backgroundColor('#16233a')
@@ -178,7 +212,7 @@ export struct FavoritesCatalogPanel {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             .padding({ left: 8, right: 12, top: 7, bottom: 7 })
-            .backgroundColor(index % 2 === 0 ? PANEL_BG : '#0e1728')
+            .backgroundColor(index % 2 === 0 ? this.palette().panel : '#0e1728')
             .border({ width: { bottom: 1 }, color: '#1b2a40' })
             .onClick(() => {
               this.onPick(entry);
@@ -200,6 +234,26 @@ export struct FavoritesCatalogPanel {
 
 @Component
 export struct CircLibraryManagerPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   rows: LibraryInfo[] = [];
   statusText: string = '';
   circuitNames: string[] = [];
@@ -221,18 +275,23 @@ export struct CircLibraryManagerPanel {
     return false;
   }
 
+
+  aboutToAppear(): void {
+    this.refreshPreferences();
+  }
+
   build() {
     Column() {
       Row({ space: 8 }) {
         Column() {
-          Text('项目库管理')
+          Text(this.t('项目库管理', 'Project Library Manager'))
             .fontSize(14)
             .fontWeight(700)
-            .fontColor(TEXT)
+            .fontColor(this.palette().text)
           if (this.statusText.length > 0) {
             Text(this.statusText)
               .fontSize(11)
-              .fontColor(MUTED)
+              .fontColor(this.palette().muted)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .margin({ top: 2 })
@@ -241,7 +300,7 @@ export struct CircLibraryManagerPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('关闭')
+        Text(this.t('关闭', 'Close'))
           .fontSize(12)
           .fontColor('#fca5a5')
           .backgroundColor('#2b1215')
@@ -256,7 +315,7 @@ export struct CircLibraryManagerPanel {
       .padding({ left: 12, right: 12, top: 8, bottom: 6 })
 
       Row({ space: 8 }) {
-        Text('添加库')
+        Text(this.t('添加库', 'Add library'))
           .fontSize(12)
           .fontColor(this.mode === 'add' ? '#0b1220' : ACCENT)
           .fontWeight(this.mode === 'add' ? 700 : 400)
@@ -266,7 +325,7 @@ export struct CircLibraryManagerPanel {
           .onClick(() => {
             this.mode = this.mode === 'add' ? '' : 'add';
           })
-        Text('设为主电路')
+        Text(this.t('设为主电路', 'Set as main circuit'))
           .fontSize(12)
           .fontColor(this.mode === 'main' ? '#0b1220' : ACCENT)
           .fontWeight(this.mode === 'main' ? 700 : 400)
@@ -286,7 +345,7 @@ export struct CircLibraryManagerPanel {
             ForEach(CANONICAL_LIBRARIES, (canonical: string) => {
               Text(canonical + (this.isDeclared(canonical) ? ' ✓' : ''))
                 .fontSize(11)
-                .fontColor(this.isDeclared(canonical) ? MUTED : TEXT)
+                .fontColor(this.isDeclared(canonical) ? this.palette().muted : this.palette().text)
                 .backgroundColor(this.isDeclared(canonical) ? '#0e1728' : '#16233a')
                 .borderRadius(8)
                 .padding({ left: 9, right: 9, top: 5, bottom: 5 })
@@ -307,7 +366,7 @@ export struct CircLibraryManagerPanel {
             ForEach(this.circuitNames, (name: string) => {
               Text(name + (name === this.currentMain ? ' [主]' : ''))
                 .fontSize(11)
-                .fontColor(name === this.currentMain ? '#0b1220' : TEXT)
+                .fontColor(name === this.currentMain ? '#0b1220' : this.palette().text)
                 .fontWeight(name === this.currentMain ? 700 : 400)
                 .backgroundColor(name === this.currentMain ? ACCENT : '#16233a')
                 .borderRadius(8)
@@ -326,9 +385,9 @@ export struct CircLibraryManagerPanel {
       }
 
       if (this.rows.length === 0) {
-        Text('工程中没有库声明')
+        Text(this.t('工程中没有库声明', 'No library declarations in project'))
           .fontSize(12)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
           .width('100%')
           .padding(16)
       }
@@ -340,19 +399,19 @@ export struct CircLibraryManagerPanel {
               Column() {
                 Text(row.desc + '  (id=' + row.name + ')')
                   .fontSize(13)
-                  .fontColor(TEXT)
+                  .fontColor(this.palette().text)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 Text(row.unused ? '未使用 · 可安全删除' : ('使用中 · ' + row.references + ' 个组件引用'))
                   .fontSize(10)
-                  .fontColor(row.unused ? '#4ade80' : MUTED)
+                  .fontColor(row.unused ? '#4ade80' : this.palette().muted)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
 
               Text(row.unused ? '删除' : '不可删除')
                 .fontSize(11)
-                .fontColor(row.unused ? '#fca5a5' : MUTED)
+                .fontColor(row.unused ? '#fca5a5' : this.palette().muted)
                 .backgroundColor(row.unused ? '#2b1215' : '#0e1728')
                 .borderRadius(7)
                 .padding({ left: 8, right: 8, top: 5, bottom: 5 })
@@ -363,8 +422,8 @@ export struct CircLibraryManagerPanel {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-            .backgroundColor(index % 2 === 0 ? PANEL_BG : '#0e1728')
-            .border({ width: { bottom: 1 }, color: BORDER })
+            .backgroundColor(index % 2 === 0 ? this.palette().panel : '#0e1728')
+            .border({ width: { bottom: 1 }, color: this.palette().border })
           }, (row: LibraryInfo, index: number) =>
             row.name + '|' + row.references + '|' + index)
         }

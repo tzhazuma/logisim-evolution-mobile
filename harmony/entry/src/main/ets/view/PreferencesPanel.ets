@@ -299,8 +299,8 @@ export struct PreferencesPanel {
               this.optionChip(0, 1)
               this.optionChip(0, 2)
             }
-            this.sectionHint(this.t('仅作用于设置界面；其余界面目前使用中文字符串',
-              'Applies to this settings screen; other screens currently use Chinese text'))
+            this.sectionHint(this.t('作用于支持运行时切换的主要界面与次级工作台界面',
+              'Applies to primary and secondary workbench screens that support runtime switching'))
           }
           .alignItems(HorizontalAlign.Start)
           .width('100%')
@@ -317,8 +317,8 @@ export struct PreferencesPanel {
               this.optionChip(1, 1)
               this.optionChip(1, 2)
             }
-            this.sectionHint(this.t('主界面使用固定深色配色；设置界面会即时应用主题',
-              'The main screen uses a fixed dark palette; this settings screen applies the theme live'))
+            this.sectionHint(this.t('主界面与次级工作台界面会随主题设置即时应用配色',
+              'Primary and secondary workbench screens apply the theme palette'))
           }
           .alignItems(HorizontalAlign.Start)
           .width('100%')

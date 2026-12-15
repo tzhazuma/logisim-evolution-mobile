@@ -1,3 +1,11 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
 import { common } from '@kit.AbilityKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -40,6 +48,26 @@ const SAMPLE_PROGRAM: string = '# RV32IM 示例：计算 1+2+...+10，结果存�
 
 @Component
 export struct SocWorkbenchPanel {
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
+  }
+
+
   onBack: () => void = () => {};
 
   @State source: string = SAMPLE_PROGRAM;
@@ -574,11 +602,11 @@ export struct SocWorkbenchPanel {
   actionButton(label: string, actionId: number) {
     Text(label)
       .fontSize(12)
-      .fontColor(TEXT)
+      .fontColor(this.palette().text)
       .textAlign(TextAlign.Center)
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(CARD_BG)
-      .border({ width: 1, color: BORDER })
+      .backgroundColor(this.palette().card)
+      .border({ width: 1, color: this.palette().border })
       .borderRadius(9)
       .margin({ right: 6 })
       .onClick(() => {
@@ -622,20 +650,25 @@ export struct SocWorkbenchPanel {
     }
   }
 
+
+  aboutToAppear(): void {
+    this.refreshPreferences();
+  }
+
   build() {
     Column() {
       Row() {
-        Text('SoC 汇编工作台')
+        Text(this.t('SoC 汇编工作台', 'SoC Assembly Workbench'))
           .fontSize(20)
           .fontWeight(700)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .layoutWeight(1)
-        Text('返回')
+        Text(this.t('返回', 'Back'))
           .fontSize(13)
           .fontColor(ACCENT)
-          .backgroundColor(CARD_BG)
+          .backgroundColor(this.palette().card)
           .borderRadius(9)
-          .border({ width: 1, color: BORDER })
+          .border({ width: 1, color: this.palette().border })
           .padding({ left: 12, right: 12, top: 7, bottom: 7 })
           .onClick(() => {
             this.onBack();
@@ -647,7 +680,7 @@ export struct SocWorkbenchPanel {
 
       Text(this.status)
         .fontSize(12)
-        .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+        .fontColor(this.statusError ? ERROR_TEXT : this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 6 })
 
@@ -676,10 +709,10 @@ export struct SocWorkbenchPanel {
       Row() {
         TextInput({ text: this.bpInput, placeholder: '断点：行号 / 标签 / 0x地址' })
           .fontSize(11)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(INPUT_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(8)
           .height(34)
           .layoutWeight(1)
@@ -696,10 +729,10 @@ export struct SocWorkbenchPanel {
       Row() {
         TextInput({ text: this.memAddrInput, placeholder: '地址 0x...' })
           .fontSize(11)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(INPUT_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(8)
           .height(34)
           .layoutWeight(1)
@@ -708,10 +741,10 @@ export struct SocWorkbenchPanel {
           })
         TextInput({ text: this.memValueInput, placeholder: '值 0x...' })
           .fontSize(11)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(INPUT_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(8)
           .height(34)
           .margin({ left: 6 })
@@ -724,28 +757,28 @@ export struct SocWorkbenchPanel {
           .onChange((value: boolean) => {
             this.memByte = value;
           })
-        Text('按字节')
+        Text(this.t('按字节', 'Byte mode'))
           .fontSize(11)
-          .fontColor(MUTED)
+          .fontColor(this.palette().muted)
         this.actionButton('内存注入', 12)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
       .padding({ left: 16, right: 10, bottom: 4 })
 
-      Text('汇编源码')
+      Text(this.t('汇编源码', 'Assembly source'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, top: 4, bottom: 4 })
 
       Column() {
         TextArea({ text: this.source, placeholder: '在此输入 RV32IM 汇编代码' })
           .fontSize(12)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .placeholderColor('#64748b')
-          .backgroundColor(INPUT_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
           .height(190)
           .width('100%')
@@ -756,9 +789,9 @@ export struct SocWorkbenchPanel {
       .width('100%')
       .padding({ left: 16, right: 16 })
 
-      Text('输出 / 寄存器 / Listing')
+      Text(this.t('输出 / 寄存器 / Listing', 'Output / registers / listing'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 4 })
 
@@ -768,8 +801,8 @@ export struct SocWorkbenchPanel {
           .fontColor(this.statusError ? ERROR_TEXT : OK_TEXT)
           .width('100%')
           .padding(12)
-          .backgroundColor(INPUT_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
       }
       .layoutWeight(1)
@@ -777,20 +810,20 @@ export struct SocWorkbenchPanel {
       .padding({ left: 16, right: 16, bottom: 6 })
       .scrollBar(BarState.Auto)
 
-      Text('调试轨迹（执行 / 总线 / 断点）')
+      Text(this.t('调试轨迹（执行 / 总线 / 断点）', 'Execution trace (exec / bus / breakpoints)'))
         .fontSize(11)
-        .fontColor(MUTED)
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 4 })
 
       Scroll() {
         Text(this.traceText)
           .fontSize(10)
-          .fontColor(TEXT)
+          .fontColor(this.palette().text)
           .width('100%')
           .padding(10)
-          .backgroundColor(INPUT_BG)
-          .border({ width: 1, color: BORDER })
+          .backgroundColor(this.palette().panel)
+          .border({ width: 1, color: this.palette().border })
           .borderRadius(10)
       }
       .layoutWeight(1)
@@ -800,6 +833,6 @@ export struct SocWorkbenchPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(PANEL_BG)
+    .backgroundColor(this.palette().panel)
   }
 }
