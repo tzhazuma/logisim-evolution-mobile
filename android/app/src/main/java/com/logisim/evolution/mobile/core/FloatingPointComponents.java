@@ -316,12 +316,38 @@ public final class FloatingPointComponents {
     }
 
     private static double fusedMultiplyAdd(double a, double b, double c) {
-        if (!Double.isFinite(a) || !Double.isFinite(b) || !Double.isFinite(c)
-                || a == 0.0 || b == 0.0) {
-            return a * b + c;
+        if (Double.isNaN(a) || Double.isNaN(b) || Double.isNaN(c)) {
+            return Double.NaN;
+        }
+        final boolean aInfinite = Double.isInfinite(a);
+        final boolean bInfinite = Double.isInfinite(b);
+        final boolean cInfinite = Double.isInfinite(c);
+        if ((aInfinite && b == 0.0) || (bInfinite && a == 0.0)) {
+            return Double.NaN;
+        }
+        if (aInfinite || bInfinite) {
+            final boolean productNegative = signNegative(a) != signNegative(b);
+            if (cInfinite && productNegative != signNegative(c)) {
+                return Double.NaN;
+            }
+            return productNegative ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+        }
+        if (cInfinite) {
+            return c;
+        }
+        if (a == 0.0 || b == 0.0) {
+            if (c == 0.0) {
+                final boolean productNegative = signNegative(a) != signNegative(b);
+                return productNegative && signNegative(c) ? -0.0 : 0.0;
+            }
+            return c;
         }
         return new BigDecimal(a).multiply(new BigDecimal(b))
                 .add(new BigDecimal(c)).doubleValue();
+    }
+
+    private static boolean signNegative(double value) {
+        return Double.doubleToRawLongBits(value) < 0;
     }
 
     private static Definition divider(String id, Map<String, String> attrs) {

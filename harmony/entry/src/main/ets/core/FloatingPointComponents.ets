@@ -612,11 +612,16 @@ class NegatorEvaluator implements Evaluator {
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
-    const a: number = definedToDouble(inputs[0], this.width);
-    const result: number = a * -1;
+    const value: Value = inputs[0];
+    let result: Value;
+    if (!value.isFullyDefined() || value.width() !== this.width) {
+      result = knownFromDouble(this.width, NaN);
+    } else {
+      result = FloatingPoint.negate(value);
+    }
     const out: Value[] = new Array<Value>(2);
-    out[0] = knownFromDouble(this.width, result);
-    out[1] = bitValue(Number.isNaN(result));
+    out[0] = result;
+    out[1] = bitValue(FloatingPoint.isNaN(result));
     return out;
   }
 }
@@ -701,11 +706,16 @@ class AbsoluteEvaluator implements Evaluator {
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
-    const a: number = definedToDouble(inputs[0], this.width);
-    const result: number = Math.abs(a);
+    const value: Value = inputs[0];
+    let result: Value;
+    if (!value.isFullyDefined() || value.width() !== this.width) {
+      result = knownFromDouble(this.width, NaN);
+    } else {
+      result = FloatingPoint.abs(value);
+    }
     const out: Value[] = new Array<Value>(2);
-    out[0] = knownFromDouble(this.width, result);
-    out[1] = bitValue(Number.isNaN(result));
+    out[0] = result;
+    out[1] = bitValue(FloatingPoint.isNaN(result));
     return out;
   }
 }

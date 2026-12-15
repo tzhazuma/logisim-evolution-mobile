@@ -186,6 +186,11 @@
                     android:text="@string/vhdl_entry" />
 
                 <Button
+                    android:id="@+id/btn_verilog_workbench"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/verilog_entry" />
+
+                <Button
                     android:id="@+id/btn_tcl_console"
                     style="@style/Widget.LogisimMobile.Button"
                     android:text="@string/tcl_entry" />

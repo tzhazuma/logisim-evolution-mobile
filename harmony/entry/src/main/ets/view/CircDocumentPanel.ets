@@ -22,6 +22,10 @@ import {
 } from '../store/CircDocumentDraft';
 import type { CircDocumentDraft } from '../store/CircDocumentDraft';
 import { CircProjectEditor } from '../core/CircProjectEditor';
+import { bringToFront, sendToBack } from '../core/CircZOrder';
+import type { CircZOrderResult } from '../core/CircZOrder';
+import { computeCircuitStats, formatCircuitStats } from '../core/CircStatistics';
+import type { CircuitStats } from '../core/CircStatistics';
 import {
   readCircuitSimulationOptions,
   writeCircuitSimulationOptions
@@ -250,6 +254,11 @@ export struct CircDocumentPanel {
   @State inputsValue: string = '';
   @State canUndo: boolean = false;
   @State canRedo: boolean = false;
+  @State historyPanelOpen: boolean = false;
+  @State historyUndoLabels: string[] = [];
+  @State historyRedoLabels: string[] = [];
+  @State statsPanelOpen: boolean = false;
+  @State statsLines: string[] = [];
   @State mergeChooser: boolean = false;
   @State mergeCircuitNames: string[] = [];
   @State mergeSourceLabel: string = '';
@@ -286,6 +295,8 @@ export struct CircDocumentPanel {
   private pendingMergeProject: CircProject | null = null;
   private historyActions: string[] = [];
   private redoActions: string[] = [];
+  private historyLabels: string[] = [];
+  private redoLabels: string[] = [];
   private catalogLoaded: boolean = false;
   private dragIndex: number = -1;
   private dragMoved: boolean = false;
@@ -1130,10 +1141,15 @@ export struct CircDocumentPanel {
     this.canRedo = this.redoActions.length > 0;
   }
 
-  private recordEditAction(): void {
+  private recordEditAction(label: string = '编辑'): void {
     this.historyActions.push(ACTION_EDIT);
+    this.historyLabels.push(label);
     this.redoActions.length = 0;
+    this.redoLabels.length = 0;
     this.syncHistoryState();
+    if (this.historyPanelOpen) {
+      this.refreshHistoryLabels();
+    }
   }
 
   private clearWireSelection(): void {
@@ -1421,13 +1437,13 @@ export struct CircDocumentPanel {
       if (selection.length > 1 && selection.indexOf(index) >= 0 && circuit !== null) {
         const result: CircTransformResult = moveSelection(circuit, selection, dx, dy);
         if (result.movedComponents > 0 && editor.applyCircuitEdit(result.circuit)) {
-          this.recordEditAction();
+          this.recordEditAction('移动组件');
           this.rebuildAfterEdit('已移动 ' + result.movedComponents + ' 个组件');
         } else {
           this.redraw();
         }
       } else if (editor.moveComponent(index, loc.x, loc.y)) {
-        this.recordEditAction();
+        this.recordEditAction('移动组件');
         this.rebuildAfterEdit('已移动组件 #' + index);
       } else {
         this.redraw();
@@ -1545,7 +1561,7 @@ export struct CircDocumentPanel {
     }
     try {
       const index: number = editor.addWire(anchor, snapped);
-      this.recordEditAction();
+      this.recordEditAction('添加导线');
       this.wireAnchor = null;
       this.clearSelection();
       this.selectedWireIndex = index;
@@ -1590,7 +1606,7 @@ export struct CircDocumentPanel {
         changed = editor.moveWireVertex(from, target);
       }
       if (changed) {
-        this.recordEditAction();
+        this.recordEditAction('移动导线');
         this.selectedWireIndex = wireIndex >= 0 && wireIndex < circuit.wires.length ?
           wireIndex : this.selectedWireIndex;
         this.rebuildAfterEdit('已移动导线端点至 ' + WireEdit.formatPoint(target));
@@ -1615,7 +1631,7 @@ export struct CircDocumentPanel {
     const removed: number = this.selectedWireIndex;
     try {
       if (editor.deleteWire(removed)) {
-        this.recordEditAction();
+        this.recordEditAction('删除导线');
         this.clearWireSelection();
         this.rebuildAfterEdit('已删除导线 #' + removed);
       }
@@ -1646,7 +1662,7 @@ export struct CircDocumentPanel {
     const splitAt: CircPoint = point;
     try {
       if (editor.splitWire(index, splitAt)) {
-        this.recordEditAction();
+        this.recordEditAction('拆分导线');
         this.wireSplitPoint = null;
         this.selectedWireIndex = index;
         this.rebuildAfterEdit('已在 ' + WireEdit.formatPoint(splitAt) + ' 拆分导线 #' + index);
@@ -1665,7 +1681,7 @@ export struct CircDocumentPanel {
     }
     try {
       if (editor.simplifyCollinear()) {
-        this.recordEditAction();
+        this.recordEditAction('合并共线导线');
         this.clearWireSelection();
         this.rebuildAfterEdit('已合并共线导线');
       } else {
@@ -1739,7 +1755,7 @@ export struct CircDocumentPanel {
     }
     try {
       if (editor.updateComponent(this.selectedIndex, changes)) {
-        this.recordEditAction();
+        this.recordEditAction('编辑属性');
         this.rebuildAfterEdit('已更新组件 #' + this.selectedIndex + ' 属性');
       } else {
         this.status = '属性没有变化';
@@ -1764,13 +1780,13 @@ export struct CircDocumentPanel {
     try {
       if (indices.length === 1) {
         if (editor.rotateComponent(indices[0])) {
-          this.recordEditAction();
+          this.recordEditAction('旋转组件');
           this.rebuildAfterEdit('已旋转组件 #' + indices[0]);
         }
       } else {
         const updated: CircCircuit = rotateSelection(circuit, indices);
         if (editor.applyCircuitEdit(updated)) {
-          this.recordEditAction();
+          this.recordEditAction('旋转组件');
           this.rebuildAfterEdit('已旋转 ' + indices.length + ' 个组件');
         }
       }
@@ -1795,14 +1811,14 @@ export struct CircDocumentPanel {
       if (indices.length === 1) {
         const removed: number = indices[0];
         if (editor.deleteComponent(removed)) {
-          this.recordEditAction();
+          this.recordEditAction('删除组件');
           this.clearSelection();
           this.rebuildAfterEdit('已删除组件 #' + removed);
         }
       } else {
         const updated: CircCircuit = deleteSelection(circuit, indices);
         if (editor.applyCircuitEdit(updated)) {
-          this.recordEditAction();
+          this.recordEditAction('删除组件');
           const count: number = indices.length;
           this.clearSelection();
           this.rebuildAfterEdit('已删除 ' + count + ' 个组件');
@@ -1833,7 +1849,7 @@ export struct CircDocumentPanel {
         return;
       }
       if (editor.applyCircuitEdit(result.circuit)) {
-        this.recordEditAction();
+        this.recordEditAction('对齐组件');
         this.rebuildAfterEdit('已' + label + ' ' + result.movedComponents + ' 个组件');
       }
     } catch (err) {
@@ -1863,7 +1879,7 @@ export struct CircDocumentPanel {
         return;
       }
       if (editor.applyCircuitEdit(result.circuit)) {
-        this.recordEditAction();
+        this.recordEditAction('分布组件');
         this.rebuildAfterEdit('已' + label + ' ' + result.movedComponents + ' 个组件');
       }
     } catch (err) {
@@ -1892,7 +1908,7 @@ export struct CircDocumentPanel {
         return;
       }
       if (editor.applyCircuitEdit(result.circuit)) {
-        this.recordEditAction();
+        this.recordEditAction('移动组件');
         this.rebuildAfterEdit('已移动 ' + result.movedComponents + ' 个组件');
       }
     } catch (err) {
@@ -1922,7 +1938,7 @@ export struct CircDocumentPanel {
         return;
       }
       if (editor.applyCircuitEdit(result.circuit)) {
-        this.recordEditAction();
+        this.recordEditAction('批量朝向');
         this.rebuildAfterEdit('已批量设置 ' + result.report.changedComponents +
           ' 个组件朝向为 ' + facing);
       }
@@ -1930,6 +1946,128 @@ export struct CircDocumentPanel {
       this.status = '批量属性失败：' + CircDocumentPanel.describe(err);
       this.redraw();
     }
+  }
+
+  private bringSelectedToFront(): void {
+    this.reorderSelected(true);
+  }
+
+  private sendSelectedToBack(): void {
+    this.reorderSelected(false);
+  }
+
+  private reorderSelected(front: boolean): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先加载并进入编辑模式';
+      return;
+    }
+    const selection: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (selection.length === 0) {
+      this.status = '请先选择组件';
+      return;
+    }
+    try {
+      const result: CircZOrderResult = front ?
+        bringToFront(circuit, selection) : sendToBack(circuit, selection);
+      if (!result.changed) {
+        this.status = front ? '所选组件已在最前' : '所选组件已在最后';
+        return;
+      }
+      if (!editor.applyCircuitEdit(result.circuit)) {
+        this.status = '层级调整失败';
+        return;
+      }
+      this.recordEditAction(front ? '置顶组件' : '置底组件');
+      this.selectedIndices = result.selectedIndices;
+      this.rebuildAfterEdit(front ? '已置顶 ' + selection.length + ' 个组件' :
+        '已置底 ' + selection.length + ' 个组件');
+    } catch (err) {
+      this.status = '层级调整失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private openHistoryPanel(): void {
+    this.historyPanelOpen = true;
+    this.statsPanelOpen = false;
+    this.mergeChooser = false;
+    this.libraryPanelOpen = false;
+    this.circuitChooser = false;
+    this.catalogOpen = false;
+    this.showRecent = false;
+    this.printPanelOpen = false;
+    this.optionsOpen = false;
+    this.refreshHistoryLabels();
+    this.redraw();
+  }
+
+  private refreshHistoryLabels(): void {
+    this.historyUndoLabels = this.historyLabels.slice().reverse();
+    this.historyRedoLabels = this.redoLabels.slice().reverse();
+  }
+
+  private jumpHistorySteps(steps: number, undoing: boolean): void {
+    for (let i: number = 0; i < steps; i++) {
+      if (undoing) {
+        if (this.historyActions.length === 0) {
+          break;
+        }
+        this.undoEdit();
+      } else {
+        if (this.redoActions.length === 0) {
+          break;
+        }
+        this.redoEdit();
+      }
+    }
+    this.refreshHistoryLabels();
+  }
+
+  private clearHistoryAction(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null) {
+      this.status = '没有可清空的编辑历史';
+      return;
+    }
+    editor.clearHistory();
+    if (this.merger !== null) {
+      this.merger.clearHistory();
+    }
+    this.historyActions.length = 0;
+    this.redoActions.length = 0;
+    this.historyLabels.length = 0;
+    this.redoLabels.length = 0;
+    this.syncHistoryState();
+    this.refreshHistoryLabels();
+    this.status = '已清空编辑历史（当前电路与自动保存状态保持不变）';
+  }
+
+  private openStatsPanel(): void {
+    const project: CircProject | null = this.project;
+    const circuit: CircCircuit | null = this.circuit;
+    if (project === null || circuit === null) {
+      this.status = '没有可统计的电路';
+      return;
+    }
+    try {
+      const stats: CircuitStats = computeCircuitStats(project, circuit);
+      this.statsLines = formatCircuitStats(stats);
+    } catch (err) {
+      this.status = '统计失败：' + CircDocumentPanel.describe(err);
+      return;
+    }
+    this.statsPanelOpen = true;
+    this.historyPanelOpen = false;
+    this.mergeChooser = false;
+    this.libraryPanelOpen = false;
+    this.circuitChooser = false;
+    this.catalogOpen = false;
+    this.showRecent = false;
+    this.printPanelOpen = false;
+    this.optionsOpen = false;
+    this.redraw();
   }
 
   private undoEdit(): void {
@@ -1948,12 +2086,16 @@ export struct CircDocumentPanel {
         }
         this.historyActions.pop();
         this.redoActions.push(ACTION_MERGE);
+        const undoneRaw: string | undefined = this.historyLabels.pop();
+        this.redoLabels.push(undoneRaw !== undefined ? undoneRaw : '合并电路');
         this.rebuildAfterEdit('已撤销合并');
         return;
       }
       if (editor.undo()) {
         this.historyActions.pop();
         this.redoActions.push(ACTION_EDIT);
+        const undoneRaw: string | undefined = this.historyLabels.pop();
+        this.redoLabels.push(undoneRaw !== undefined ? undoneRaw : '编辑');
         this.rebuildAfterEdit('已撤销');
       } else {
         this.status = '没有可撤销的编辑';
@@ -1979,12 +2121,16 @@ export struct CircDocumentPanel {
         }
         this.redoActions.pop();
         this.historyActions.push(ACTION_MERGE);
+        const redoneRaw: string | undefined = this.redoLabels.pop();
+        this.historyLabels.push(redoneRaw !== undefined ? redoneRaw : '合并电路');
         this.rebuildAfterEdit('已重做合并');
         return;
       }
       if (editor.redo()) {
         this.redoActions.pop();
         this.historyActions.push(ACTION_EDIT);
+        const redoneRaw: string | undefined = this.redoLabels.pop();
+        this.historyLabels.push(redoneRaw !== undefined ? redoneRaw : '编辑');
         this.rebuildAfterEdit('已重做');
       } else {
         this.status = '没有可重做的编辑';
@@ -2014,7 +2160,7 @@ export struct CircDocumentPanel {
       const attributes: Record<string, string> =
         defaultComponentAttributes(circuit, entry.componentName);
       const index: number = editor.addComponent(libName, entry.componentName, loc, attributes);
-      this.recordEditAction();
+      this.recordEditAction('放置组件');
       this.catalogOpen = false;
       this.selectComponent(index);
       this.rebuildAfterEdit('已放置 ' + entry.componentName + ' #' + index);
@@ -2229,7 +2375,9 @@ export struct CircDocumentPanel {
     try {
       const result: MergeResult = this.merger.merge(sourceProject, circuitName);
       this.historyActions.push(ACTION_MERGE);
+      this.historyLabels.push('合并电路');
       this.redoActions.length = 0;
+      this.redoLabels.length = 0;
       this.stopAuto();
       this.rebuildAfterEdit(formatMergeMessage(result));
     } catch (err) {
@@ -3366,6 +3514,13 @@ export struct CircDocumentPanel {
     this.plaActiveIndex = -1;
     this.historyActions.length = 0;
     this.redoActions.length = 0;
+    this.historyLabels.length = 0;
+    this.redoLabels.length = 0;
+    this.historyPanelOpen = false;
+    this.statsPanelOpen = false;
+    this.historyUndoLabels = [];
+    this.historyRedoLabels = [];
+    this.statsLines = [];
     let targetName: string = circuitName.length > 0 ? circuitName : project.mainName;
     if (project.circuit(targetName) === null) {
       targetName = project.mainName;
@@ -3410,6 +3565,8 @@ export struct CircDocumentPanel {
       this.merger = null;
       this.historyActions.length = 0;
       this.redoActions.length = 0;
+      this.historyLabels.length = 0;
+      this.redoLabels.length = 0;
       this.controller.bind(null, 1);
       this.tickCount = 0;
       this.elapsedMs = 0;
@@ -4095,7 +4252,121 @@ export struct CircDocumentPanel {
       .alignItems(VerticalAlign.Center)
       .padding({ left: 16, right: 16, bottom: 6 })
 
-      if (this.mergeChooser) {
+      if (this.historyPanelOpen) {
+        Column() {
+          Row({ space: 8 }) {
+            Text('撤销/重做历史')
+              .fontSize(14)
+              .fontWeight(600)
+              .fontColor('#e2e8f0')
+              .layoutWeight(1)
+            Text('清空历史')
+              .fontSize(12)
+              .fontColor('#fca5a5')
+              .backgroundColor('#2a1518')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+              .onClick(() => {
+                this.clearHistoryAction();
+              })
+            Text('关闭')
+              .fontSize(12)
+              .fontColor('#94a3b8')
+              .padding(8)
+              .onClick(() => {
+                this.historyPanelOpen = false;
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: 12, right: 12, top: 6, bottom: 4 })
+
+          Scroll() {
+            Column() {
+              if (this.historyUndoLabels.length === 0 && this.historyRedoLabels.length === 0) {
+                Text('暂无编辑历史')
+                  .fontSize(12)
+                  .fontColor('#64748b')
+                  .width('100%')
+                  .padding(12)
+              }
+              if (this.historyUndoLabels.length > 0) {
+                Text('可撤销（点击跳转到该步）')
+                  .fontSize(11)
+                  .fontColor('#7dd3fc')
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 6, bottom: 4 })
+                ForEach(this.historyUndoLabels, (label: string, index: number) => {
+                  Text('撤销 ' + (index + 1) + '：' + label)
+                    .fontSize(13)
+                    .fontColor('#e2e8f0')
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                    .border({ width: { bottom: 1 }, color: '#16233a' })
+                    .onClick(() => {
+                      this.jumpHistorySteps(index + 1, true);
+                    })
+                }, (label: string, index: number) => 'u' + index + ':' + label)
+              }
+              if (this.historyRedoLabels.length > 0) {
+                Text('可重做（点击前进到该步）')
+                  .fontSize(11)
+                  .fontColor('#7dd3fc')
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 6, bottom: 4 })
+                ForEach(this.historyRedoLabels, (label: string, index: number) => {
+                  Text('重做 ' + (index + 1) + '：' + label)
+                    .fontSize(13)
+                    .fontColor('#e2e8f0')
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                    .border({ width: { bottom: 1 }, color: '#16233a' })
+                    .onClick(() => {
+                      this.jumpHistorySteps(index + 1, false);
+                    })
+                }, (label: string, index: number) => 'r' + index + ':' + label)
+              }
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.statsPanelOpen) {
+        Scroll() {
+          Column({ space: 8 }) {
+            Row() {
+              Text('电路统计')
+                .fontSize(14)
+                .fontWeight(600)
+                .fontColor('#e2e8f0')
+                .layoutWeight(1)
+              Text('关闭')
+                .fontSize(12)
+                .fontColor('#94a3b8')
+                .padding(8)
+                .onClick(() => {
+                  this.statsPanelOpen = false;
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            ForEach(this.statsLines, (line: string, index: number) => {
+              Text(line)
+                .fontSize(13)
+                .fontColor(index === 0 ? '#7dd3fc' : '#e2e8f0')
+                .width('100%')
+            }, (line: string, index: number) => index + ':' + line)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.mergeChooser) {
         Column() {
           CircCircuitChoicePanel({
             title: '合并另一 .circ 的电路',
@@ -4726,6 +4997,40 @@ export struct CircDocumentPanel {
             label: '合并线',
             onTap: (): void => {
               this.simplifyCollinearWires();
+            }
+          })
+          CircActionButton({
+            label: '置顶',
+            onTap: (): void => {
+              this.bringSelectedToFront();
+            }
+          })
+          CircActionButton({
+            label: '置底',
+            onTap: (): void => {
+              this.sendSelectedToBack();
+            }
+          })
+          CircActionButton({
+            label: '历史',
+            highlighted: this.historyPanelOpen,
+            onTap: (): void => {
+              if (this.historyPanelOpen) {
+                this.historyPanelOpen = false;
+              } else {
+                this.openHistoryPanel();
+              }
+            }
+          })
+          CircActionButton({
+            label: '统计',
+            highlighted: this.statsPanelOpen,
+            onTap: (): void => {
+              if (this.statsPanelOpen) {
+                this.statsPanelOpen = false;
+              } else {
+                this.openStatsPanel();
+              }
             }
           })
         }

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="editor_bring_front">置顶</string>
+    <string name="editor_send_back">置底</string>
+    <string name="editor_history_button">历史</string>
+    <string name="editor_stats_button">统计</string>
+
+    <string name="editor_history_title">撤销/重做历史</string>
+    <string name="editor_history_empty">暂无编辑历史</string>
+    <string name="editor_history_undo_header">可撤销（点击跳转到该步）</string>
+    <string name="editor_history_redo_header">可重做（点击前进到该步）</string>
+    <string name="editor_history_undo_row">撤销 %1$d：%2$s</string>
+    <string name="editor_history_redo_row">重做 %1$d：%2$s</string>
+    <string name="editor_history_clear">清空历史</string>
+    <string name="editor_history_clear_title">清空编辑历史</string>
+    <string name="editor_history_clear_message">将清空撤销与重做历史，当前电路与自动保存状态保持不变。</string>
+    <string name="editor_history_cleared">已清空编辑历史</string>
+    <string name="editor_history_nothing">没有可撤销或重做的操作</string>
+    <string name="editor_history_done">已跳转 %1$d 步</string>
+
+    <string name="editor_stats_title">电路统计</string>
+    <string name="editor_stats_circuit">当前电路：%1$s</string>
+    <string name="editor_stats_components">组件总数：%1$d</string>
+    <string name="editor_stats_wires">导线数：%1$d</string>
+    <string name="editor_stats_pins">顶层引脚：%1$d（输入 %2$d / 输出 %3$d）</string>
+    <string name="editor_stats_memory">存储/时序器件：%1$d</string>
+    <string name="editor_stats_clocks">时钟器件：%1$d</string>
+    <string name="editor_stats_subcircuits">层级子电路实例：%1$d（工程共 %2$d 个电路）</string>
+    <string name="editor_stats_nets">近似网络（导线连通组）：%1$d</string>
+    <string name="editor_stats_libraries">按库统计：%1$s</string>
+    <string name="editor_stats_types">主要类型：%1$s</string>
+    <string name="editor_stats_none">无</string>
+    <string name="editor_stats_project">整个工程：%1$d 个电路，%2$d 个组件，%3$d 条导线</string>
+
+    <string name="editor_hist_edit">编辑</string>
+    <string name="editor_hist_move_component">移动组件</string>
+    <string name="editor_hist_add_component">添加组件</string>
+    <string name="editor_hist_delete_component">删除组件</string>
+    <string name="editor_hist_rotate_component">旋转组件</string>
+    <string name="editor_hist_edit_properties">编辑属性</string>
+    <string name="editor_hist_batch_properties">批量属性</string>
+    <string name="editor_hist_add_wire">添加导线</string>
+    <string name="editor_hist_delete_wire">删除导线</string>
+    <string name="editor_hist_move_wire">移动导线</string>
+    <string name="editor_hist_split_wire">拆分导线</string>
+    <string name="editor_hist_simplify_wires">合并共线导线</string>
+    <string name="editor_hist_align_selection">对齐/分布</string>
+    <string name="editor_hist_bring_front">置顶组件</string>
+    <string name="editor_hist_send_back">置底组件</string>
+    <string name="editor_hist_merge_project">合并工程</string>
+    <string name="editor_hist_merge_circuit">合并电路</string>
+    <string name="editor_hist_pla_edit">PLA 编辑</string>
+    <string name="editor_hist_hex_edit">HEX 编辑</string>
+    <string name="editor_hist_library">项目库变更</string>
+    <string name="editor_hist_sim_options">仿真选项</string>
+</resources>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="verilog_entry">Verilog</string>
+    <string name="verilog_title">Verilog 工作台</string>
+    <string name="verilog_title_named">Verilog 工作台 · %1$s</string>
+    <string name="verilog_parse">解析/校验</string>
+    <string name="verilog_normalize">规范化输出</string>
+    <string name="verilog_sim">仿真</string>
+    <string name="verilog_clear">清空</string>
+    <string name="verilog_export">导出 Verilog</string>
+    <string name="verilog_back">返回</string>
+    <string name="verilog_source_hint">在此输入 Verilog 源码</string>
+    <string name="verilog_stimulus">激励</string>
+    <string name="verilog_stimulus_hint">a=3,b=1,clk=1</string>
+    <string name="verilog_clock">时钟上升沿</string>
+    <string name="verilog_parse_ok">校验通过：%1$d 个模块，%2$d 个警告</string>
+    <string name="verilog_parse_failed">校验失败：%1$d 个错误，%2$d 个警告</string>
+    <string name="verilog_diag_error">错误 %1$d:%2$d：%3$s</string>
+    <string name="verilog_diag_warning">警告 %1$d:%2$d：%3$s</string>
+    <string name="verilog_normalized">已规范化输出（%1$d 字节）</string>
+    <string name="verilog_cleared">已清空</string>
+    <string name="verilog_sim_result">仿真结果（%1$s）\n%2$s</string>
+    <string name="verilog_sim_no_output">（没有输出端口）</string>
+    <string name="verilog_sim_no_module">没有可仿真的模块</string>
+    <string name="verilog_sim_bad_token">激励格式无效：%1$s（应为 name=value）</string>
+    <string name="verilog_sim_unknown_port">未知输入端口：%1$s</string>
+    <string name="verilog_sim_bad_value">端口 %1$s 的值无效：%2$s</string>
+    <string name="verilog_sim_mode_comb">组合逻辑</string>
+    <string name="verilog_sim_mode_clock">时钟上升沿</string>
+    <string name="verilog_sim_seq">时序</string>
+    <string name="verilog_sim_comb">组合</string>
+    <string name="verilog_export_empty">没有可导出的 Verilog 源码</string>
+    <string name="verilog_export_failed">导出失败：%1$s</string>
+    <string name="verilog_exported">已导出：%1$s</string>
+</resources>

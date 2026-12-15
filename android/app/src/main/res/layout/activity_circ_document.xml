@@ -98,6 +98,30 @@
                 android:text="@string/circ_redo" />
 
             <Button
+                android:id="@+id/btn_circ_history"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/editor_history_button" />
+
+            <Button
+                android:id="@+id/btn_circ_stats"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/editor_stats_button" />
+
+            <Button
+                android:id="@+id/btn_circ_front"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/editor_bring_front" />
+
+            <Button
+                android:id="@+id/btn_circ_send_back"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/editor_send_back" />
+
+            <Button
                 android:id="@+id/btn_circ_delete"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

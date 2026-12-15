@@ -36,15 +36,18 @@ import android.widget.Toast;
 import com.logisim.evolution.mobile.core.AutoSaveController;
 import com.logisim.evolution.mobile.core.CircDraftStore;
 import com.logisim.evolution.mobile.core.CircEditHistory;
+import com.logisim.evolution.mobile.core.CircHistoryLog;
 import com.logisim.evolution.mobile.core.CircFileStore;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircProjectEditor;
 import com.logisim.evolution.mobile.core.CircProjectMerger;
 import com.logisim.evolution.mobile.core.CircSelectionOps;
+import com.logisim.evolution.mobile.core.CircZOrder;
 import com.logisim.evolution.mobile.core.CircSimulationOptionsStore;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.CircXmlWriter;
+import com.logisim.evolution.mobile.core.CircuitStatistics;
 import com.logisim.evolution.mobile.core.CircuitTree;
 import com.logisim.evolution.mobile.core.ComponentFavoritesStore;
 import com.logisim.evolution.mobile.core.ProjectLibraryManager;
@@ -173,6 +176,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private Button splitWireButton;
     private Button simplifyWireButton;
     private Button diagnoseWireButton;
+    private Button historyButton;
+    private Button statsButton;
+    private Button frontButton;
+    private Button backButton;
     private int loadGeneration;
     private CircProject project;
     private CircProject.Circuit circuit;
@@ -180,6 +187,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private Simulator.Result simulation;
     private TimedSimulation timedSimulation;
     private CircEditHistory history;
+    private final CircHistoryLog historyLog = new CircHistoryLog();
     private boolean editMode;
     private int[] selectedIndices = new int[0];
     private int selectedWireIndex = -1;
@@ -253,6 +261,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         splitWireButton = findViewById(R.id.btn_circ_wire_split);
         simplifyWireButton = findViewById(R.id.btn_circ_wire_simplify);
         diagnoseWireButton = findViewById(R.id.btn_circ_wire_diag);
+        historyButton = findViewById(R.id.btn_circ_history);
+        statsButton = findViewById(R.id.btn_circ_stats);
+        frontButton = findViewById(R.id.btn_circ_front);
+        backButton = findViewById(R.id.btn_circ_send_back);
         controller.setListener(new CircSimulationController.Listener() {
             @Override
             public void onAutoTick(TimedSimulation.Snapshot snapshot) {
@@ -335,6 +347,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         splitWireButton.setOnClickListener(view -> splitSelectedWire());
         simplifyWireButton.setOnClickListener(view -> simplifyWires());
         diagnoseWireButton.setOnClickListener(view -> runWireDiagnostics());
+        historyButton.setOnClickListener(view -> showHistoryDialog());
+        statsButton.setOnClickListener(view -> showStatisticsDialog());
+        frontButton.setOnClickListener(view -> bringSelectionToFront());
+        backButton.setOnClickListener(view -> sendSelectionToBack());
         checkPendingDraft();
         final CircProject pending = pendingProject;
         pendingProject = null;
@@ -901,7 +917,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     try {
                         final CircProject edited = ProjectLibraryManager.removeLibrary(
                                 project, info.name());
-                        if (applyEdit(edited)) {
+                        if (applyEdit(edited, getString(R.string.editor_hist_library))) {
                             final String done = getString(R.string.workflow_libs_remove_done,
                                     info.desc());
                             status.setText(done);
@@ -940,7 +956,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         final String id = ProjectLibraryManager.nextLibraryId(project);
                         final CircProject edited = ProjectLibraryManager.addLibrary(project,
                                 canonical.get(which));
-                        if (applyEdit(edited)) {
+                        if (applyEdit(edited, getString(R.string.editor_hist_library))) {
                             final String done = getString(R.string.workflow_libs_add_done,
                                     canonical.get(which), id);
                             status.setText(done);
@@ -972,7 +988,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     try {
                         final CircProject edited = ProjectLibraryManager.setMainCircuit(
                                 project, name);
-                        if (applyEdit(edited)) {
+                        if (applyEdit(edited, getString(R.string.editor_hist_library))) {
                             final String done = getString(R.string.workflow_libs_set_main_done,
                                     name);
                             status.setText(done);
@@ -1037,6 +1053,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         timedSimulation = new TimedSimulation(mapped, simOptions);
         controller.attach(mapped, timedSimulation);
         history = new CircEditHistory(loaded);
+        historyLog.clear();
         selectedIndices = new int[0];
         selectedWireIndex = -1;
         editTool = CircDocumentView.EditTool.SELECT;
@@ -1192,7 +1209,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             updateEditUi();
             return;
         }
-        if (applyEdit(edited)) {
+        if (applyEdit(edited, getString(R.string.editor_hist_move_component))) {
             selectedIndices = new int[] {index};
             canvas.setSelection(selectedIndices);
             updateEditUi();
@@ -1222,7 +1239,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         selectedIndices = selection;
-        if (!applyEdit(result.project())) {
+        if (!applyEdit(result.project(), getString(R.string.editor_hist_move_component))) {
             refreshCanvasState();
         }
         updateEditUi();
@@ -1288,7 +1305,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             showEditError(error);
             return;
         }
-        if (applyEdit(edited)) {
+        if (applyEdit(edited, getString(R.string.editor_hist_add_component))) {
             selectedIndices = new int[] {circuit.components().size() - 1};
             canvas.setSelection(selectedIndices);
             pendingPlacement = null;
@@ -1354,7 +1371,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 showEditError(error);
                 return;
             }
-            if (applyEdit(edited)) {
+            if (applyEdit(edited, getString(R.string.editor_hist_add_wire))) {
                 clearWireDrawStart();
                 selectedIndices = new int[0];
                 canvas.setSelection(selectedIndices);
@@ -1424,7 +1441,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         selectedIndices = new int[0];
         selectedWireIndex = index;
-        if (!applyEdit(edited)) {
+        if (!applyEdit(edited, getString(R.string.editor_hist_move_wire))) {
             refreshCanvasState();
         }
         updateEditUi();
@@ -1449,7 +1466,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             selectedIndices = new int[0];
             canvas.setSelection(selectedIndices);
             canvas.setSelectedWireIndex(-1);
-            if (applyEdit(edited)) {
+            if (applyEdit(edited, getString(R.string.editor_hist_delete_wire))) {
                 Toast.makeText(this, R.string.circ_wire_deleted_toast,
                         Toast.LENGTH_SHORT).show();
                 updateEditUi();
@@ -1468,7 +1485,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         selectedIndices = new int[0];
-        if (applyEdit(edited)) {
+        if (applyEdit(edited, getString(R.string.editor_hist_delete_component))) {
             canvas.setSelection(selectedIndices);
             updateEditUi();
         }
@@ -1486,7 +1503,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             showEditError(error);
             return;
         }
-        if (applyEdit(edited)) {
+        if (applyEdit(edited, getString(R.string.editor_hist_rotate_component))) {
             updateEditUi();
         }
     }
@@ -1633,7 +1650,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         selectedIndices = new int[0];
         final int keptWire = selectedWireIndex;
-        if (applyEdit(edited)) {
+        if (applyEdit(edited, getString(R.string.editor_hist_split_wire))) {
             selectedWireIndex = keptWire;
             canvas.setSelectedWireIndex(selectedWireIndex);
             updateEditUi();
@@ -1661,7 +1678,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         selectedWireIndex = -1;
         hasWireTapPoint = false;
-        if (applyEdit(edited)) {
+        if (applyEdit(edited, getString(R.string.editor_hist_simplify_wires))) {
             final int removed = Math.max(0, before - circuit.wires().size());
             Toast.makeText(this, getString(R.string.circ_wire_simplified, removed),
                     Toast.LENGTH_SHORT).show();
@@ -1809,7 +1826,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         showEditError(error);
                         return;
                     }
-                    applyEdit(edited);
+                    applyEdit(edited, getString(R.string.editor_hist_edit_properties));
                 }));
         dialog.show();
     }
@@ -2042,6 +2059,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     }
 
     private boolean applyEdit(CircProject edited) {
+        return applyEdit(edited, getString(R.string.editor_hist_edit));
+    }
+
+    private boolean applyEdit(CircProject edited, String historyLabel) {
         if (project == null || circuit == null || history == null) {
             return false;
         }
@@ -2064,6 +2085,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 CircProjectEditor.restoreInputPins(newCircuit, newMapping, pins);
         ++loadGeneration;
         history.record(edited);
+        historyLog.record(historyLabel);
         project = edited;
         circuit = newCircuit;
         mapping = newMapping;
@@ -2133,8 +2155,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         ++loadGeneration;
         if (undoing) {
             history.undo();
+            historyLog.undo();
         } else {
             history.redo();
+            historyLog.redo();
         }
         project = target;
         circuit = newCircuit;
@@ -2167,6 +2191,216 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
     }
 
+    private void bringSelectionToFront() {
+        reorderSelection(true);
+    }
+
+    private void sendSelectionToBack() {
+        reorderSelection(false);
+    }
+
+    private void reorderSelection(boolean front) {
+        if (!editMode || project == null || circuit == null || history == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int[] selection = normalizedSelection();
+        if (selection.length == 0) {
+            Toast.makeText(this, R.string.circ_no_selection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final CircZOrder.Result result;
+        try {
+            result = front
+                    ? CircZOrder.bringToFront(project, circuit.name(), selection)
+                    : CircZOrder.sendToBack(project, circuit.name(), selection);
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        if (!result.changed()) {
+            return;
+        }
+        final String label = getString(front
+                ? R.string.editor_hist_bring_front : R.string.editor_hist_send_back);
+        if (applyEdit(result.project(), label)) {
+            selectedIndices = result.selectedIndices();
+            canvas.setSelection(selectedIndices);
+            updateEditUi();
+        }
+    }
+
+    private void showHistoryDialog() {
+        if (project == null || circuit == null || history == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<String> undoLabels = historyLog.undoLabels();
+        final List<String> redoLabels = historyLog.redoLabels();
+        final ScrollView scroll = new ScrollView(this);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.editor_history_title)
+                .setView(scroll)
+                .setNeutralButton(R.string.editor_history_clear,
+                        (d, which) -> confirmClearHistory())
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final int pad = dp(12);
+        list.setPadding(pad, dp(4), pad, dp(4));
+        if (undoLabels.isEmpty() && redoLabels.isEmpty()) {
+            final TextView empty = new TextView(this);
+            empty.setText(R.string.editor_history_empty);
+            empty.setTextColor(0xff94a3b8);
+            empty.setTextSize(13);
+            empty.setPadding(pad, pad, pad, pad);
+            list.addView(empty);
+        }
+        if (!undoLabels.isEmpty()) {
+            list.addView(historySectionHeader(getString(R.string.editor_history_undo_header)));
+            for (int i = 0; i < undoLabels.size(); i++) {
+                final int steps = i + 1;
+                list.addView(historyRow(getString(R.string.editor_history_undo_row,
+                        steps, undoLabels.get(i)), dialog,
+                        () -> jumpHistory(steps, true)));
+            }
+        }
+        if (!redoLabels.isEmpty()) {
+            list.addView(historySectionHeader(getString(R.string.editor_history_redo_header)));
+            for (int i = 0; i < redoLabels.size(); i++) {
+                final int steps = i + 1;
+                list.addView(historyRow(getString(R.string.editor_history_redo_row,
+                        steps, redoLabels.get(i)), dialog,
+                        () -> jumpHistory(steps, false)));
+            }
+        }
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            final int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.6f);
+            dialog.getWindow().setLayout(
+                    (int) (getResources().getDisplayMetrics().widthPixels * 0.9f), maxHeight);
+        }
+    }
+
+    private TextView historySectionHeader(String text) {
+        final TextView header = new TextView(this);
+        header.setText(text);
+        header.setTextColor(0xff7dd3fc);
+        header.setTextSize(12);
+        header.setPadding(dp(8), dp(10), dp(8), dp(4));
+        return header;
+    }
+
+    private TextView historyRow(String text, AlertDialog dialog, Runnable action) {
+        final TextView row = new TextView(this);
+        row.setText(text);
+        row.setTextColor(0xffe2e8f0);
+        row.setTextSize(13);
+        row.setPadding(dp(8), dp(10), dp(8), dp(10));
+        row.setOnClickListener(view -> {
+            dialog.dismiss();
+            action.run();
+        });
+        return row;
+    }
+
+    private void jumpHistory(int steps, boolean undoing) {
+        if (history == null) {
+            return;
+        }
+        int done = 0;
+        for (int i = 0; i < steps; i++) {
+            if (undoing) {
+                if (!history.canUndo()) {
+                    break;
+                }
+                applyHistoryState(history.peekUndo(), true);
+            } else {
+                if (!history.canRedo()) {
+                    break;
+                }
+                applyHistoryState(history.peekRedo(), false);
+            }
+            done++;
+        }
+        if (done > 0) {
+            Toast.makeText(this, getString(R.string.editor_history_done, done),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmClearHistory() {
+        if (history == null) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.editor_history_clear_title)
+                .setMessage(R.string.editor_history_clear_message)
+                .setPositiveButton(R.string.editor_history_clear, (dialog, which) -> {
+                    if (history != null && project != null) {
+                        history.reset(project);
+                        historyLog.clear();
+                        updateEditUi();
+                        Toast.makeText(this, R.string.editor_history_cleared,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void showStatisticsDialog() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final CircuitStatistics.Stats stats;
+        try {
+            stats = CircuitStatistics.compute(project, circuit.name());
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        final String none = getString(R.string.editor_stats_none);
+        final StringBuilder text = new StringBuilder();
+        text.append(getString(R.string.editor_stats_circuit, stats.circuitName())).append('\n');
+        text.append(getString(R.string.editor_stats_components, stats.componentCount())).append('\n');
+        text.append(getString(R.string.editor_stats_wires, stats.wireCount())).append('\n');
+        text.append(getString(R.string.editor_stats_pins, stats.pinCount(),
+                stats.inputPinCount(), stats.outputPinCount())).append('\n');
+        text.append(getString(R.string.editor_stats_memory, stats.memoryCount())).append('\n');
+        text.append(getString(R.string.editor_stats_clocks, stats.clockCount())).append('\n');
+        text.append(getString(R.string.editor_stats_subcircuits, stats.subcircuitCount(),
+                stats.projectCircuitCount())).append('\n');
+        text.append(getString(R.string.editor_stats_nets, stats.approximateNets())).append('\n');
+        text.append(getString(R.string.editor_stats_libraries,
+                stats.libraryRows().isEmpty() ? none : joinRows(stats.libraryRows())))
+                .append('\n');
+        text.append(getString(R.string.editor_stats_types,
+                stats.typeRows().isEmpty() ? none : joinRows(stats.typeRows()))).append('\n');
+        text.append(getString(R.string.editor_stats_project, stats.projectCircuitCount(),
+                stats.projectComponentCount(), stats.projectWireCount()));
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.editor_stats_title)
+                .setMessage(text.toString())
+                .setPositiveButton(R.string.dialog_confirm, null)
+                .show();
+    }
+
+    private static String joinRows(List<String> rows) {
+        final StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < rows.size(); i++) {
+            if (i > 0) {
+                builder.append("，");
+            }
+            builder.append(rows.get(i));
+        }
+        return builder.toString();
+    }
+
     private void updateEditUi() {
         if (editButton == null) {
             return;
@@ -2192,6 +2426,20 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         if (redoButton != null) {
             redoButton.setEnabled(history != null && history.canRedo());
+        }
+        if (historyButton != null) {
+            historyButton.setEnabled(hasProject);
+        }
+        if (statsButton != null) {
+            statsButton.setEnabled(hasProject);
+        }
+        if (frontButton != null) {
+            frontButton.setEnabled(editMode && hasSelection
+                    && editTool != CircDocumentView.EditTool.WIRE);
+        }
+        if (backButton != null) {
+            backButton.setEnabled(editMode && hasSelection
+                    && editTool != CircDocumentView.EditTool.WIRE);
         }
         if (deleteButton != null) {
             deleteButton.setEnabled(editMode && hasProject
@@ -2432,7 +2680,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    if (applyEdit(result.project())) {
+                    if (applyEdit(result.project(), getString(R.string.editor_hist_merge_project))) {
                         final String suffix = result.renamedCircuits().isEmpty()
                                 ? "" : getString(R.string.circ_merge_renamed,
                                         result.renamedCircuits().size());
@@ -3212,7 +3460,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             if (edited == project) {
                 return;
             }
-            if (applyEdit(edited)) {
+            if (applyEdit(edited, getString(R.string.editor_hist_sim_options))) {
                 Toast.makeText(this, R.string.sim_options_updated, Toast.LENGTH_SHORT).show();
             }
         });
@@ -3257,7 +3505,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             PlaEditorActivity.open(this, project, circuitName, indices.get(0), updated -> {
                 runOnUiThread(() -> {
                     if (isAlive()) {
-                        applyEdit(updated);
+                        applyEdit(updated, getString(R.string.editor_hist_pla_edit));
                     }
                 });
             });

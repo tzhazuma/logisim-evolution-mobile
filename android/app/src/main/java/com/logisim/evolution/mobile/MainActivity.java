@@ -264,6 +264,8 @@ public class MainActivity extends Activity implements CircuitView.Listener {
                 startActivity(new Intent(this, SocWorkbenchActivity.class)));
         findViewById(R.id.btn_vhdl_editor).setOnClickListener(view ->
                 VhdlEditorActivity.open(this, ""));
+        findViewById(R.id.btn_verilog_workbench).setOnClickListener(view ->
+                VerilogWorkbenchActivity.open(this, ""));
         findViewById(R.id.btn_tcl_console).setOnClickListener(view ->
                 TclConsoleActivity.open(this));
         findViewById(R.id.btn_circ_sample).setOnClickListener(view ->

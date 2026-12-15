@@ -13,6 +13,7 @@ import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/C
 import { PreferencesPanel } from '../view/PreferencesPanel';
 import { SocWorkbenchPanel } from '../view/SocWorkbenchPanel';
 import { VhdlEditorPanel } from '../view/VhdlEditorPanel';
+import { VerilogWorkbenchPanel } from '../view/VerilogWorkbenchPanel';
 import { TclConsolePanel } from '../view/TclConsolePanel';
 
 interface PaletteItem {
@@ -56,6 +57,7 @@ struct Index {
   @State showPreferences: boolean = false;
   @State showSocWorkbench: boolean = false;
   @State showVhdlEditor: boolean = false;
+  @State showVerilogWorkbench: boolean = false;
   @State showTclConsole: boolean = false;
   @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
@@ -411,6 +413,7 @@ struct Index {
     this.showRecent = false;
     this.showPreferences = false;
     this.showVhdlEditor = false;
+    this.showVerilogWorkbench = false;
     this.showSocWorkbench = true;
   }
 
@@ -418,8 +421,18 @@ struct Index {
     this.showRecent = false;
     this.showPreferences = false;
     this.showSocWorkbench = false;
+    this.showVerilogWorkbench = false;
     this.showTclConsole = false;
     this.showVhdlEditor = true;
+  }
+
+  private openVerilogWorkbench(): void {
+    this.showRecent = false;
+    this.showPreferences = false;
+    this.showSocWorkbench = false;
+    this.showVhdlEditor = false;
+    this.showTclConsole = false;
+    this.showVerilogWorkbench = true;
   }
 
   private openTclConsole(): void {
@@ -427,6 +440,7 @@ struct Index {
     this.showPreferences = false;
     this.showSocWorkbench = false;
     this.showVhdlEditor = false;
+    this.showVerilogWorkbench = false;
     this.showTclConsole = true;
   }
 
@@ -668,6 +682,12 @@ struct Index {
           this.showVhdlEditor = false;
         }
       })
+    } else if (this.showVerilogWorkbench) {
+      VerilogWorkbenchPanel({
+        onBack: (): void => {
+          this.showVerilogWorkbench = false;
+        }
+      })
     } else if (this.showSocWorkbench) {
       SocWorkbenchPanel({
         onBack: (): void => {
@@ -713,6 +733,15 @@ struct Index {
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
                 this.openVhdlEditor();
+              })
+            Text('Verilog')
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.openVerilogWorkbench();
               })
             Text('Tcl')
               .fontSize(11)
