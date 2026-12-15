@@ -9,6 +9,9 @@ import android.graphics.RectF;
 import android.graphics.pdf.PdfDocument;
 
 import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.helpers.BatchCircuitExporter;
+import com.logisim.evolution.mobile.core.helpers.GifCircuitExporter;
+import com.logisim.evolution.mobile.core.helpers.JpegCircuitExporter;
 import com.logisim.evolution.mobile.core.helpers.SvgCircuitExporter;
 import com.logisim.evolution.mobile.core.helpers.TikzCircuitExporter;
 
@@ -17,6 +20,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 
 /** Builds single-page PDFs, SVG/TikZ text and cache files for circuit exports. */
@@ -24,6 +28,8 @@ final class CircExportHelper {
 
     static final String MIME_SVG = "image/svg+xml";
     static final String MIME_TEX = "application/x-tex";
+    static final String MIME_JPEG = "image/jpeg";
+    static final String MIME_GIF = "image/gif";
 
     static final int PDF_PAGE_LONG_SIDE = 842;
     static final int PDF_PAGE_SHORT_SIDE = 595;
@@ -76,6 +82,84 @@ final class CircExportHelper {
     static void writeTikz(CircProject.Circuit circuit, Map<Integer, String> values,
             OutputStream output) throws IOException {
         writeText(TikzCircuitExporter.export(circuit, values), output);
+    }
+
+
+    /** Writes raw export bytes to a SAF output stream and flushes it. */
+    static void writeBytes(byte[] data, OutputStream output) throws IOException {
+        if (data == null) {
+            throw new IllegalArgumentException("data is null");
+        }
+        if (output == null) {
+            throw new IOException("Cannot open output stream");
+        }
+        output.write(data);
+        output.flush();
+    }
+
+    /** Encodes a rendered circuit bitmap as JPEG and writes it to a SAF stream. */
+    static void writeJpeg(Bitmap bitmap, int quality, OutputStream output) throws IOException {
+        final byte[] bytes = JpegCircuitExporter.encode(bitmap, quality);
+        writeBytes(bytes, output);
+    }
+
+    /**
+     * Renders the circuit at the given pixel/unit scale and writes JPEG bytes to
+     * a SAF stream. Throws when the circuit has no drawable content.
+     */
+    static void writeJpeg(CircProject.Circuit circuit, Map<Integer, String> valueLabels,
+            float scale, int quality, OutputStream output) throws IOException {
+        if (output == null) {
+            throw new IOException("Cannot open output stream");
+        }
+        final byte[] bytes = JpegCircuitExporter.export(circuit, valueLabels, scale, quality);
+        if (bytes == null) {
+            throw new IOException("Circuit has no drawable content");
+        }
+        writeBytes(bytes, output);
+    }
+
+    /** Encodes a rendered circuit bitmap as a single-frame GIF89a. */
+    static void writeGif(Bitmap bitmap, int delayCentis, OutputStream output)
+            throws IOException {
+        if (bitmap == null) {
+            throw new IllegalArgumentException("bitmap is null");
+        }
+        final int width = bitmap.getWidth();
+        final int height = bitmap.getHeight();
+        final int[] pixels = new int[width * height];
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        final byte[] bytes = GifCircuitExporter.encode(width, height, pixels,
+                delayCentis, GifCircuitExporter.DEFAULT_LOOP_COUNT);
+        writeBytes(bytes, output);
+    }
+
+    /**
+     * Renders the circuit and writes a single-frame GIF89a to a SAF stream.
+     * Throws when the circuit has no drawable content.
+     */
+    static void writeGif(CircProject.Circuit circuit, Map<Integer, String> valueLabels,
+            float scale, int delayCentis, OutputStream output) throws IOException {
+        if (output == null) {
+            throw new IOException("Cannot open output stream");
+        }
+        final byte[] bytes = BatchCircuitExporter.encodeCircuitGif(circuit, valueLabels,
+                scale, delayCentis);
+        if (bytes == null) {
+            throw new IOException("Circuit has no drawable content");
+        }
+        writeBytes(bytes, output);
+    }
+
+    /** Encodes equally sized bitmaps as an animated GIF89a and writes it to a SAF stream. */
+    static void writeAnimatedGif(List<Bitmap> frames, int delayCentis, int loopCount,
+            OutputStream output) throws IOException {
+        if (output == null) {
+            throw new IOException("Cannot open output stream");
+        }
+        final byte[] bytes = BatchCircuitExporter.exportFramesGif(frames, delayCentis,
+                loopCount);
+        writeBytes(bytes, output);
     }
 
     /** Writes UTF-8 text to an output stream and flushes it. */

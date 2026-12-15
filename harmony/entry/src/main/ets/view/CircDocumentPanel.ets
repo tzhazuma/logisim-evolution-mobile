@@ -22,6 +22,15 @@ import {
 } from '../store/CircDocumentDraft';
 import type { CircDocumentDraft } from '../store/CircDocumentDraft';
 import { CircProjectEditor } from '../core/CircProjectEditor';
+import {
+  readCircuitSimulationOptions,
+  writeCircuitSimulationOptions
+} from '../core/CircSimulationOptionsStore';
+import {
+  SimulationOptionsConfig,
+  defaultSimulationOptions
+} from '../core/SimulationOptions';
+import { SimulationOptionsPanel } from './SimulationOptionsPanel';
 import type { CircComponentChanges } from '../core/CircProjectEditor';
 import { CircProjectMerger, exportSubcircuitProject } from '../core/CircProjectMerger';
 import { PlaEditorPanel } from './PlaEditorPanel';
@@ -170,6 +179,8 @@ export struct CircDocumentPanel {
   @State saveStateText: string = '已保存';
   @State showRecent: boolean = false;
   @State recentItems: RecentProject[] = [];
+  @State optionsOpen: boolean = false;
+  private optionsInitial: SimulationOptionsConfig = defaultSimulationOptions();
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -537,6 +548,7 @@ export struct CircDocumentPanel {
       this.circuitChooser = false;
       this.mergeChooser = false;
       this.catalogOpen = false;
+      this.optionsOpen = false;
     }
     this.redraw();
   }
@@ -641,6 +653,51 @@ export struct CircDocumentPanel {
     return circuit !== null ? circuit.name : '';
   }
 
+  private openSimulationOptions(): void {
+    if (this.project === null || this.circuit === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    this.stopAuto();
+    this.cancelEditDrag();
+    this.circuitChooser = false;
+    this.mergeChooser = false;
+    this.catalogOpen = false;
+    this.showRecent = false;
+    this.optionsInitial = readCircuitSimulationOptions(this.project, this.currentCircuitName());
+    this.optionsOpen = true;
+    this.redraw();
+  }
+
+  private closeSimulationOptions(): void {
+    this.optionsOpen = false;
+    this.redraw();
+  }
+
+  private applySimulationOptions(config: SimulationOptionsConfig): void {
+    const project: CircProject | null = this.project;
+    if (project === null || this.circuit === null) {
+      this.optionsOpen = false;
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    const name: string = this.currentCircuitName();
+    let changed: boolean = false;
+    try {
+      changed = writeCircuitSimulationOptions(project, name, config);
+    } catch (err) {
+      this.status = '仿真选项无效：' + CircDocumentPanel.describe(err);
+      return;
+    }
+    this.optionsOpen = false;
+    if (changed) {
+      this.rebuildAfterEdit('已更新仿真选项');
+    } else {
+      this.status = '仿真选项没有变化';
+      this.redraw();
+    }
+  }
+
   private openAnalysis(mode: string): void {
     if (this.project === null) {
       this.status = '没有可用的电路工程';
@@ -649,6 +706,7 @@ export struct CircDocumentPanel {
     this.stopAuto();
     this.cancelEditDrag();
     this.circuitChooser = false;
+    this.optionsOpen = false;
     this.analysisMode = mode;
   }
 
@@ -892,6 +950,7 @@ export struct CircDocumentPanel {
       return;
     }
     this.editMode = !this.editMode;
+    this.optionsOpen = false;
     this.cancelEditDrag();
     if (!this.editMode) {
       this.catalogOpen = false;
@@ -1191,8 +1250,10 @@ export struct CircDocumentPanel {
       if (restore.failures.length > 0) {
         failureText = restore.failures.join('、');
       }
-      const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
-      const timed: TimedSimulation = new TimedSimulation(mapping);
+      const simOptions: SimulationOptionsConfig =
+        readCircuitSimulationOptions(project, name);
+      const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes(), simOptions);
+      const timed: TimedSimulation = new TimedSimulation(mapping, simOptions);
       timed.setTime(previousTicks, previousMillis);
       this.mapping = mapping;
       this.simulator = simulator;
@@ -2008,6 +2069,7 @@ export struct CircDocumentPanel {
     this.editMode = false;
     this.catalogOpen = false;
     this.mergeChooser = false;
+    this.optionsOpen = false;
     this.pendingMergeProject = null;
     this.mergeCircuitNames = [];
     this.mergeSourceLabel = '';
@@ -2026,7 +2088,9 @@ export struct CircDocumentPanel {
     }
     try {
       const mapping: CircuitMappingResult = mapExpandedProject(project, targetName);
-      const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
+      const simOptions: SimulationOptionsConfig =
+        readCircuitSimulationOptions(project, targetName);
+      const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes(), simOptions);
       this.editor = new CircProjectEditor(project, targetName);
       this.merger = new CircProjectMerger(project);
       this.project = project;
@@ -2038,7 +2102,7 @@ export struct CircDocumentPanel {
       }
       this.mapping = mapping;
       this.simulator = simulator;
-      this.timedSimulation = new TimedSimulation(mapping);
+      this.timedSimulation = new TimedSimulation(mapping, simOptions);
       this.timedSimulation.resetTime();
       this.controller.bind(this.timedSimulation, CircDocumentPanel.clockHalfStepTicks(mapping));
       this.computeWireNets();
@@ -2783,6 +2847,18 @@ export struct CircDocumentPanel {
         }
         .width('100%')
         .layoutWeight(1)
+      } else if (this.optionsOpen) {
+        SimulationOptionsPanel({
+          initial: this.optionsInitial,
+          onApply: (config: SimulationOptionsConfig): void => {
+            this.applySimulationOptions(config);
+          },
+          onCancel: (): void => {
+            this.closeSimulationOptions();
+          }
+        })
+          .width('100%')
+          .layoutWeight(1)
       } else if (this.showRecent) {
         Scroll() {
           Column() {
@@ -3107,6 +3183,17 @@ export struct CircDocumentPanel {
           label: 'FPGA',
           onTap: (): void => {
             this.openAnalysis('fpga');
+          }
+        })
+        CircActionButton({
+          label: '仿真选项',
+          highlighted: this.optionsOpen,
+          onTap: (): void => {
+            if (this.optionsOpen) {
+              this.closeSimulationOptions();
+            } else {
+              this.openSimulationOptions();
+            }
           }
         })
         CircActionButton({

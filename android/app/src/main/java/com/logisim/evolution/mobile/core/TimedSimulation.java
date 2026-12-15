@@ -15,16 +15,31 @@ public final class TimedSimulation {
     }
 
     private final CircSimulationMapper.MappingResult mapping;
+    private final SimulationOptions.Config options;
     private long ticks;
     private long millis;
 
     public TimedSimulation(CircSimulationMapper.MappingResult mapping) {
+        this(mapping, SimulationOptions.defaults());
+    }
+
+    public TimedSimulation(CircSimulationMapper.MappingResult mapping,
+            SimulationOptions.Config options) {
         this.mapping = Objects.requireNonNull(mapping, "mapping");
+        this.options = Objects.requireNonNull(options, "options");
+        final SimulationOptions.Error error = SimulationOptions.validate(options);
+        if (error != null) {
+            throw new IllegalArgumentException("invalid simulation options: " + error);
+        }
+    }
+
+    public SimulationOptions.Config options() {
+        return options;
     }
 
     public Snapshot simulate() {
         return new Snapshot(ticks, millis,
-                new Simulator(mapping.nets(), mapping.components()).simulate());
+                new Simulator(mapping.nets(), mapping.components(), options).simulate());
     }
 
     /** Advances clock ticks and wall-clock milliseconds independently and propagates once. */

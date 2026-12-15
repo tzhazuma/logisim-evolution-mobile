@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.view.KeyEvent;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -257,6 +258,8 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         findViewById(R.id.btn_reset).setOnClickListener(view -> confirmReset());
         findViewById(R.id.btn_save).setOnClickListener(view -> saveCircuit(true));
         findViewById(R.id.btn_recent).setOnClickListener(view -> showRecentProjects());
+        findViewById(R.id.btn_settings).setOnClickListener(view ->
+                startActivity(new Intent(this, PreferencesActivity.class)));
         findViewById(R.id.btn_circ_sample).setOnClickListener(view ->
                 startActivity(new Intent(this, CircDocumentActivity.class)));
         findViewById(R.id.btn_circ_migrate).setOnClickListener(view ->
@@ -544,6 +547,22 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         if (autoSaveController != null && !recoveryPromptActive) {
             autoSaveController.saveNow();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyThemeBackground();
+    }
+
+    private void applyThemeBackground() {
+        View root = findViewById(R.id.main_root);
+        if (root == null) {
+            return;
+        }
+        String effectiveTheme = new PreferencesStore(this).resolveEffectiveTheme(this);
+        root.setBackgroundColor(PreferencesStore.THEME_LIGHT.equals(effectiveTheme)
+                ? 0xFFF1F5F9 : 0xFF0F172A);
     }
 
     @Override

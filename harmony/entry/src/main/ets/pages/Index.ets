@@ -10,6 +10,7 @@ import { SystemTimerScheduler } from '../store/AutoSaveController';
 import { DEFAULT_RECENT_LIMIT, RECENT_KIND_LEGACY, RecentProjects } from '../store/RecentProjects';
 import type { RecentProject } from '../store/RecentProjects';
 import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/CircuitCanvas';
+import { PreferencesPanel } from '../view/PreferencesPanel';
 
 interface PaletteItem {
   type: CompType;
@@ -49,6 +50,7 @@ struct Index {
   @State dirty: boolean = false;
   @State saveStateText: string = '已保存';
   @State showRecent: boolean = false;
+  @State showPreferences: boolean = false;
   @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
   private session: AutoSaveSession | null = null;
@@ -394,6 +396,11 @@ struct Index {
     this.refreshInfo();
   }
 
+  private openPreferences(): void {
+    this.showRecent = false;
+    this.showPreferences = true;
+  }
+
   private pad2(value: number): string {
     return value < 10 ? '0' + value : '' + value;
   }
@@ -620,7 +627,13 @@ struct Index {
   }
 
   build() {
-    if (this.showCirc) {
+    if (this.showPreferences) {
+      PreferencesPanel({
+        onBack: (): void => {
+          this.showPreferences = false;
+        }
+      })
+    } else if (this.showCirc) {
       CircDocumentPanel({
         initialProject: this.migrationProject,
         onBack: (): void => {
@@ -631,10 +644,22 @@ struct Index {
     Column() {
       Row() {
         Column() {
-          Text('Logisim Mobile')
-            .fontSize(19)
-            .fontWeight(700)
-            .fontColor('#e2e8f0')
+          Row({ space: 8 }) {
+            Text('Logisim Mobile')
+              .fontSize(19)
+              .fontWeight(700)
+              .fontColor('#e2e8f0')
+            Text('设置')
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.openPreferences();
+              })
+          }
+          .alignItems(VerticalAlign.Center)
           Row({ space: 6 }) {
             Text(this.saveStateText)
               .fontSize(10)

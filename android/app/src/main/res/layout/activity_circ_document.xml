@@ -282,6 +282,12 @@
                 android:text="@string/circ_fpga" />
 
             <Button
+                android:id="@+id/btn_circ_sim_options"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_sim_options" />
+
+            <Button
                 android:id="@+id/btn_circ_back"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

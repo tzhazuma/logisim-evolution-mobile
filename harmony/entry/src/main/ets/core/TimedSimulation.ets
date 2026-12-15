@@ -1,6 +1,11 @@
 import { CircuitMappingResult, MappedWiringState } from './CircSimulationMapper';
 import { Simulator, SimulationResult } from './Simulator';
 import { Value } from './Value';
+import {
+  defaultSimulationOptions,
+  SimulationOptionsConfig,
+  validateSimulationOptions
+} from './SimulationOptions';
 
 export class TimedSnapshot {
   readonly ticks: number;
@@ -17,15 +22,30 @@ export class TimedSnapshot {
 /** Deterministic time-domain session for Clock, POR and circuit propagation. */
 export class TimedSimulation {
   private readonly mapping: CircuitMappingResult;
+  private readonly options: SimulationOptionsConfig;
   private currentTicks: number = 0;
   private currentMillis: number = 0;
 
-  constructor(mapping: CircuitMappingResult) {
+  constructor(mapping: CircuitMappingResult,
+    options: SimulationOptionsConfig = defaultSimulationOptions()) {
+    if (options === null || options === undefined) {
+      throw new Error('simulation options are missing');
+    }
+    const optionsError: string = validateSimulationOptions(options);
+    if (optionsError.length > 0) {
+      throw new Error('Invalid simulation options: ' + optionsError);
+    }
     this.mapping = mapping;
+    this.options = options;
+  }
+
+  getOptions(): SimulationOptionsConfig {
+    return this.options;
   }
 
   simulate(): TimedSnapshot {
-    const result: SimulationResult = new Simulator(this.mapping.nets, this.mapping.nodes()).run();
+    const result: SimulationResult = new Simulator(this.mapping.nets, this.mapping.nodes(),
+      this.options).run();
     return new TimedSnapshot(this.currentTicks, this.currentMillis, result);
   }
 

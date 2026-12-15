@@ -16,7 +16,8 @@
 - 真值表 CSV/TXT 导入、CSV/TXT/TeX 导出与由表达式/真值表生成电路。
 - 自动保存、离线草稿恢复与最近项目；电路 PNG、单页 PDF 导出与 PNG 系统分享。
 - 31 块 FPGA 板卡的模型、引脚数据与约束/DRC 核心，以及板卡选择、自动引脚分配、约束编辑和 DRC/约束导出的 FPGA Commander 界面。
-- SVG 与 TikZ 矢量电路导出、项目仿真选项核心模型。
+- SVG 与 TikZ 矢量电路导出、项目仿真选项（步数上限、未定义输入策略、随机种子、存储器初始未知值）及选项对话框。
+- 偏好设置界面（主题、语言、默认速度、显示开关、工具路径）、JPEG/GIF/批量 ZIP 导出编码模块，以及 FPGA 网表与 VHDL/Verilog 生成核心。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
 共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准。

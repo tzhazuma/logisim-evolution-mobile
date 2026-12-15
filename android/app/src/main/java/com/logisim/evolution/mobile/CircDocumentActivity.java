@@ -33,10 +33,12 @@ import com.logisim.evolution.mobile.core.CircFileStore;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircProjectEditor;
 import com.logisim.evolution.mobile.core.CircProjectMerger;
+import com.logisim.evolution.mobile.core.CircSimulationOptionsStore;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.CircXmlWriter;
 import com.logisim.evolution.mobile.core.RecentProjectStore;
+import com.logisim.evolution.mobile.core.SimulationOptions;
 import com.logisim.evolution.mobile.core.Simulator;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TimedSimulation;
@@ -256,6 +258,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_hex).setOnClickListener(view -> openHexEditor());
         findViewById(R.id.btn_circ_pla).setOnClickListener(view -> openPlaEditor());
         findViewById(R.id.btn_circ_fpga).setOnClickListener(view -> openFpgaCommander());
+        findViewById(R.id.btn_circ_sim_options).setOnClickListener(view -> openSimulationOptions());
         findViewById(R.id.btn_circ_truth).setOnClickListener(view -> {
             if (project != null && circuit != null) {
                 TruthTableActivity.open(this, project, circuit.name());
@@ -785,7 +788,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         project = loaded;
         circuit = selected;
         mapping = mapped;
-        timedSimulation = new TimedSimulation(mapped);
+        final SimulationOptions.Config simOptions =
+                CircSimulationOptionsStore.optionsFor(loaded, selected.name());
+        timedSimulation = new TimedSimulation(mapped, simOptions);
         controller.attach(mapped, timedSimulation);
         history = new CircEditHistory(loaded);
         selectedIndex = -1;
@@ -1144,7 +1149,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         project = edited;
         circuit = newCircuit;
         mapping = newMapping;
-        timedSimulation = new TimedSimulation(newMapping);
+        final SimulationOptions.Config simOptions =
+                CircSimulationOptionsStore.optionsFor(edited, circuitName);
+        timedSimulation = new TimedSimulation(newMapping, simOptions);
         controller.attach(newMapping, timedSimulation);
         if (selectedIndex >= circuit.components().size()) {
             selectedIndex = -1;
@@ -1208,7 +1215,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         project = target;
         circuit = newCircuit;
         mapping = newMapping;
-        timedSimulation = new TimedSimulation(newMapping);
+        final SimulationOptions.Config simOptions =
+                CircSimulationOptionsStore.optionsFor(target, circuitName);
+        timedSimulation = new TimedSimulation(newMapping, simOptions);
         controller.attach(newMapping, timedSimulation);
         if (selectedIndex >= circuit.components().size()) {
             selectedIndex = -1;
@@ -1879,6 +1888,34 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 return;
             }
             applyCircuit(loaded, main, mapped, true);
+        });
+    }
+
+    private void openSimulationOptions() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String circuitName = circuit.name();
+        final SimulationOptions.Config current =
+                CircSimulationOptionsStore.optionsFor(project, circuitName);
+        CircSimulationOptionsDialog.show(this, current, config -> {
+            if (project == null || circuit == null) {
+                return;
+            }
+            final CircProject edited;
+            try {
+                edited = CircSimulationOptionsStore.withOptions(project, circuitName, config);
+            } catch (RuntimeException error) {
+                showEditError(error);
+                return;
+            }
+            if (edited == project) {
+                return;
+            }
+            if (applyEdit(edited)) {
+                Toast.makeText(this, R.string.sim_options_updated, Toast.LENGTH_SHORT).show();
+            }
         });
     }
 

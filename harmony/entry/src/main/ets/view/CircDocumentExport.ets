@@ -384,3 +384,88 @@ export class CircPngSharer {
     return String(err);
   }
 }
+
+/**
+ * Writes raw binary export payloads (JPEG, GIF, ZIP, ...) to a location chosen
+ * with the system DocumentViewPicker, or directly to a content URI. Used by
+ * the JPEG/GIF and batch exporters so the picker and file handling logic stays
+ * in one place.
+ */
+export class CircBinaryExporter {
+  /** Builds a safe "<circuit name><suffix>" file name from a circuit name. */
+  static fileName(name: string, suffix: string, defaultName: string): string {
+    let cleaned: string = name.trim();
+    let safe: string = '';
+    for (let i: number = 0; i < cleaned.length; i++) {
+      const ch: string = cleaned.charAt(i);
+      if (ch === '/' || ch === '\\' || ch === ':' || ch === '*' || ch === '?' ||
+        ch === '"' || ch === '<' || ch === '>' || ch === '|') {
+        safe += '_';
+      } else {
+        safe += ch;
+      }
+    }
+    safe = safe.replace(/\.+$/, '').trim();
+    if (safe.length === 0) {
+      return defaultName;
+    }
+    return safe.toLowerCase().endsWith(suffix.toLowerCase()) ? safe : safe + suffix;
+  }
+
+  /**
+   * Asks the user where to save a binary file and writes the bytes there.
+   * Resolves to the written URI, or null when the picker was cancelled.
+   */
+  static async saveBytes(context: common.Context, bytes: Uint8Array, suggestedName: string,
+    suffix: string, defaultName: string, suffixChoices: string[]): Promise<string | null> {
+    if (bytes === null || bytes === undefined || bytes.length === 0) {
+      throw new Error('导出数据为空');
+    }
+    const displayName: string = CircBinaryExporter.fileName(suggestedName, suffix, defaultName);
+    const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+    options.newFileNames = [displayName];
+    options.fileSuffixChoices = suffixChoices;
+    let uri: string | null = null;
+    try {
+      const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
+      if (uris.length === 0) {
+        return null;
+      }
+      uri = uris[0];
+    } catch (err) {
+      const error: BusinessError = err as BusinessError;
+      if (error.code === PICKER_CANCELLED_CODE) {
+        return null;
+      }
+      const message: string = error.message !== undefined && error.message.length > 0 ?
+        error.message : 'error code ' + String(error.code);
+      throw new Error('选择保存位置失败：' + message);
+    }
+    await CircBinaryExporter.writeUri(uri, bytes);
+    return uri;
+  }
+
+  /** Writes bytes to an existing content URI, truncating and creating as needed. */
+  static async writeUri(uri: string, bytes: Uint8Array): Promise<void> {
+    const buffer: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    let file: fileIo.File | null = null;
+    try {
+      const mode: number = fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC;
+      file = await fileIo.open(uri, mode);
+      await fileIo.write(file.fd, buffer);
+    } finally {
+      if (file !== null) {
+        try {
+          await fileIo.close(file);
+        } catch (err) {
+          // Content has been written; close failure cannot be acted on here.
+        }
+      }
+    }
+  }
+
+  /** Writes bytes to a sandbox file path, creating or truncating it. */
+  static async writePath(path: string, bytes: Uint8Array): Promise<void> {
+    await CircBinaryExporter.writeUri(path, bytes);
+  }
+}
