@@ -25,7 +25,8 @@ import type { CircCircuit, CircComponent, CircPoint, CircWire } from './CircProj
 import { Endpoint, Net } from './Net';
 import type { Point } from './Net';
 import { StandardComponents } from './StandardComponents';
-import { MAX_WIDTH, Value } from './Value';
+import { MAX_WIDTH, Sig, Value } from './Value';
+import type { SimulationResult } from './Simulator';
 
 const MAX_GATE_INPUTS: number = 64;
 const MAX_SELECT_WIDTH: number = 6;
@@ -97,6 +98,29 @@ class DisjointSet {
         this.parent[a] = b;
       }
     }
+  }
+}
+
+class ExactlyOneEvaluator implements Evaluator {
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const width: number = node.outputWidth(0);
+    const bits: Sig[] = new Array<Sig>(width);
+    for (let bit: number = 0; bit < width; bit++) {
+      let count: number = 0;
+      for (let i: number = 0; i < inputs.length; i++) {
+        const value: Value = inputs[i].get(bit);
+        if (value.equals(Value.TRUE)) {
+          count++;
+        } else if (!value.equals(Value.FALSE)) {
+          count = -1;
+          break;
+        }
+      }
+      bits[bit] = count < 0 ? Sig.ERROR : count === 1 ? Sig.ONE : Sig.ZERO;
+    }
+    const out: Value[] = new Array<Value>(1);
+    out[0] = Value.create(bits);
+    return out;
   }
 }
 
@@ -453,6 +477,18 @@ export class CircuitMappingResult {
 
   readProbe(label: string): Value {
     return this.requireProbe(label).value();
+  }
+
+  /** Reads the four-state value committed to the probe net by a simulation run. */
+  readSimulatedProbe(label: string, result: SimulationResult): Value {
+    const probe: ProbeBinding = this.requireProbe(label);
+    const component: MappedComponent = this.components[probe.componentIndex];
+    const port: MappedPort | null = component.portByUpstream(0);
+    if (port === null || port.netId < 0) {
+      return Value.unknown(probe.width);
+    }
+    const value: Value | undefined = result.values.get(port.netId);
+    return value === undefined ? Value.unknown(probe.width) : value;
   }
 }
 
@@ -897,6 +933,7 @@ export class CircuitSimulationMapper {
     const isXor: boolean = name === 'XOR Gate';
     const bonusWidth: number = isXor ? 10 : 0;
     const negateOutput: boolean = name === 'NAND Gate' || name === 'NOR Gate';
+    let xorOdd: boolean = false;
     if (isXor) {
       const xorRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'xor');
       if (xorRaw !== undefined) {
@@ -904,6 +941,7 @@ export class CircuitSimulationMapper {
         if (xorValue !== '1' && xorValue !== 'odd') {
           throw new Error(ctx + ': invalid XOR behavior "' + xorRaw + '"');
         }
+        xorOdd = xorValue === 'odd';
       }
     }
 
@@ -913,7 +951,15 @@ export class CircuitSimulationMapper {
     } else if (name === 'OR Gate') {
       node = StandardComponents.or(id, width, inputs);
     } else if (name === 'XOR Gate') {
-      node = StandardComponents.xor(id, width, inputs);
+      if (xorOdd) {
+        node = StandardComponents.xor(id, width, inputs);
+      } else {
+        const inputPorts: Port[] = new Array<Port>(inputs);
+        for (let i: number = 0; i < inputs; i++) {
+          inputPorts[i] = new Port(width);
+        }
+        node = new ComponentNode(id, inputPorts, [new Port(width)], new ExactlyOneEvaluator());
+      }
     } else if (name === 'NAND Gate') {
       node = StandardComponents.nand(id, width, inputs);
     } else {
