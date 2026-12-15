@@ -42,4 +42,14 @@
 
     <string name="status_format">%1$s · %2$d 个组件 · %3$d 条连线 · 迭代 %4$d 次</string>
     <string name="status_oscillating"> · 检测到振荡</string>
+
+    <string name="circ_open">打开 .circ</string>
+    <string name="circ_sample">.circ 示例</string>
+    <string name="circ_loading">正在读取 Logisim 工程…</string>
+    <string name="circ_export">导出</string>
+    <string name="circ_back">返回</string>
+    <string name="circ_none">请先打开一个工程</string>
+    <string name="circ_exported">.circ 工程已导出</string>
+    <string name="circ_error">无法读取工程：%1$s</string>
+    <string name="circ_status">%1$s · %2$d 个组件 · %3$d 段导线 · 迭代 %4$d 次</string>
 </resources>

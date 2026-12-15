@@ -10,6 +10,10 @@
         android:theme="@style/Theme.LogisimMobile">
 
         <activity
+            android:name=".CircDocumentActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true">

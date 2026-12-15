@@ -2,6 +2,7 @@ package com.logisim.evolution.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.TextView;
@@ -72,6 +73,14 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         findViewById(R.id.btn_clear).setOnClickListener(view -> confirmClear());
         findViewById(R.id.btn_reset).setOnClickListener(view -> confirmReset());
         findViewById(R.id.btn_save).setOnClickListener(view -> saveCircuit(true));
+        findViewById(R.id.btn_circ_sample).setOnClickListener(view ->
+                startActivity(new Intent(this, CircDocumentActivity.class)));
+        findViewById(R.id.btn_open_circ).setOnClickListener(view -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*");
+            startActivityForResult(intent, 40);
+        });
 
         int[] ids = {
                 R.id.btn_add_input,
@@ -88,6 +97,17 @@ public class MainActivity extends Activity implements CircuitView.Listener {
             final ComponentType type = addTypes[i];
             addButtons[i] = findViewById(ids[i]);
             addButtons[i].setOnClickListener(view -> circuitView.setAddType(type));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 40 && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Intent open = new Intent(this, CircDocumentActivity.class)
+                    .setData(data.getData())
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(open);
         }
     }
 

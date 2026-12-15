@@ -1,0 +1,199 @@
+package com.logisim.evolution.mobile;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.logisim.evolution.mobile.core.CircFileStore;
+import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.CircSimulationMapper;
+import com.logisim.evolution.mobile.core.CircXmlReader;
+import com.logisim.evolution.mobile.core.Simulator;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Opens, simulates and exports an original Logisim-evolution project. */
+public final class CircDocumentActivity extends Activity implements CircDocumentView.Listener {
+
+    private static final int REQUEST_OPEN = 41;
+    private static final int REQUEST_EXPORT = 42;
+
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private CircFileStore store;
+    private CircDocumentView canvas;
+    private TextView status;
+    private TextView outputs;
+    private CircProject project;
+    private CircProject.Circuit circuit;
+    private CircSimulationMapper.MappingResult mapping;
+    private Simulator.Result simulation;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_circ_document);
+        findViewById(android.R.id.content).setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        store = new CircFileStore(this);
+        canvas = findViewById(R.id.circ_canvas);
+        status = findViewById(R.id.circ_status);
+        outputs = findViewById(R.id.circ_outputs);
+        canvas.setListener(this);
+        findViewById(R.id.btn_circ_open).setOnClickListener(view -> openProject());
+        findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
+        findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
+        if (getIntent().getData() == null) {
+            loadSample();
+        } else {
+            loadUri(getIntent().getData());
+        }
+    }
+
+    private void loadSample() {
+        io.execute(() -> {
+            try (InputStream input = getAssets().open("half-adder.circ")) {
+                showProject(CircXmlReader.read(input));
+            } catch (IOException | RuntimeException error) {
+                showError(error);
+            }
+        });
+    }
+
+    private void openProject() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*");
+        startActivityForResult(intent, REQUEST_OPEN);
+    }
+
+    private void exportProject() {
+        if (project == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".circ");
+        startActivityForResult(intent, REQUEST_EXPORT);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (requestCode == REQUEST_OPEN) {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            loadUri(uri);
+        } else if (requestCode == REQUEST_EXPORT) {
+            io.execute(() -> {
+                try {
+                    store.writeProject(uri, project);
+                    runOnUiThread(() -> Toast.makeText(this, R.string.circ_exported,
+                            Toast.LENGTH_SHORT).show());
+                } catch (IOException | RuntimeException error) {
+                    showError(error);
+                }
+            });
+        }
+    }
+
+    private void loadUri(Uri uri) {
+        status.setText(R.string.circ_loading);
+        io.execute(() -> {
+            try {
+                showProject(store.readProject(uri));
+            } catch (IOException | RuntimeException error) {
+                showError(error);
+            }
+        });
+    }
+
+    private void showProject(CircProject loaded) {
+        final CircProject.Circuit main;
+        final CircSimulationMapper.MappingResult mapped;
+        try {
+            main = loaded.mainCircuitName() == null ? loaded.circuits().get(0)
+                    : loaded.circuit(loaded.mainCircuitName());
+            if (main == null) {
+                throw new IOException("Project has no main circuit");
+            }
+            mapped = CircSimulationMapper.map(loaded, main.name());
+        } catch (IOException | RuntimeException error) {
+            showError(error);
+            return;
+        }
+        runOnUiThread(() -> {
+            project = loaded;
+            circuit = main;
+            mapping = mapped;
+            canvas.setCircuit(main);
+            recompute();
+        });
+    }
+
+    @Override
+    public void onInputPinTapped(CircProject.Component component) {
+        if (mapping == null) {
+            return;
+        }
+        int index = circuit.components().indexOf(component);
+        if (index < 0) {
+            return;
+        }
+        String id = "c" + index;
+        var value = mapping.pinValue(id);
+        mapping.setPinBit(id, 0, value.get(0) != com.logisim.evolution.mobile.core.Value.Signal.TRUE);
+        recompute();
+    }
+
+    private void recompute() {
+        simulation = new Simulator(mapping.nets(), mapping.components()).simulate();
+        var text = new StringBuilder();
+        for (int i = 0; i < circuit.components().size(); i++) {
+            String id = "c" + i;
+            var info = mapping.info(id);
+            if (info.kind() == CircSimulationMapper.Kind.INPUT_PIN) {
+                canvas.setComponentValue(i, mapping.pinValue(id));
+            } else if (info.kind() == CircSimulationMapper.Kind.OUTPUT_PIN) {
+                var value = mapping.read(simulation, id);
+                canvas.setComponentValue(i, value);
+                if (text.length() > 0) {
+                    text.append("   ");
+                }
+                text.append(info.label().isEmpty() ? id : info.label())
+                        .append(" = ").append(value.toHexString());
+            }
+        }
+        status.setText(getString(R.string.circ_status, circuit.name(),
+                circuit.components().size(), circuit.wires().size(), simulation.iterations()));
+        outputs.setText(text);
+        canvas.invalidate();
+    }
+
+    private void showError(Exception error) {
+        runOnUiThread(() -> {
+            status.setText(getString(R.string.circ_error, error.getMessage()));
+            Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        super.onDestroy();
+    }
+}

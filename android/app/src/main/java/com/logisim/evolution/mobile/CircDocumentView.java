@@ -11,6 +11,10 @@ import android.view.View;
 import android.view.ViewConfiguration;
 
 import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.Value;
+
+import java.util.HashMap;
+import java.util.Map;
 
 /** Native renderer and touch surface for the original .circ canvas coordinates. */
 public final class CircDocumentView extends View {
@@ -28,6 +32,7 @@ public final class CircDocumentView extends View {
     private final float touchSlop;
 
     private CircProject.Circuit circuit;
+    private final Map<Integer, Value> componentValues = new HashMap<>();
     private Listener listener;
     private float scale = 1f;
     private float offsetX;
@@ -73,6 +78,7 @@ public final class CircDocumentView extends View {
 
     public void setCircuit(CircProject.Circuit circuit) {
         this.circuit = circuit;
+        componentValues.clear();
         needsFit = true;
         if (getWidth() > 0 && getHeight() > 0) {
             fitToContent();
@@ -82,6 +88,15 @@ public final class CircDocumentView extends View {
 
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    public void setComponentValue(int componentIndex, Value value) {
+        if (value == null) {
+            componentValues.remove(componentIndex);
+        } else {
+            componentValues.put(componentIndex, value);
+        }
+        invalidate();
     }
 
     public void fitToContent() {
@@ -141,13 +156,13 @@ public final class CircDocumentView extends View {
         for (var wire : circuit.wires()) {
             canvas.drawLine(wire.from().x(), wire.from().y(), wire.to().x(), wire.to().y(), paint);
         }
-        for (var component : circuit.components()) {
-            drawComponent(canvas, component);
+        for (var i = 0; i < circuit.components().size(); i++) {
+            drawComponent(canvas, circuit.components().get(i), componentValues.get(i));
         }
         canvas.restore();
     }
 
-    private void drawComponent(Canvas canvas, CircProject.Component component) {
+    private void drawComponent(Canvas canvas, CircProject.Component component, Value value) {
         boolean pin = "Pin".equals(component.name());
         boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
         float halfWidth = pin ? 30f : 40f;
@@ -175,6 +190,9 @@ public final class CircDocumentView extends View {
         String label = component.attribute("label");
         if (label == null || label.isEmpty()) {
             label = component.name().replace(" Gate", "");
+        }
+        if (value != null) {
+            label += "=" + value.toHexString();
         }
         text.setTextSize(pin ? 12f : 10f);
         canvas.drawText(label, bounds.centerX(), bounds.centerY() + 4f, text);

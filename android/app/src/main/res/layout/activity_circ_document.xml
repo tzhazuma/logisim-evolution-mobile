@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas_bg"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/circ_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:padding="12dp"
+        android:text="@string/circ_loading"
+        android:textColor="@color/text_primary"
+        android:textSize="14sp" />
+
+    <com.logisim.evolution.mobile.CircDocumentView
+        android:id="@+id/circ_canvas"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/circ_outputs"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:padding="10dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_panel"
+        android:orientation="horizontal"
+        android:padding="8dp">
+
+        <Button
+            android:id="@+id/btn_circ_open"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/circ_open" />
+
+        <Button
+            android:id="@+id/btn_circ_export"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/circ_export" />
+
+        <Button
+            android:id="@+id/btn_circ_back"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/circ_back" />
+    </LinearLayout>
+</LinearLayout>

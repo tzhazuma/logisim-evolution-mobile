@@ -24,6 +24,10 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main").assets.srcDir("../../shared/examples")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
