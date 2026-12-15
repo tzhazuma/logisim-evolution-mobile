@@ -13,13 +13,16 @@ import type {
   CircCircuit,
   CircComponent,
   CircLibrary,
-  CircPoint
+  CircPoint,
+  CircWire
 } from './CircProject';
 import {
   CircEditHistory,
   cloneCircComponent,
   cloneCircPoint
 } from './CircEditHistory';
+import { WireEdit } from './WireEdit';
+import type { WireIssue } from './WireEdit';
 
 export const EDIT_FACINGS: string[] = ['east', 'south', 'west', 'north'];
 const MAX_ATTRIBUTE_DIMENSION: number = 64;
@@ -343,6 +346,199 @@ export class CircProjectEditor {
       currentRaw.trim().toLowerCase() : 'east';
     const next: string = EDIT_FACINGS[(facingIndex(current) + 1) % EDIT_FACINGS.length];
     return this.updateComponent(index, { facing: next });
+  }
+
+  /**
+   * Replaces the current circuit with the result of an immutable transform
+   * (selection move/align/distribute/rotate/delete/batch edit) as one undo step.
+   */
+  applyCircuitEdit(updated: CircCircuit): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null || updated === null || updated === undefined) {
+      return false;
+    }
+    if (updated === circuit) {
+      return false;
+    }
+    this.history.record(circuit);
+    return this.replaceCurrent(updated);
+  }
+
+  /** Appends an orthogonal, non-zero length wire segment and returns its index. */
+  addWire(from: CircPoint, to: CircPoint): number {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null) {
+      throw new Error('Circuit "' + this.circuitName + '" is no longer available');
+    }
+    const wire: CircWire = WireEdit.createWire(from, to);
+    this.history.record(circuit);
+    circuit.wires.push(wire);
+    return circuit.wires.length - 1;
+  }
+
+  /** Removes the wire at index; false for an invalid index. */
+  deleteWire(index: number): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null || !Number.isSafeInteger(index) || index < 0 ||
+      index >= circuit.wires.length) {
+      return false;
+    }
+    this.history.record(circuit);
+    circuit.wires.splice(index, 1);
+    return true;
+  }
+
+  /**
+   * Splits the wire at index at an interior point into two collinear segments.
+   * Both segments inherit the original wire's extra attributes and preserved elements.
+   */
+  splitWire(index: number, point: CircPoint): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null || !Number.isSafeInteger(index) || index < 0 ||
+      index >= circuit.wires.length) {
+      return false;
+    }
+    const wire: CircWire = circuit.wires[index];
+    WireEdit.requireValidPoint(point, 'point');
+    if (!WireEdit.isStrictlyInside(wire, point)) {
+      throw new Error('point must lie strictly inside wire ' + index + ': ' +
+        WireEdit.formatPoint(point));
+    }
+    const first: CircWire = WireEdit.copyWireWithEndpoints(wire, wire.from, point);
+    const second: CircWire = WireEdit.copyWireWithEndpoints(wire, point, wire.to);
+    this.history.record(circuit);
+    circuit.wires.splice(index, 1, first, second);
+    return true;
+  }
+
+  /** Adds a bend point on a wire; equivalent to splitting the wire at that interior point. */
+  addBendPoint(index: number, point: CircPoint): boolean {
+    return this.splitWire(index, point);
+  }
+
+  /**
+   * Repeatedly merges untouched collinear segments that touch at a single endpoint.
+   * Returns true when at least one pair was merged (one undo step).
+   */
+  simplifyCollinear(): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null) {
+      return false;
+    }
+    let changed: boolean = false;
+    let repeat: boolean = true;
+    while (repeat) {
+      repeat = false;
+      let stop: boolean = false;
+      for (let i: number = 0; i < circuit.wires.length && !stop; i++) {
+        for (let j: number = i + 1; j < circuit.wires.length && !stop; j++) {
+          const merged: CircWire | null =
+            WireEdit.mergeCollinear(circuit.wires[i], circuit.wires[j]);
+          if (merged === null) {
+            continue;
+          }
+          if (!changed) {
+            this.history.record(circuit);
+            changed = true;
+          }
+          circuit.wires[i] = merged;
+          circuit.wires.splice(j, 1);
+          repeat = true;
+          stop = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  /** Alias for simplifyCollinear. */
+  mergeCollinearWires(): boolean {
+    return this.simplifyCollinear();
+  }
+
+  /**
+   * Moves one endpoint of the wire at index. The resulting segment must remain
+   * orthogonal and non-zero length; other wires are untouched.
+   */
+  moveWireEndpoint(index: number, moveFrom: boolean, point: CircPoint): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null || !Number.isSafeInteger(index) || index < 0 ||
+      index >= circuit.wires.length) {
+      return false;
+    }
+    WireEdit.requireValidPoint(point, 'point');
+    const wire: CircWire = circuit.wires[index];
+    const currentPoint: CircPoint = moveFrom ? wire.from : wire.to;
+    if (WireEdit.pointEquals(currentPoint, point)) {
+      return false;
+    }
+    const replacement: CircWire = moveFrom ?
+      WireEdit.copyWireWithEndpoints(wire, point, wire.to) :
+      WireEdit.copyWireWithEndpoints(wire, wire.from, point);
+    this.history.record(circuit);
+    circuit.wires[index] = replacement;
+    return true;
+  }
+
+  moveWireFrom(index: number, point: CircPoint): boolean {
+    return this.moveWireEndpoint(index, true, point);
+  }
+
+  moveWireTo(index: number, point: CircPoint): boolean {
+    return this.moveWireEndpoint(index, false, point);
+  }
+
+  /**
+   * Moves every wire endpoint at from to to as one atomic edit. Throws without
+   * mutating when any affected segment would become invalid.
+   */
+  moveWireVertex(from: CircPoint, to: CircPoint): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null) {
+      return false;
+    }
+    WireEdit.requireValidPoint(from, 'from');
+    WireEdit.requireValidPoint(to, 'to');
+    if (WireEdit.pointEquals(from, to)) {
+      return false;
+    }
+    const indices: number[] = [];
+    const replacements: CircWire[] = [];
+    for (let i: number = 0; i < circuit.wires.length; i++) {
+      const wire: CircWire = circuit.wires[i];
+      const fromMatches: boolean = WireEdit.pointEquals(wire.from, from);
+      const toMatches: boolean = WireEdit.pointEquals(wire.to, from);
+      if (!fromMatches && !toMatches) {
+        continue;
+      }
+      const nextFrom: CircPoint = fromMatches ? to : wire.from;
+      const nextTo: CircPoint = toMatches ? to : wire.to;
+      if (!WireEdit.isOrthogonal(nextFrom, nextTo) ||
+        WireEdit.isZeroLength(nextFrom, nextTo)) {
+        throw new Error('cannot move wire vertex ' + WireEdit.formatPoint(from) +
+          ' to ' + WireEdit.formatPoint(to) +
+          ': wire ' + i + ' would not be a valid orthogonal segment');
+      }
+      indices.push(i);
+      replacements.push(WireEdit.copyWireWithEndpoints(wire, nextFrom, nextTo));
+    }
+    if (indices.length === 0) {
+      return false;
+    }
+    this.history.record(circuit);
+    for (let i: number = 0; i < indices.length; i++) {
+      circuit.wires[indices[i]] = replacements[i];
+    }
+    return true;
+  }
+
+  /** Reports duplicate, overlapping, degenerate and wire-net conflict diagnostics. */
+  diagnoseWires(): WireIssue[] {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null) {
+      return [];
+    }
+    return WireEdit.diagnoseWires(circuit);
   }
 
   undo(): boolean {

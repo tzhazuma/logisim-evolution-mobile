@@ -32,6 +32,39 @@ import {
 } from '../core/SimulationOptions';
 import { SimulationOptionsPanel } from './SimulationOptionsPanel';
 import type { CircComponentChanges } from '../core/CircProjectEditor';
+import { WireEdit } from '../core/WireEdit';
+import type { WireIssue } from '../core/WireEdit';
+import {
+  CircAlignMode,
+  CircDistributeAxis,
+  alignSelection,
+  batchEditSelection,
+  deleteSelection,
+  distributeSelection,
+  moveSelection,
+  rotateSelection,
+  sanitizeSelection,
+  selectionSummary
+} from '../core/CircSelectionOps';
+import type {
+  CircBatchEditOptions,
+  CircEditResult,
+  CircSelectionSummary,
+  CircTransformResult
+} from '../core/CircSelectionOps';
+import {
+  CircEditChip,
+  componentsInRect,
+  formatWireIssueSummary,
+  formatWireText,
+  hitWireIndex,
+  hitWireVertex,
+  midpointOfWire,
+  rectFromPoints,
+  snapPointToGrid,
+  splitPointForWire
+} from './CircEditUiSupport';
+import type { WireVertexHit, WorldRect } from './CircEditUiSupport';
 import { CircProjectMerger, exportSubcircuitProject } from '../core/CircProjectMerger';
 import { PlaEditorPanel } from './PlaEditorPanel';
 import { FpgaCommanderPanel } from './FpgaCommanderPanel';
@@ -57,6 +90,14 @@ import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ChronogramPanel } from './ChronogramPanel';
 import { CircPngExporter } from './CircImageExport';
 import { CircPdfExporter, CircPngSharer, CircTextExporter } from './CircDocumentExport';
+import { CircJpegExporter } from './JpegCircuitExporter';
+import { CircGifExporter } from './GifCircuitExporter';
+import {
+  CircBatchExporter,
+  CircBatchFormat,
+  CircBatchFrame,
+  CircBatchItem
+} from './BatchCircuitExporter';
 import { SvgCircuitExporter } from './SvgCircuitExporter';
 import { TikzCircuitExporter } from './TikzCircuitExporter';
 import { SIM_SPEEDS, SimulationController } from './SimulationController';
@@ -66,6 +107,7 @@ import { HexEditorPanel } from './HexEditorPanel';
 import type { MemoryDefinition } from '../core/MemoryComponents';
 import {
   CatalogEntry,
+  EDIT_GRID,
   EditBox,
   defaultComponentAttributes,
   editComponentBox,
@@ -165,7 +207,15 @@ export struct CircDocumentPanel {
   @State catalogEntries: CatalogEntry[] = [];
   @State catalogError: string = '';
   @State selectedIndex: number = -1;
+  @State selectedIndices: number[] = [];
   @State selectedName: string = '';
+  @State selectionSummaryText: string = '';
+  @State multiSelectMode: boolean = false;
+  @State wireToolMode: boolean = false;
+  @State selectedWireIndex: number = -1;
+  @State selectedWireText: string = '';
+  @State wireIssueText: string = '导线诊断：-';
+  @State wireIssueCount: number = 0;
   @State labelValue: string = '';
   @State facingValue: string = 'east';
   @State widthValue: string = '';
@@ -212,6 +262,16 @@ export struct CircDocumentPanel {
   private dragOrigY: number = 0;
   private dragStartWorldX: number = 0;
   private dragStartWorldY: number = 0;
+  private dragDeltaX: number = 0;
+  private dragDeltaY: number = 0;
+  private marqueeActive: boolean = false;
+  private marqueeStart: CircPoint = { x: 0, y: 0 };
+  private marqueeEnd: CircPoint = { x: 0, y: 0 };
+  private wireAnchor: CircPoint | null = null;
+  private wireDragFrom: CircPoint | null = null;
+  private wireDragFromIndex: number = -1;
+  private wireDragFromIsFrom: boolean = false;
+  private wireSplitPoint: CircPoint | null = null;
 
   project: CircProject | null = null;
   circuit: CircCircuit | null = null;
@@ -227,6 +287,9 @@ export struct CircDocumentPanel {
   private exportingPdf: boolean = false;
   private exportingSvg: boolean = false;
   private exportingTikz: boolean = false;
+  private exportingJpeg: boolean = false;
+  private exportingGif: boolean = false;
+  private exportingBatch: boolean = false;
   private sharingPng: boolean = false;
 
   private zoom: number = 1;
@@ -904,26 +967,45 @@ export struct CircDocumentPanel {
     this.syncHistoryState();
   }
 
+  private clearWireSelection(): void {
+    this.selectedWireIndex = -1;
+    this.selectedWireText = '';
+    this.wireSplitPoint = null;
+  }
+
   private clearSelection(): void {
+    this.selectedIndices = [];
     this.selectedIndex = -1;
     this.selectedName = '';
+    this.selectionSummaryText = '';
     this.labelValue = '';
     this.facingValue = 'east';
     this.widthValue = '';
     this.inputsValue = '';
+    this.clearWireSelection();
   }
 
   private cancelEditDrag(): void {
     this.dragIndex = -1;
     this.dragMoved = false;
     this.dragLoc = null;
+    this.dragDeltaX = 0;
+    this.dragDeltaY = 0;
+    this.marqueeActive = false;
+    this.wireDragFrom = null;
+    this.wireDragFromIndex = -1;
+    this.wireDragFromIsFrom = false;
   }
 
   private refreshSelectionFields(): void {
     const circuit: CircCircuit | null = this.circuit;
     if (circuit === null || this.selectedIndex < 0 ||
       this.selectedIndex >= circuit.components.length) {
-      this.clearSelection();
+      this.selectedName = '';
+      this.labelValue = '';
+      this.facingValue = 'east';
+      this.widthValue = '';
+      this.inputsValue = '';
       return;
     }
     const component: CircComponent = circuit.components[this.selectedIndex];
@@ -934,14 +1016,91 @@ export struct CircDocumentPanel {
     this.inputsValue = CircDocumentPanel.attr(component, 'inputs', '');
   }
 
+  /** Re-sanitizes component and wire selections against the current circuit. */
+  private updateSelectionState(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    const sanitized: number[] = circuit !== null ?
+      sanitizeSelection(circuit.components.length, this.selectedIndices) : [];
+    this.selectedIndices = sanitized;
+    if (sanitized.length === 1) {
+      this.selectedIndex = sanitized[0];
+      this.refreshSelectionFields();
+      this.selectionSummaryText = '已选 1 个组件';
+    } else if (sanitized.length > 1 && circuit !== null) {
+      this.selectedIndex = -1;
+      this.selectedName = '';
+      this.labelValue = '';
+      this.facingValue = 'east';
+      this.widthValue = '';
+      this.inputsValue = '';
+      const summary: CircSelectionSummary = selectionSummary(circuit, sanitized);
+      this.selectionSummaryText = '已选 ' + summary.count + ' 个组件';
+    } else {
+      this.selectedIndex = -1;
+      this.selectedName = '';
+      this.labelValue = '';
+      this.facingValue = 'east';
+      this.widthValue = '';
+      this.inputsValue = '';
+      this.selectionSummaryText = '';
+    }
+    if (circuit !== null) {
+      if (this.selectedWireIndex >= circuit.wires.length || this.selectedWireIndex < 0) {
+        this.clearWireSelection();
+      } else {
+        this.selectedWireText = '导线 #' + this.selectedWireIndex + ' ' +
+          formatWireText(circuit.wires[this.selectedWireIndex]);
+      }
+    } else {
+      this.clearWireSelection();
+    }
+  }
+
   private selectComponent(index: number): void {
     const circuit: CircCircuit | null = this.circuit;
     if (circuit === null || index < 0 || index >= circuit.components.length) {
       this.clearSelection();
       return;
     }
+    this.selectedIndices = [index];
     this.selectedIndex = index;
+    this.clearWireSelection();
     this.refreshSelectionFields();
+    this.selectionSummaryText = '已选 1 个组件';
+  }
+
+  private toggleMultiSelection(index: number): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || index < 0 || index >= circuit.components.length) {
+      return;
+    }
+    const next: number[] = this.selectedIndices.slice();
+    const position: number = next.indexOf(index);
+    if (position >= 0) {
+      next.splice(position, 1);
+    } else {
+      next.push(index);
+    }
+    this.selectedIndices = sanitizeSelection(circuit.components.length, next);
+    this.clearWireSelection();
+    this.updateSelectionState();
+  }
+
+  private selectWire(index: number, tapPoint: CircPoint): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || index < 0 || index >= circuit.wires.length) {
+      this.clearWireSelection();
+      return;
+    }
+    this.clearSelection();
+    this.selectedWireIndex = index;
+    const wire: CircWire = circuit.wires[index];
+    this.wireSplitPoint = splitPointForWire(wire, tapPoint, EDIT_GRID);
+    this.selectedWireText = '导线 #' + index + ' ' + formatWireText(wire);
+  }
+
+  private wireHitTolerance(): number {
+    return Math.max(8, 14 / Math.max(0.1, this.zoom));
   }
 
   toggleEditMode(): void {
@@ -954,9 +1113,13 @@ export struct CircDocumentPanel {
     this.cancelEditDrag();
     if (!this.editMode) {
       this.catalogOpen = false;
+      this.multiSelectMode = false;
+      this.wireToolMode = false;
+      this.wireAnchor = null;
       this.clearSelection();
     } else {
       this.stopAuto();
+      this.refreshWireDiagnostics();
     }
     this.redraw();
   }
@@ -996,17 +1159,42 @@ export struct CircDocumentPanel {
   private beginEditTouch(sx: number, sy: number): void {
     this.cancelEditDrag();
     const point: CircPoint = this.toWorld(sx, sy);
-    const hit: number = this.hitComponent(point);
-    if (hit < 0) {
+    if (this.wireToolMode) {
+      const circuit: CircCircuit | null = this.circuit;
+      if (circuit !== null) {
+        const vertex: WireVertexHit | null =
+          hitWireVertex(circuit.wires, point, this.wireHitTolerance());
+        if (vertex !== null) {
+          this.wireDragFrom = vertex.point;
+          this.wireDragFromIndex = vertex.wireIndex;
+          this.wireDragFromIsFrom = vertex.from;
+        }
+      }
       return;
     }
-    this.selectComponent(hit);
+    const hit: number = this.hitComponent(point);
+    if (hit < 0) {
+      if (this.multiSelectMode) {
+        this.marqueeActive = true;
+        this.marqueeStart = point;
+        this.marqueeEnd = point;
+        this.redraw();
+      }
+      return;
+    }
+    if (!this.multiSelectMode || this.selectedIndices.indexOf(hit) < 0) {
+      if (!this.multiSelectMode) {
+        this.selectComponent(hit);
+      }
+    }
     const circuit: CircCircuit | null = this.circuit;
     if (circuit !== null && hit < circuit.components.length) {
       const component: CircComponent = circuit.components[hit];
       this.dragIndex = hit;
       this.dragMoved = false;
       this.dragLoc = null;
+      this.dragDeltaX = 0;
+      this.dragDeltaY = 0;
       this.dragOrigX = component.loc.x;
       this.dragOrigY = component.loc.y;
       this.dragStartWorldX = point.x;
@@ -1022,7 +1210,21 @@ export struct CircDocumentPanel {
     const point: CircPoint = this.toWorld(sx, sy);
     const nx: number = snapToGrid(this.dragOrigX + (point.x - this.dragStartWorldX));
     const ny: number = snapToGrid(this.dragOrigY + (point.y - this.dragStartWorldY));
-    this.dragMoved = nx !== this.dragOrigX || ny !== this.dragOrigY;
+    const dx: number = nx - this.dragOrigX;
+    const dy: number = ny - this.dragOrigY;
+    this.dragMoved = dx !== 0 || dy !== 0;
+    if (this.dragMoved && this.multiSelectMode && this.selectedIndices.indexOf(this.dragIndex) < 0) {
+      const circuit: CircCircuit | null = this.circuit;
+      if (circuit !== null) {
+        const next: number[] = this.selectedIndices.slice();
+        next.push(this.dragIndex);
+        this.selectedIndices = sanitizeSelection(circuit.components.length, next);
+        this.clearWireSelection();
+        this.updateSelectionState();
+      }
+    }
+    this.dragDeltaX = dx;
+    this.dragDeltaY = dy;
     if (this.dragLoc === null || this.dragLoc.x !== nx || this.dragLoc.y !== ny) {
       this.dragLoc = { x: nx, y: ny };
       this.redraw();
@@ -1033,14 +1235,26 @@ export struct CircDocumentPanel {
     const index: number = this.dragIndex;
     const moved: boolean = this.dragMoved;
     const loc: CircPoint | null = this.dragLoc;
+    const dx: number = this.dragDeltaX;
+    const dy: number = this.dragDeltaY;
+    const selection: number[] = this.selectedIndices.slice();
     const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
     this.cancelEditDrag();
     if (!moved || loc === null || index < 0 || editor === null) {
       this.redraw();
       return;
     }
     try {
-      if (editor.moveComponent(index, loc.x, loc.y)) {
+      if (selection.length > 1 && selection.indexOf(index) >= 0 && circuit !== null) {
+        const result: CircTransformResult = moveSelection(circuit, selection, dx, dy);
+        if (result.movedComponents > 0 && editor.applyCircuitEdit(result.circuit)) {
+          this.recordEditAction();
+          this.rebuildAfterEdit('已移动 ' + result.movedComponents + ' 个组件');
+        } else {
+          this.redraw();
+        }
+      } else if (editor.moveComponent(index, loc.x, loc.y)) {
         this.recordEditAction();
         this.rebuildAfterEdit('已移动组件 #' + index);
       } else {
@@ -1052,14 +1266,286 @@ export struct CircDocumentPanel {
     }
   }
 
+  private updateMarquee(sx: number, sy: number): void {
+    if (!this.marqueeActive) {
+      return;
+    }
+    const point: CircPoint = this.toWorld(sx, sy);
+    if (this.marqueeEnd.x !== point.x || this.marqueeEnd.y !== point.y) {
+      this.marqueeEnd = point;
+      this.redraw();
+    }
+  }
+
+  private finishMarquee(): void {
+    const started: boolean = this.marqueeActive;
+    const start: CircPoint = this.marqueeStart;
+    const end: CircPoint = this.marqueeEnd;
+    const circuit: CircCircuit | null = this.circuit;
+    this.cancelEditDrag();
+    if (!started || circuit === null) {
+      this.redraw();
+      return;
+    }
+    const rect: WorldRect = rectFromPoints(start, end);
+    const inside: number[] = componentsInRect(circuit, rect);
+    if (inside.length === 0) {
+      if (!this.multiSelectMode) {
+        this.clearSelection();
+      }
+      this.status = '框选未命中组件';
+      this.redraw();
+      return;
+    }
+    let next: number[] = inside;
+    if (this.multiSelectMode) {
+      next = this.selectedIndices.slice();
+      for (let i: number = 0; i < inside.length; i++) {
+        if (next.indexOf(inside[i]) < 0) {
+          next.push(inside[i]);
+        }
+      }
+    }
+    this.selectedIndices = sanitizeSelection(circuit.components.length, next);
+    this.clearWireSelection();
+    this.updateSelectionState();
+    this.status = '已选中 ' + this.selectedIndices.length + ' 个组件';
+    this.redraw();
+  }
+
   private handleEditTap(sx: number, sy: number): void {
+    if (this.wireToolMode) {
+      this.handleWireTap(sx, sy);
+      return;
+    }
     const point: CircPoint = this.toWorld(sx, sy);
     const hit: number = this.hitComponent(point);
     if (hit >= 0) {
-      this.selectComponent(hit);
+      if (this.multiSelectMode) {
+        this.toggleMultiSelection(hit);
+      } else {
+        this.selectComponent(hit);
+      }
+      this.redraw();
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    const wireHit: number = circuit !== null ?
+      hitWireIndex(circuit.wires, point, this.wireHitTolerance()) : -1;
+    if (wireHit >= 0) {
+      this.selectWire(wireHit, point);
     } else {
       this.clearSelection();
     }
+    this.redraw();
+  }
+
+  private handleWireTap(sx: number, sy: number): void {
+    const circuit: CircCircuit | null = this.circuit;
+    const editor: CircProjectEditor | null = this.editor;
+    if (circuit === null || editor === null) {
+      return;
+    }
+    const point: CircPoint = this.toWorld(sx, sy);
+    const wireHit: number = hitWireIndex(circuit.wires, point, this.wireHitTolerance());
+    if (wireHit >= 0 && this.wireAnchor === null) {
+      this.selectWire(wireHit, point);
+      this.redraw();
+      return;
+    }
+    const snapped: CircPoint = snapPointToGrid(point, EDIT_GRID);
+    if (this.wireAnchor === null) {
+      this.wireAnchor = snapped;
+      this.status = '连线起点 ' + WireEdit.formatPoint(snapped) + '，请点击终点';
+      this.redraw();
+      return;
+    }
+    const anchor: CircPoint = this.wireAnchor;
+    if (WireEdit.pointEquals(anchor, snapped)) {
+      this.status = '终点不能与起点重合';
+      this.redraw();
+      return;
+    }
+    if (!WireEdit.isOrthogonal(anchor, snapped)) {
+      this.status = '导线需水平或垂直（起点 ' + WireEdit.formatPoint(anchor) + '）';
+      this.redraw();
+      return;
+    }
+    try {
+      const index: number = editor.addWire(anchor, snapped);
+      this.recordEditAction();
+      this.wireAnchor = null;
+      this.clearSelection();
+      this.selectedWireIndex = index;
+      this.selectedWireText = '导线 #' + index + ' ' +
+        formatWireText(circuit.wires[index]);
+      this.rebuildAfterEdit('已添加导线 #' + index);
+    } catch (err) {
+      this.status = '添加导线失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private finishWireVertexDrag(): void {
+    const from: CircPoint | null = this.wireDragFrom;
+    const wireIndex: number = this.wireDragFromIndex;
+    const fromIsFrom: boolean = this.wireDragFromIsFrom;
+    const target: CircPoint = snapPointToGrid(this.toWorld(this.lastX, this.lastY), EDIT_GRID);
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    this.cancelEditDrag();
+    if (from === null || editor === null || circuit === null) {
+      this.redraw();
+      return;
+    }
+    if (WireEdit.pointEquals(from, target)) {
+      this.status = '导线端点未移动';
+      this.redraw();
+      return;
+    }
+    let sharedCount: number = 0;
+    for (let i: number = 0; i < circuit.wires.length; i++) {
+      const wire: CircWire = circuit.wires[i];
+      if (WireEdit.pointEquals(wire.from, from) || WireEdit.pointEquals(wire.to, from)) {
+        sharedCount++;
+      }
+    }
+    try {
+      let changed: boolean = false;
+      if (sharedCount <= 1 && wireIndex >= 0 && wireIndex < circuit.wires.length) {
+        changed = editor.moveWireEndpoint(wireIndex, fromIsFrom, target);
+      } else {
+        changed = editor.moveWireVertex(from, target);
+      }
+      if (changed) {
+        this.recordEditAction();
+        this.selectedWireIndex = wireIndex >= 0 && wireIndex < circuit.wires.length ?
+          wireIndex : this.selectedWireIndex;
+        this.rebuildAfterEdit('已移动导线端点至 ' + WireEdit.formatPoint(target));
+      } else {
+        this.status = '导线端点未移动';
+        this.redraw();
+      }
+    } catch (err) {
+      this.status = '移动导线端点失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private deleteSelectedWire(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null || this.selectedWireIndex < 0 ||
+      this.selectedWireIndex >= circuit.wires.length) {
+      this.status = '请先选择一条导线';
+      return;
+    }
+    const removed: number = this.selectedWireIndex;
+    try {
+      if (editor.deleteWire(removed)) {
+        this.recordEditAction();
+        this.clearWireSelection();
+        this.rebuildAfterEdit('已删除导线 #' + removed);
+      }
+    } catch (err) {
+      this.status = '删除导线失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private splitSelectedWire(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null || this.selectedWireIndex < 0 ||
+      this.selectedWireIndex >= circuit.wires.length) {
+      this.status = '请先选择一条导线';
+      return;
+    }
+    const index: number = this.selectedWireIndex;
+    const wire: CircWire = circuit.wires[index];
+    let point: CircPoint | null = this.wireSplitPoint;
+    if (point === null || !WireEdit.isStrictlyInside(wire, point)) {
+      point = midpointOfWire(wire);
+    }
+    if (point === null) {
+      this.status = '该导线太短，无法在内部添加拐点';
+      return;
+    }
+    const splitAt: CircPoint = point;
+    try {
+      if (editor.splitWire(index, splitAt)) {
+        this.recordEditAction();
+        this.wireSplitPoint = null;
+        this.selectedWireIndex = index;
+        this.rebuildAfterEdit('已在 ' + WireEdit.formatPoint(splitAt) + ' 拆分导线 #' + index);
+      }
+    } catch (err) {
+      this.status = '拆分导线失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private simplifyCollinearWires(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null) {
+      this.status = '没有可编辑的电路';
+      return;
+    }
+    try {
+      if (editor.simplifyCollinear()) {
+        this.recordEditAction();
+        this.clearWireSelection();
+        this.rebuildAfterEdit('已合并共线导线');
+      } else {
+        this.status = '没有可合并的共线导线';
+        this.redraw();
+      }
+    } catch (err) {
+      this.status = '合并导线失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private refreshWireDiagnostics(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    let issues: WireIssue[] = [];
+    if (editor !== null) {
+      try {
+        issues = editor.diagnoseWires();
+      } catch (err) {
+        issues = [];
+      }
+    }
+    this.wireIssueCount = issues.length;
+    this.wireIssueText = formatWireIssueSummary(issues);
+  }
+
+  private wireDiagnosticSuffix(): string {
+    return this.wireIssueCount > 0 ? '；' + this.wireIssueText : '';
+  }
+
+  private toggleMultiSelectMode(): void {
+    if (!this.editMode) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    this.multiSelectMode = !this.multiSelectMode;
+    this.cancelEditDrag();
+    this.status = this.multiSelectMode ?
+      '多选模式：点击组件切换选择，空白处拖拽框选' : '单选模式';
+    this.redraw();
+  }
+
+  private toggleWireToolMode(): void {
+    if (!this.editMode) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    this.wireToolMode = !this.wireToolMode;
+    this.cancelEditDrag();
+    this.wireAnchor = null;
+    this.status = this.wireToolMode ?
+      '连线工具：点击两点添加导线，拖拽端点移动，点选导线后操作' : '已退出连线工具';
     this.redraw();
   }
 
@@ -1093,14 +1579,28 @@ export struct CircDocumentPanel {
 
   private rotateSelected(): void {
     const editor: CircProjectEditor | null = this.editor;
-    if (editor === null || this.selectedIndex < 0) {
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length === 0) {
       this.status = '请先选择一个组件';
       return;
     }
     try {
-      if (editor.rotateComponent(this.selectedIndex)) {
-        this.recordEditAction();
-        this.rebuildAfterEdit('已旋转组件 #' + this.selectedIndex);
+      if (indices.length === 1) {
+        if (editor.rotateComponent(indices[0])) {
+          this.recordEditAction();
+          this.rebuildAfterEdit('已旋转组件 #' + indices[0]);
+        }
+      } else {
+        const updated: CircCircuit = rotateSelection(circuit, indices);
+        if (editor.applyCircuitEdit(updated)) {
+          this.recordEditAction();
+          this.rebuildAfterEdit('已旋转 ' + indices.length + ' 个组件');
+        }
       }
     } catch (err) {
       this.status = '旋转失败：' + CircDocumentPanel.describe(err);
@@ -1109,19 +1609,154 @@ export struct CircDocumentPanel {
 
   private deleteSelected(): void {
     const editor: CircProjectEditor | null = this.editor;
-    if (editor === null || this.selectedIndex < 0) {
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length === 0) {
       this.status = '请先选择一个组件';
       return;
     }
-    const removed: number = this.selectedIndex;
     try {
-      if (editor.deleteComponent(removed)) {
-        this.recordEditAction();
-        this.clearSelection();
-        this.rebuildAfterEdit('已删除组件 #' + removed);
+      if (indices.length === 1) {
+        const removed: number = indices[0];
+        if (editor.deleteComponent(removed)) {
+          this.recordEditAction();
+          this.clearSelection();
+          this.rebuildAfterEdit('已删除组件 #' + removed);
+        }
+      } else {
+        const updated: CircCircuit = deleteSelection(circuit, indices);
+        if (editor.applyCircuitEdit(updated)) {
+          this.recordEditAction();
+          const count: number = indices.length;
+          this.clearSelection();
+          this.rebuildAfterEdit('已删除 ' + count + ' 个组件');
+        }
       }
     } catch (err) {
       this.status = '删除失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private alignSelectionAction(mode: CircAlignMode, label: string): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length < 2) {
+      this.status = '对齐至少需要选择两个组件';
+      return;
+    }
+    try {
+      const result: CircTransformResult = alignSelection(circuit, indices, mode, EDIT_GRID);
+      if (result.movedComponents === 0) {
+        this.status = '对齐后位置没有变化';
+        this.redraw();
+        return;
+      }
+      if (editor.applyCircuitEdit(result.circuit)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已' + label + ' ' + result.movedComponents + ' 个组件');
+      }
+    } catch (err) {
+      this.status = '对齐失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private distributeSelectionAction(axis: CircDistributeAxis, label: string): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length < 3) {
+      this.status = '分布至少需要选择三个组件';
+      return;
+    }
+    try {
+      const result: CircTransformResult =
+        distributeSelection(circuit, indices, axis, EDIT_GRID);
+      if (result.movedComponents === 0) {
+        this.status = '分布后位置没有变化';
+        this.redraw();
+        return;
+      }
+      if (editor.applyCircuitEdit(result.circuit)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已' + label + ' ' + result.movedComponents + ' 个组件');
+      }
+    } catch (err) {
+      this.status = '分布失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private moveSelectionBy(dx: number, dy: number): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length === 0) {
+      this.status = '请先选择组件';
+      return;
+    }
+    try {
+      const result: CircTransformResult = moveSelection(circuit, indices, dx, dy);
+      if (result.movedComponents === 0) {
+        this.status = '位置没有变化';
+        this.redraw();
+        return;
+      }
+      if (editor.applyCircuitEdit(result.circuit)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已移动 ' + result.movedComponents + ' 个组件');
+      }
+    } catch (err) {
+      this.status = '移动失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private applyBatchFacing(facing: string): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length < 2) {
+      this.status = '批量属性至少需要选择两个组件';
+      return;
+    }
+    try {
+      const options: CircBatchEditOptions = { facing: facing };
+      const result: CircEditResult = batchEditSelection(circuit, indices, options);
+      if (result.report.changedComponents === 0) {
+        this.status = '批量朝向没有变化（跳过 ' + result.report.skippedComponents + ' 个）';
+        this.redraw();
+        return;
+      }
+      if (editor.applyCircuitEdit(result.circuit)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已批量设置 ' + result.report.changedComponents +
+          ' 个组件朝向为 ' + facing);
+      }
+    } catch (err) {
+      this.status = '批量属性失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
     }
   }
 
@@ -1243,6 +1878,7 @@ export struct CircDocumentPanel {
     }
     this.circuit = circuit;
     this.circuitNames = project.circuitNames();
+    this.refreshWireDiagnostics();
     let failureText: string = '';
     try {
       const mapping: CircuitMappingResult = mapExpandedProject(project, name);
@@ -1266,21 +1902,23 @@ export struct CircDocumentPanel {
       this.elapsedMs = timed.millis();
       const suffix: string = failureText.length > 0 ?
         '；Pin 状态未恢复：' + failureText : '';
+      const diagSuffix: string = this.wireDiagnosticSuffix();
       if (this.status.startsWith('仿真失败') || this.status.startsWith('仿真振荡') ||
         this.simText.startsWith('振荡') || this.simText === '仿真错误') {
-        this.status = this.status + '；' + message + suffix;
+        this.status = this.status + '；' + message + suffix + diagSuffix;
       } else {
-        this.status = message + suffix;
+        this.status = message + suffix + diagSuffix;
       }
     } catch (err) {
       this.timedSimulation = null;
       this.simulation = null;
       this.controller.bind(null, 1);
-      this.status = '编辑后映射失败：' + CircDocumentPanel.describe(err) + '（可撤销）';
+      this.status = '编辑后映射失败：' + CircDocumentPanel.describe(err) + '（可撤销）' +
+        this.wireDiagnosticSuffix();
       this.simText = '映射失败';
       this.outputText = 'S = -   C = -';
     }
-    this.refreshSelectionFields();
+    this.updateSelectionState();
     this.syncHistoryState();
     this.submitDraft();
     this.redraw();
@@ -1512,7 +2150,8 @@ export struct CircDocumentPanel {
       this.status = '正在导出图片，请稍候';
       return;
     }
-    if (this.exportingPdf || this.exportingSvg || this.exportingTikz || this.sharingPng) {
+    if (this.exportingPdf || this.exportingSvg || this.exportingTikz || this.exportingJpeg ||
+      this.exportingGif || this.exportingBatch || this.sharingPng) {
       this.status = '正在导出或分享，请稍候';
       return;
     }
@@ -1558,7 +2197,8 @@ export struct CircDocumentPanel {
       this.status = '正在导出 PDF，请稍候';
       return;
     }
-    if (this.exportingImage || this.exportingSvg || this.exportingTikz || this.sharingPng) {
+    if (this.exportingImage || this.exportingSvg || this.exportingTikz || this.exportingJpeg ||
+      this.exportingGif || this.exportingBatch || this.sharingPng) {
       this.status = '正在导出或分享，请稍候';
       return;
     }
@@ -1601,7 +2241,8 @@ export struct CircDocumentPanel {
       this.status = '电路为空，没有可导出的 SVG';
       return;
     }
-    if (this.exportingSvg || this.exportingImage || this.exportingPdf || this.exportingTikz) {
+    if (this.exportingSvg || this.exportingImage || this.exportingPdf || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.exportingBatch) {
       this.status = '正在导出，请稍候';
       return;
     }
@@ -1640,7 +2281,8 @@ export struct CircDocumentPanel {
       this.status = '电路为空，没有可导出的 TikZ';
       return;
     }
-    if (this.exportingTikz || this.exportingImage || this.exportingPdf || this.exportingSvg) {
+    if (this.exportingTikz || this.exportingImage || this.exportingPdf || this.exportingSvg ||
+      this.exportingJpeg || this.exportingGif || this.exportingBatch) {
       this.status = '正在导出，请稍候';
       return;
     }
@@ -1664,6 +2306,204 @@ export struct CircDocumentPanel {
   }
 
   /**
+   * Renders the whole circuit into an offscreen canvas and saves it as JPEG
+   * through the system save picker.
+   */
+  async exportJpeg(): Promise<void> {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可导出的 JPEG';
+      return;
+    }
+    if (this.exportingJpeg) {
+      this.status = '正在导出 JPEG，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingGif || this.exportingBatch || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingJpeg = true;
+    this.status = '正在导出 JPEG…';
+    try {
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircJpegExporter.saveCanvas(context, canvas.ctx,
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
+      if (uri === null) {
+        this.status = '已取消导出 JPEG';
+        return;
+      }
+      this.status = '已导出 JPEG ' + CircJpegExporter.fileName(circuit.name);
+    } catch (err) {
+      this.status = 'JPEG 导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingJpeg = false;
+    }
+  }
+
+  /**
+   * Renders the whole circuit into an offscreen canvas and saves a static
+   * single-frame GIF89a through the system save picker.
+   */
+  async exportGif(): Promise<void> {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可导出的 GIF';
+      return;
+    }
+    if (this.exportingGif) {
+      this.status = '正在导出 GIF，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingBatch || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingGif = true;
+    this.status = '正在导出 GIF…';
+    try {
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircGifExporter.saveCanvas(context, canvas.ctx,
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
+      if (uri === null) {
+        this.status = '已取消导出 GIF';
+        return;
+      }
+      this.status = '已导出 GIF ' + CircGifExporter.fileName(circuit.name);
+    } catch (err) {
+      this.status = 'GIF 导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingGif = false;
+    }
+  }
+
+  /** Lets the user pick JPEG or GIF before batch exporting all project circuits. */
+  private chooseBatchExport(): void {
+    if (this.project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    if (this.exportingBatch) {
+      this.status = '正在批量导出，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    AlertDialog.show({
+      title: '批量导出工程电路',
+      message: '将工程内全部非空电路打包为 ZIP 文件',
+      primaryButton: {
+        value: 'JPEG ZIP',
+        action: (): void => {
+          this.exportBatch(CircBatchFormat.JPEG);
+        }
+      },
+      secondaryButton: {
+        value: 'GIF ZIP',
+        action: (): void => {
+          this.exportBatch(CircBatchFormat.GIF);
+        }
+      }
+    });
+  }
+
+  /**
+   * Renders every non-empty circuit in the project, encodes JPEG or static GIF
+   * items and saves them together as a deterministic ZIP archive.
+   */
+  async exportBatch(format: CircBatchFormat): Promise<void> {
+    this.stopAuto();
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    if (this.exportingBatch) {
+      this.status = '正在批量导出，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    if (project.circuits.length === 0) {
+      this.status = '工程中没有可导出的电路';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingBatch = true;
+    this.status = '正在批量导出…';
+    try {
+      const frames: CircBatchFrame[] = [];
+      for (let i: number = 0; i < project.circuits.length; i++) {
+        const itemCircuit: CircCircuit = project.circuits[i];
+        if (itemCircuit.components.length === 0 && itemCircuit.wires.length === 0) {
+          continue;
+        }
+        const name: string = itemCircuit.name.length > 0 ? itemCircuit.name : 'circuit';
+        const canvas: ExportCanvas = this.buildExportCanvas(itemCircuit);
+        const rgba: Uint8Array = await CircGifExporter.captureFrame(canvas.ctx,
+          canvas.width, canvas.height);
+        frames.push(new CircBatchFrame(name, canvas.width, canvas.height, rgba));
+      }
+      if (frames.length === 0) {
+        this.status = '工程中没有可导出的电路';
+        return;
+      }
+      const items: CircBatchItem[] = await CircBatchExporter.encodeFrames(frames, format);
+      let baseName: string = project.mainName;
+      if (baseName.length === 0) {
+        const currentCircuit: CircCircuit | null = this.circuit;
+        baseName = currentCircuit !== null ? currentCircuit.name : project.circuits[0].name;
+      }
+      if (baseName.length === 0) {
+        baseName = 'circuits';
+      }
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircBatchExporter.saveZip(context, items, baseName);
+      if (uri === null) {
+        this.status = '已取消批量导出';
+        return;
+      }
+      this.status = '已批量导出 ' + items.length + ' 个电路：' +
+        CircBatchExporter.zipFileName(baseName);
+    } catch (err) {
+      this.status = '批量导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingBatch = false;
+    }
+  }
+
+  /**
    * Renders the whole circuit as PNG in the app cache directory and opens the
    * system share panel for that temporary file URI.
    */
@@ -1682,7 +2522,8 @@ export struct CircDocumentPanel {
       this.status = '正在分享图片，请稍候';
       return;
     }
-    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz) {
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.exportingBatch) {
       this.status = '正在导出或分享，请稍候';
       return;
     }
@@ -2039,25 +2880,129 @@ export struct CircDocumentPanel {
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
     this.drawWires(ctx, circuit);
+    if (this.editMode) {
+      this.drawWireEditHighlights(ctx, circuit);
+    }
     this.drawComponents(ctx, circuit);
-    if (this.editMode && this.selectedIndex >= 0 &&
-      this.selectedIndex < circuit.components.length) {
-      const selected: CircComponent = circuit.components[this.selectedIndex];
-      const loc: CircPoint = this.displayLoc(selected, this.selectedIndex);
-      const box: EditBox = editComponentBox(selected, loc);
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#fbbf24';
-      this.roundRect(ctx, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 6);
-      ctx.stroke();
+    if (this.editMode) {
+      this.drawEditOverlays(ctx, circuit);
     }
     ctx.restore();
   }
 
   private displayLoc(component: CircComponent, index: number): CircPoint {
-    if (this.editMode && index === this.dragIndex && this.dragLoc !== null) {
-      return this.dragLoc;
+    if (this.editMode && this.dragIndex >= 0 && this.dragLoc !== null &&
+      (index === this.dragIndex || this.selectedIndices.indexOf(index) >= 0)) {
+      return {
+        x: component.loc.x + this.dragDeltaX,
+        y: component.loc.y + this.dragDeltaY
+      };
     }
     return component.loc;
+  }
+
+  private drawOutlineRect(ctx: CanvasRenderer, x: number, y: number, w: number, h: number): void {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+    ctx.closePath();
+  }
+
+  private drawWireEditHighlights(ctx: CanvasRenderer, circuit: CircCircuit): void {
+    const wires: CircWire[] = circuit.wires;
+    if (this.wireToolMode) {
+      ctx.fillStyle = '#94a3b8';
+      for (let i: number = 0; i < wires.length; i++) {
+        const wire: CircWire = wires[i];
+        ctx.beginPath();
+        ctx.arc(wire.from.x, wire.from.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(wire.to.x, wire.to.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (this.selectedWireIndex >= 0 && this.selectedWireIndex < wires.length) {
+      const selected: CircWire = wires[this.selectedWireIndex];
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(selected.from.x, selected.from.y);
+      ctx.lineTo(selected.to.x, selected.to.y);
+      ctx.stroke();
+      if (this.wireToolMode) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(selected.from.x, selected.from.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(selected.to.x, selected.to.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (this.wireSplitPoint !== null) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(this.wireSplitPoint.x, this.wireSplitPoint.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (this.wireAnchor !== null) {
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(this.wireAnchor.x, this.wireAnchor.y, 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(this.wireAnchor.x, this.wireAnchor.y, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawEditOverlays(ctx: CanvasRenderer, circuit: CircCircuit): void {
+    const indices: number[] = sanitizeSelection(circuit.components.length, this.selectedIndices);
+    if (indices.length > 1) {
+      let minX: number = Number.MAX_VALUE;
+      let minY: number = Number.MAX_VALUE;
+      let maxX: number = -Number.MAX_VALUE;
+      let maxY: number = -Number.MAX_VALUE;
+      for (let i: number = 0; i < indices.length; i++) {
+        const component: CircComponent = circuit.components[indices[i]];
+        const loc: CircPoint = this.displayLoc(component, indices[i]);
+        minX = Math.min(minX, loc.x);
+        maxX = Math.max(maxX, loc.x);
+        minY = Math.min(minY, loc.y);
+        maxY = Math.max(maxY, loc.y);
+      }
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      this.drawOutlineRect(ctx, minX - 50, minY - 50,
+        Math.max(100, maxX - minX + 100), Math.max(100, maxY - minY + 100));
+      ctx.stroke();
+    }
+    for (let i: number = 0; i < indices.length; i++) {
+      const component: CircComponent = circuit.components[indices[i]];
+      const loc: CircPoint = this.displayLoc(component, indices[i]);
+      const box: EditBox = editComponentBox(component, loc);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = indices.length === 1 ? '#fbbf24' : '#fde68a';
+      this.roundRect(ctx, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 6);
+      ctx.stroke();
+    }
+    if (this.marqueeActive) {
+      const rect: WorldRect = rectFromPoints(this.marqueeStart, this.marqueeEnd);
+      const width: number = rect.maxX - rect.minX;
+      const height: number = rect.maxY - rect.minY;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      this.drawOutlineRect(ctx, rect.minX, rect.minY, width, height);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   private applyProject(project: CircProject, circuitName: string, okMessage: string,
@@ -2065,6 +3010,11 @@ export struct CircDocumentPanel {
     this.stopAuto();
     this.controller.bind(null, 1);
     this.cancelEditDrag();
+    this.multiSelectMode = false;
+    this.wireToolMode = false;
+    this.wireAnchor = null;
+    this.wireIssueText = '导线诊断：-';
+    this.wireIssueCount = 0;
     this.clearSelection();
     this.editMode = false;
     this.catalogOpen = false;
@@ -2100,6 +3050,7 @@ export struct CircDocumentPanel {
       if (this.circuit === null) {
         this.circuit = project.mainCircuit();
       }
+      this.refreshWireDiagnostics();
       this.mapping = mapping;
       this.simulator = simulator;
       this.timedSimulation = new TimedSimulation(mapping, simOptions);
@@ -2243,6 +3194,10 @@ export struct CircDocumentPanel {
         if (this.moved) {
           if (this.editMode && this.dragIndex >= 0) {
             this.updateEditDrag(tx, ty);
+          } else if (this.editMode && this.marqueeActive) {
+            this.updateMarquee(tx, ty);
+          } else if (this.editMode && this.wireDragFrom !== null) {
+            this.redraw();
           } else {
             this.panX += tx - this.lastX;
             this.panY += ty - this.lastY;
@@ -2273,8 +3228,12 @@ export struct CircDocumentPanel {
         return;
       }
       if (this.moved) {
-        if (this.editMode && this.dragIndex >= 0) {
+        if (this.editMode && this.wireDragFrom !== null) {
+          this.finishWireVertexDrag();
+        } else if (this.editMode && this.dragIndex >= 0) {
           this.finishEditDrag();
+        } else if (this.editMode && this.marqueeActive) {
+          this.finishMarquee();
         }
         this.moved = false;
         return;
@@ -2984,8 +3943,87 @@ export struct CircDocumentPanel {
                 this.deleteSelected();
               }
             })
+          } else if (this.selectedIndices.length > 1) {
+            Column({ space: 6 }) {
+              Row({ space: 6 }) {
+                Text(this.selectionSummaryText)
+                  .fontSize(12)
+                  .fontWeight(600)
+                  .fontColor('#e2e8f0')
+                  .layoutWeight(1)
+                Text('批量朝向')
+                  .fontSize(11)
+                  .fontColor('#8fa2ba')
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              Row({ space: 6 }) {
+                CircEditChip({
+                  label: '东',
+                  onTap: (): void => {
+                    this.applyBatchFacing('east');
+                  }
+                })
+                CircEditChip({
+                  label: '南',
+                  onTap: (): void => {
+                    this.applyBatchFacing('south');
+                  }
+                })
+                CircEditChip({
+                  label: '西',
+                  onTap: (): void => {
+                    this.applyBatchFacing('west');
+                  }
+                })
+                CircEditChip({
+                  label: '北',
+                  onTap: (): void => {
+                    this.applyBatchFacing('north');
+                  }
+                })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          } else if (this.selectedWireIndex >= 0) {
+            Column({ space: 6 }) {
+              Text(this.selectedWireText)
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor('#e2e8f0')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Row({ space: 6 }) {
+                CircEditChip({
+                  label: '删除导线',
+                  danger: true,
+                  onTap: (): void => {
+                    this.deleteSelectedWire();
+                  }
+                })
+                CircEditChip({
+                  label: '拆分/加拐点',
+                  onTap: (): void => {
+                    this.splitSelectedWire();
+                  }
+                })
+                CircEditChip({
+                  label: '诊断',
+                  onTap: (): void => {
+                    this.refreshWireDiagnostics();
+                    this.redraw();
+                  }
+                })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           } else {
-            Text('编辑模式：点选组件可拖动/旋转/编辑属性，点“目录”放置新器件')
+            Text('编辑模式：点选组件可拖动/旋转/属性，点选导线可编辑；“多选”支持框选与对齐')
               .fontSize(12)
               .fontColor('#8fa2ba')
               .width('100%')
@@ -3000,6 +4038,112 @@ export struct CircDocumentPanel {
       }
 
       if (this.editMode) {
+        Row({ space: 8 }) {
+          Text(this.wireIssueText)
+            .fontSize(11)
+            .fontColor(this.wireIssueCount > 0 ? '#f87171' : '#4ade80')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (this.selectionSummaryText.length > 0) {
+            Text(this.selectionSummaryText)
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .maxLines(1)
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 4, bottom: 2 })
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.refreshWireDiagnostics();
+          this.redraw();
+        })
+
+        if (this.selectedIndices.length > 0) {
+          Scroll() {
+            Row({ space: 6 }) {
+              CircEditChip({
+                label: '左对齐',
+                onTap: (): void => {
+                  this.alignSelectionAction(CircAlignMode.LEFT, '左对齐');
+                }
+              })
+              CircEditChip({
+                label: '右对齐',
+                onTap: (): void => {
+                  this.alignSelectionAction(CircAlignMode.RIGHT, '右对齐');
+                }
+              })
+              CircEditChip({
+                label: '顶对齐',
+                onTap: (): void => {
+                  this.alignSelectionAction(CircAlignMode.TOP, '顶对齐');
+                }
+              })
+              CircEditChip({
+                label: '底对齐',
+                onTap: (): void => {
+                  this.alignSelectionAction(CircAlignMode.BOTTOM, '底对齐');
+                }
+              })
+              CircEditChip({
+                label: '水平居中',
+                onTap: (): void => {
+                  this.alignSelectionAction(CircAlignMode.CENTER_H, '水平居中');
+                }
+              })
+              CircEditChip({
+                label: '垂直居中',
+                onTap: (): void => {
+                  this.alignSelectionAction(CircAlignMode.CENTER_V, '垂直居中');
+                }
+              })
+              CircEditChip({
+                label: '水平分布',
+                onTap: (): void => {
+                  this.distributeSelectionAction(CircDistributeAxis.HORIZONTAL, '水平分布');
+                }
+              })
+              CircEditChip({
+                label: '垂直分布',
+                onTap: (): void => {
+                  this.distributeSelectionAction(CircDistributeAxis.VERTICAL, '垂直分布');
+                }
+              })
+              CircEditChip({
+                label: '←',
+                onTap: (): void => {
+                  this.moveSelectionBy(-EDIT_GRID, 0);
+                }
+              })
+              CircEditChip({
+                label: '→',
+                onTap: (): void => {
+                  this.moveSelectionBy(EDIT_GRID, 0);
+                }
+              })
+              CircEditChip({
+                label: '↑',
+                onTap: (): void => {
+                  this.moveSelectionBy(0, -EDIT_GRID);
+                }
+              })
+              CircEditChip({
+                label: '↓',
+                onTap: (): void => {
+                  this.moveSelectionBy(0, EDIT_GRID);
+                }
+              })
+            }
+            .padding({ left: 13, right: 13 })
+          }
+          .width('100%')
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .padding({ top: 2, bottom: 2 })
+        }
+
         Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
           CircActionButton({
             label: '撤销',
@@ -3021,6 +4165,20 @@ export struct CircDocumentPanel {
             }
           })
           CircActionButton({
+            label: '多选',
+            highlighted: this.multiSelectMode,
+            onTap: (): void => {
+              this.toggleMultiSelectMode();
+            }
+          })
+          CircActionButton({
+            label: '连线',
+            highlighted: this.wireToolMode,
+            onTap: (): void => {
+              this.toggleWireToolMode();
+            }
+          })
+          CircActionButton({
             label: '旋转',
             onTap: (): void => {
               this.rotateSelected();
@@ -3030,6 +4188,12 @@ export struct CircDocumentPanel {
             label: '删除',
             onTap: (): void => {
               this.deleteSelected();
+            }
+          })
+          CircActionButton({
+            label: '合并线',
+            onTap: (): void => {
+              this.simplifyCollinearWires();
             }
           })
         }
@@ -3218,6 +4382,24 @@ export struct CircDocumentPanel {
           label: 'TikZ',
           onTap: (): void => {
             this.exportTikz();
+          }
+        })
+        CircActionButton({
+          label: 'JPEG',
+          onTap: (): void => {
+            this.exportJpeg();
+          }
+        })
+        CircActionButton({
+          label: 'GIF',
+          onTap: (): void => {
+            this.exportGif();
+          }
+        })
+        CircActionButton({
+          label: '批量',
+          onTap: (): void => {
+            this.chooseBatchExport();
           }
         })
         CircActionButton({

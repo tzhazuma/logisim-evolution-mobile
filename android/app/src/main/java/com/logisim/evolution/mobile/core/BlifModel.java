@@ -8,43 +8,47 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
- * Parser, generator and four-state evaluator for the standard combinational BLIF subset.
+ * Parser, generator and four-state evaluator for BLIF.
  *
  * <p>Supported syntax: {@code .model}, {@code .inputs}, {@code .outputs}, {@code .names} with
  * {@code 0}/{@code 1}/{@code -} input cubes and {@code 0}/{@code 1}/{@code X} outputs (an omitted
- * output field means 1), {@code .end}, {@code #} comments anywhere on a line, and backslash line
- * continuations. Each {@code .names} node has exactly one output; multi-output functions use
- * multiple {@code .names} nodes.
+ * output field means 1), {@code .latch}, {@code .subckt}, {@code .end}, {@code #} comments
+ * anywhere on a line, and backslash line continuations. Unknown dot directives are preserved in
+ * order and emitted by {@link #toBlif()}. Each {@code .names} node has exactly one output;
+ * multi-output functions use multiple {@code .names} nodes.
  *
  * <p>Four-state evaluation follows Logisim signal semantics: missing inputs and undriven
  * intermediate nets are UNKNOWN, uncovered outputs default to FALSE, explicit {@code X} rows
  * output UNKNOWN, and ERROR propagates with definite mismatch dominating error and a definite 1
  * dominating error at the cover output.
  *
- * <p>Sequential and hierarchical BLIF ({@code .latch}, {@code .subckt}, {@code .gate},
- * {@code .conn}, blackboxes and other commands) is deliberately rejected with an explicit parse
- * error instead of being ignored or approximated.
+ * <p>Sequential elements are {@code .latch <input> <output> <type> <control> [<init>]} with
+ * types {@code re} (rising edge), {@code fe} (falling edge), {@code ah} (active high level),
+ * {@code al} (active low level), {@code as} (asynchronous, transparent to input), {@code high}
+ * and {@code low} (constant devices). Hierarchical instantiations are
+ * {@code .subckt <model> <formal>=<actual>...} and are resolved/flattened through a
+ * {@link ModelResolver}, a model map, or {@link #flatten()}.
  */
 public final class BlifModel {
 
     public static final int MAX_CONTENT_CHARS = 1_000_000;
 
+    public static final List<String> LATCH_TYPES = List.of(
+            "re", "fe", "ah", "al", "as", "high", "low");
+
     public static final List<String> LIMITATIONS = List.of(
-            "BLIF: only the standard combinational subset "
-                    + "(.model/.inputs/.outputs/.names/.end) is evaluated",
-            "BLIF: .latch and other sequential elements are not supported and are rejected",
-            "BLIF: .subckt/.gate/.conn, blackboxes and hierarchical models are not supported "
-                    + "and are rejected",
+            "BLIF: supported commands are .model/.inputs/.outputs/.names/.latch/.subckt/.end; "
+                    + "unknown dot directives and comments are preserved",
+            "BLIF: .latch types are re, fe, ah, al, as, high and low; edge latches evolve only "
+                    + "when step() sees a definite control transition",
+            "BLIF: .subckt instances reference other parsed BlifModel values and must be "
+                    + "resolved with flatten(Map/ModelResolver) before evaluation",
             "BLIF: a .names node has one output; use multiple .names nodes for multiple outputs; "
                     + "missing inputs and undriven intermediate nets are UNKNOWN, "
                     + "uncovered outputs default to 0, and explicit X rows output UNKNOWN");
-
-    private static final Set<String> UNSUPPORTED_HIERARCHICAL = Set.of(
-            ".subckt", ".gate", ".conn", ".blackbox");
-    private static final Set<String> UNSUPPORTED_SEQUENTIAL = Set.of(
-            ".latch", ".mlatch", ".ff", ".dff", ".dffsr", ".dlatch");
 
     /** One implicant row of a {@code .names} cover. */
     public static final class Cube {
@@ -167,21 +171,223 @@ public final class BlifModel {
         }
     }
 
+    /** One {@code .latch <input> <output> <type> <control> [<init>]} element. */
+    public static final class Latch {
+        private final String input;
+        private final String output;
+        private final String type;
+        private final String control;
+        private final char init;
+        private final boolean hasControl;
+        private final boolean hasInit;
+        private final int line;
+
+        Latch(String input, String output, String type, String control, char init,
+                boolean hasControl, boolean hasInit, int line) {
+            this.input = input;
+            this.output = output;
+            this.type = type;
+            this.control = control == null ? "" : control;
+            this.init = init;
+            this.hasControl = hasControl;
+            this.hasInit = hasInit;
+            this.line = line;
+        }
+
+        public String input() {
+            return input;
+        }
+
+        public String output() {
+            return output;
+        }
+
+        public String type() {
+            return type;
+        }
+
+        public String control() {
+            return control;
+        }
+
+        public char init() {
+            return init;
+        }
+
+        public boolean hasControl() {
+            return hasControl;
+        }
+
+        public boolean hasInit() {
+            return hasInit;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        /** Initial value for the latch output: 0 -> FALSE, 1 -> TRUE, 2/3 -> UNKNOWN. */
+        public Value.Signal initialSignal() {
+            if (init == '0') {
+                return Value.Signal.FALSE;
+            }
+            if (init == '1') {
+                return Value.Signal.TRUE;
+            }
+            return Value.Signal.UNKNOWN;
+        }
+
+        public boolean isConstant() {
+            return "high".equals(type) || "low".equals(type);
+        }
+
+        @Override
+        public String toString() {
+            return ".latch " + input + " " + output + " " + type
+                    + (hasControl ? " " + control : "")
+                    + (hasInit ? " " + init : "");
+        }
+    }
+
+    /** One {@code .subckt <model> <formal>=<actual>...} instantiation. */
+    public static final class Subcircuit {
+        private final String modelName;
+        private final List<String> formals;
+        private final List<String> actuals;
+        private final Map<String, String> bindings;
+        private final int line;
+
+        Subcircuit(String modelName, List<String> formals, List<String> actuals, int line) {
+            this.modelName = modelName;
+            this.formals = List.copyOf(formals);
+            this.actuals = List.copyOf(actuals);
+            final var map = new LinkedHashMap<String, String>();
+            for (var i = 0; i < formals.size(); i++) {
+                map.put(formals.get(i), actuals.get(i));
+            }
+            this.bindings = Collections.unmodifiableMap(map);
+            this.line = line;
+        }
+
+        public String modelName() {
+            return modelName;
+        }
+
+        public List<String> formals() {
+            return formals;
+        }
+
+        public List<String> actuals() {
+            return actuals;
+        }
+
+        /** Formal-to-actual mapping in declaration order. */
+        public Map<String, String> bindings() {
+            return bindings;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public String toString() {
+            final var out = new StringBuilder(".subckt ").append(modelName);
+            for (var i = 0; i < formals.size(); i++) {
+                out.append(' ').append(formals.get(i)).append('=').append(actuals.get(i));
+            }
+            return out.toString();
+        }
+    }
+
+    /** An unrecognized dot directive preserved verbatim for round-tripping. */
+    public static final class UnknownDirective {
+        private final String text;
+        private final int line;
+
+        UnknownDirective(String text, int line) {
+            this.text = text;
+            this.line = line;
+        }
+
+        public String text() {
+            return text;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    /** Callback used by {@link #flatten(ModelResolver)} to look up referenced models. */
+    @FunctionalInterface
+    public interface ModelResolver {
+        BlifModel resolveModel(String modelName);
+    }
+
+    /** Mutable latch state snapshot used by {@link #step}. */
+    public static final class SequentialState {
+        private Map<String, Value.Signal> latchValues;
+        private Map<String, Value.Signal> previousControls;
+
+        SequentialState(Map<String, Value.Signal> latchValues,
+                Map<String, Value.Signal> previousControls) {
+            this.latchValues = new LinkedHashMap<>(latchValues);
+            this.previousControls = new LinkedHashMap<>(previousControls);
+        }
+
+        public Map<String, Value.Signal> latchValues() {
+            return Collections.unmodifiableMap(latchValues);
+        }
+
+        public Value.Signal latchValue(String output) {
+            return latchValues.getOrDefault(output, Value.Signal.UNKNOWN);
+        }
+
+        public Value.Signal previousControl(String output) {
+            return previousControls.getOrDefault(output, Value.Signal.UNKNOWN);
+        }
+
+        public SequentialState copy() {
+            return new SequentialState(latchValues, previousControls);
+        }
+    }
+
     private final String modelName;
     private final List<String> inputNames;
     private final List<String> outputNames;
     private final List<String> nodeOrder;
     private final List<Node> nodes;
+    private final List<Latch> latches;
+    private final List<Subcircuit> subcircuits;
+    private final List<UnknownDirective> unknownDirectives;
+    private final List<String> comments;
     private final String parseError;
 
     private BlifModel(String modelName, List<String> inputNames, List<String> outputNames,
-            List<String> nodeOrder, List<Node> nodes, String parseError) {
+            List<String> nodeOrder, List<Node> nodes, List<Latch> latches,
+            List<Subcircuit> subcircuits, List<UnknownDirective> unknownDirectives,
+            List<String> comments, String parseError) {
         this.modelName = modelName == null ? "" : modelName;
         this.inputNames = List.copyOf(inputNames);
         this.outputNames = List.copyOf(outputNames);
         this.nodeOrder = List.copyOf(nodeOrder);
         this.nodes = List.copyOf(nodes);
+        this.latches = List.copyOf(latches);
+        this.subcircuits = List.copyOf(subcircuits);
+        this.unknownDirectives = List.copyOf(unknownDirectives);
+        this.comments = List.copyOf(comments);
         this.parseError = parseError;
+    }
+
+    private static BlifModel invalid(String message) {
+        return new BlifModel("", List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), message);
     }
 
     /**
@@ -191,8 +397,7 @@ public final class BlifModel {
         try {
             return parseInternal(source);
         } catch (IllegalArgumentException exception) {
-            return new BlifModel("", List.of(), List.of(), List.of(), List.of(),
-                    exception.getMessage());
+            return invalid(exception.getMessage());
         }
     }
 
@@ -225,6 +430,34 @@ public final class BlifModel {
         return nodes;
     }
 
+    public List<Latch> latches() {
+        return latches;
+    }
+
+    public List<Subcircuit> subcircuits() {
+        return subcircuits;
+    }
+
+    public List<UnknownDirective> unknownDirectives() {
+        return unknownDirectives;
+    }
+
+    public List<String> comments() {
+        return comments;
+    }
+
+    public boolean hasLatches() {
+        return !latches.isEmpty();
+    }
+
+    public boolean hasSubcircuits() {
+        return !subcircuits.isEmpty();
+    }
+
+    public boolean sequential() {
+        return !latches.isEmpty();
+    }
+
     public String parseError() {
         return parseError;
     }
@@ -245,18 +478,179 @@ public final class BlifModel {
             names.add(node.output);
             names.addAll(node.inputs);
         }
+        for (final var latch : latches) {
+            names.add(latch.input);
+            names.add(latch.output);
+            if (latch.hasControl && !"NIL".equalsIgnoreCase(latch.control)) {
+                names.add(latch.control);
+            }
+        }
+        for (final var sub : subcircuits) {
+            names.addAll(sub.actuals);
+        }
         return Collections.unmodifiableSet(names);
     }
 
     /**
      * Evaluates all signals of a valid model from input signal values. Missing input values and
      * undriven intermediate nets are UNKNOWN; uncovered outputs default to FALSE (logic 0).
+     *
+     * <p>For sequential models the latch outputs default to their initial values unless the
+     * input map explicitly supplies a value for the latch output net. Use
+     * {@link #evaluateSignals(Map, SequentialState)} and {@link #step} for stateful simulation.
      */
     public Map<String, Value.Signal> evaluateSignals(Map<String, Value.Signal> inputValues) {
+        if (!subcircuits.isEmpty()) {
+            throw new IllegalStateException("model '" + modelName
+                    + "' has unresolved .subckt references; flatten it before evaluation");
+        }
+        final var latchState = new LinkedHashMap<String, Value.Signal>();
+        for (final var latch : latches) {
+            Value.Signal supplied = null;
+            if (inputValues != null && inputValues.containsKey(latch.output)) {
+                supplied = inputValues.get(latch.output);
+            }
+            latchState.put(latch.output, supplied == null
+                    ? effectiveInitial(latch) : supplied);
+        }
+        return evaluateInternal(inputValues, latchState);
+    }
+
+    /** Evaluates combinational signals using latch outputs from the given state snapshot. */
+    public Map<String, Value.Signal> evaluateSignals(Map<String, Value.Signal> inputValues,
+            SequentialState state) {
+        if (!subcircuits.isEmpty()) {
+            throw new IllegalStateException("model '" + modelName
+                    + "' has unresolved .subckt references; flatten it before evaluation");
+        }
+        if (state == null) {
+            return evaluateSignals(inputValues);
+        }
+        final var latchState = new LinkedHashMap<String, Value.Signal>();
+        for (final var latch : latches) {
+            if (latch.isConstant()) {
+                latchState.put(latch.output, constantValue(latch));
+            } else {
+                latchState.put(latch.output,
+                        state.latchValues.getOrDefault(latch.output, latch.initialSignal()));
+            }
+        }
+        return evaluateInternal(inputValues, latchState);
+    }
+
+    /** Returns the initial latch state snapshot (all latch outputs at their init values). */
+    public SequentialState initialState() {
+        final var values = new LinkedHashMap<String, Value.Signal>();
+        final var controls = new LinkedHashMap<String, Value.Signal>();
+        for (final var latch : latches) {
+            values.put(latch.output, effectiveInitial(latch));
+            controls.put(latch.output, Value.Signal.UNKNOWN);
+        }
+        return new SequentialState(values, controls);
+    }
+
+    /**
+     * Advances the sequential model by one simulation step. Combinational logic is evaluated
+     * with the current latch state to obtain latch inputs/controls, each latch next state is
+     * computed according to its type, the state snapshot is updated in place, and the returned
+     * map is the combinational evaluation using the new latch state. A null clock is UNKNOWN.
+     */
+    public Map<String, Value.Signal> step(Map<String, Value.Signal> inputValues,
+            SequentialState state, Value.Signal clock) {
+        if (!subcircuits.isEmpty()) {
+            throw new IllegalStateException("model '" + modelName
+                    + "' has unresolved .subckt references; flatten it before evaluation");
+        }
+        if (state == null) {
+            throw new IllegalArgumentException("state must not be null");
+        }
+        final var currentLatches = new LinkedHashMap<String, Value.Signal>();
+        for (final var latch : latches) {
+            if (latch.isConstant()) {
+                currentLatches.put(latch.output, constantValue(latch));
+            } else {
+                currentLatches.put(latch.output,
+                        state.latchValues.getOrDefault(latch.output, latch.initialSignal()));
+            }
+        }
+        final var env = evaluateInternal(inputValues, currentLatches);
+        final var nextLatches = new LinkedHashMap<String, Value.Signal>();
+        final var nextControls = new LinkedHashMap<String, Value.Signal>();
+        for (final var latch : latches) {
+            final var data = env.getOrDefault(latch.input, Value.Signal.UNKNOWN);
+            final Value.Signal control = resolveControl(latch, env, clock);
+            final var oldQ = currentLatches.getOrDefault(latch.output, latch.initialSignal());
+            final Value.Signal previous = state.previousControls.getOrDefault(
+                    latch.output, Value.Signal.UNKNOWN);
+            final Value.Signal next = nextLatchValue(latch, data, control, previous, oldQ);
+            nextLatches.put(latch.output, next);
+            nextControls.put(latch.output, control);
+        }
+        state.latchValues = nextLatches;
+        state.previousControls = nextControls;
+        return evaluateInternal(inputValues, state.latchValues);
+    }
+
+    /** Alias of {@link #step(Map, SequentialState, Value.Signal)} with a boolean clock. */
+    public Map<String, Value.Signal> step(Map<String, Value.Signal> inputValues,
+            SequentialState state, boolean clockHigh) {
+        return step(inputValues, state,
+                clockHigh ? Value.Signal.TRUE : Value.Signal.FALSE);
+    }
+
+    private static Value.Signal resolveControl(Latch latch, Map<String, Value.Signal> env,
+            Value.Signal clock) {
+        if (latch.hasControl && !"NIL".equalsIgnoreCase(latch.control)) {
+            return env.getOrDefault(latch.control, Value.Signal.UNKNOWN);
+        }
+        return clock == null ? Value.Signal.UNKNOWN : clock;
+    }
+
+    private static Value.Signal nextLatchValue(Latch latch, Value.Signal data,
+            Value.Signal control, Value.Signal previous, Value.Signal oldQ) {
+        switch (latch.type) {
+            case "high":
+                return Value.Signal.TRUE;
+            case "low":
+                return Value.Signal.FALSE;
+            case "as":
+                return data;
+            case "ah":
+                return control == Value.Signal.TRUE ? data : oldQ;
+            case "al":
+                return control == Value.Signal.FALSE ? data : oldQ;
+            case "re":
+                return previous == Value.Signal.FALSE && control == Value.Signal.TRUE
+                        ? data : oldQ;
+            case "fe":
+                return previous == Value.Signal.TRUE && control == Value.Signal.FALSE
+                        ? data : oldQ;
+            default:
+                return oldQ;
+        }
+    }
+
+    private static Value.Signal constantValue(Latch latch) {
+        return "high".equals(latch.type) ? Value.Signal.TRUE : Value.Signal.FALSE;
+    }
+
+    private static Value.Signal effectiveInitial(Latch latch) {
+        if (latch.isConstant()) {
+            return constantValue(latch);
+        }
+        return latch.initialSignal();
+    }
+
+    private Map<String, Value.Signal> evaluateInternal(Map<String, Value.Signal> inputValues,
+            Map<String, Value.Signal> latchState) {
         final var env = new LinkedHashMap<String, Value.Signal>();
         for (final var input : inputNames) {
             final Value.Signal supplied = inputValues == null ? null : inputValues.get(input);
             env.put(input, supplied == null ? Value.Signal.UNKNOWN : supplied);
+        }
+        for (final var latch : latches) {
+            env.put(latch.output, latchState.getOrDefault(latch.output,
+                    effectiveInitial(latch)));
         }
         for (final var node : nodes) {
             env.put(node.output, Value.Signal.UNKNOWN);
@@ -282,6 +676,134 @@ public final class BlifModel {
         return env;
     }
 
+    /**
+     * Resolves and flattens this model when it has no {@code .subckt} references. Models with
+     * subcircuits require {@link #flatten(Map)} or {@link #flatten(ModelResolver)}.
+     */
+    public BlifModel flatten() {
+        if (parseError != null) {
+            throw new IllegalStateException("cannot flatten invalid model: " + parseError);
+        }
+        if (subcircuits.isEmpty()) {
+            return this;
+        }
+        throw new IllegalArgumentException("model '" + modelName
+                + "' contains .subckt references; use flatten(Map) or flatten(ModelResolver)");
+    }
+
+    /** Flattens all {@code .subckt} instances using models looked up by model name. */
+    public BlifModel flatten(Map<String, BlifModel> models) {
+        if (models == null) {
+            throw new IllegalArgumentException("models must not be null");
+        }
+        return flatten(modelName -> models.get(modelName));
+    }
+
+    /** Flattens all {@code .subckt} instances using the callback resolver. */
+    public BlifModel flatten(ModelResolver resolver) {
+        if (parseError != null) {
+            throw new IllegalStateException("cannot flatten invalid model: " + parseError);
+        }
+        if (subcircuits.isEmpty()) {
+            return this;
+        }
+        if (resolver == null) {
+            throw new IllegalArgumentException("resolver must not be null");
+        }
+        final var ctx = new FlattenContext(resolver);
+        ctx.stack.add(modelName);
+        expandInto(ctx, this, UnaryOperator.identity(), "");
+        final var order = new ArrayList<String>();
+        for (final var node : ctx.nodes) {
+            order.add(node.output);
+        }
+        return new BlifModel(modelName, inputNames, outputNames, order, ctx.nodes,
+                ctx.latches, List.of(), unknownDirectives, comments, null);
+    }
+
+    private static final class FlattenContext {
+        final ModelResolver resolver;
+        final List<Node> nodes = new ArrayList<>();
+        final List<Latch> latches = new ArrayList<>();
+        final Set<String> driven = new LinkedHashSet<>();
+        final Set<String> stack = new LinkedHashSet<>();
+
+        FlattenContext(ModelResolver resolver) {
+            this.resolver = resolver;
+        }
+    }
+
+    private static String renameNet(String net, UnaryOperator<String> rename) {
+        return rename.apply(net);
+    }
+
+    private static void expandInto(FlattenContext ctx, BlifModel source,
+            UnaryOperator<String> rename, String prefix) {
+        for (final var node : source.nodes) {
+            final var out = renameNet(node.output, rename);
+            if (!ctx.driven.add(out)) {
+                throw new IllegalArgumentException("flatten: duplicate driver for signal '"
+                        + out + "'");
+            }
+            final var inputs = new ArrayList<String>();
+            for (final var in : node.inputs) {
+                inputs.add(renameNet(in, rename));
+            }
+            ctx.nodes.add(new Node(out, inputs, node.cubes));
+        }
+        for (final var latch : source.latches) {
+            final var out = renameNet(latch.output, rename);
+            if (!ctx.driven.add(out)) {
+                throw new IllegalArgumentException("flatten: duplicate driver for signal '"
+                        + out + "'");
+            }
+            final var in = renameNet(latch.input, rename);
+            final var control = latch.hasControl && !"NIL".equalsIgnoreCase(latch.control)
+                    ? renameNet(latch.control, rename) : latch.control;
+            ctx.latches.add(new Latch(in, out, latch.type, control, latch.init,
+                    latch.hasControl, latch.hasInit, latch.line));
+        }
+        for (var index = 0; index < source.subcircuits.size(); index++) {
+            final var sub = source.subcircuits.get(index);
+            final var child = ctx.resolver.resolveModel(sub.modelName);
+            if (child == null) {
+                throw new IllegalArgumentException("unresolved .subckt model '"
+                        + sub.modelName + "'");
+            }
+            if (child.parseError != null) {
+                throw new IllegalArgumentException("invalid .subckt model '" + sub.modelName
+                        + "': " + child.parseError);
+            }
+            if (!ctx.stack.add(child.modelName)) {
+                throw new IllegalArgumentException("cyclic .subckt reference involving model '"
+                        + child.modelName + "'");
+            }
+            final var childPorts = new LinkedHashSet<String>();
+            childPorts.addAll(child.inputNames);
+            childPorts.addAll(child.outputNames);
+            final var childBindings = new LinkedHashMap<String, String>();
+            for (var b = 0; b < sub.formals.size(); b++) {
+                final var formal = sub.formals.get(b);
+                if (!childPorts.contains(formal)) {
+                    throw new IllegalArgumentException("unknown formal '" + formal
+                            + "' in .subckt instance of model '" + sub.modelName + "'");
+                }
+                childBindings.put(formal,
+                        renameNet(sub.actuals.get(b), rename));
+            }
+            final var childPrefix = prefix + sub.modelName + "$" + index + "/";
+            final UnaryOperator<String> childRename = name -> {
+                final var bound = childBindings.get(name);
+                if (bound != null) {
+                    return bound;
+                }
+                return childPrefix + name;
+            };
+            expandInto(ctx, child, childRename, childPrefix);
+            ctx.stack.remove(child.modelName);
+        }
+    }
+
     /** Returns a deterministic, readable BLIF representation of this model. */
     public String toBlif() {
         if (parseError != null) {
@@ -289,6 +811,9 @@ public final class BlifModel {
                     + parseError);
         }
         final var out = new StringBuilder();
+        for (final var comment : comments) {
+            out.append(comment).append('\n');
+        }
         out.append(".model ").append(modelName).append('\n');
         out.append(".inputs");
         for (final var input : inputNames) {
@@ -322,8 +847,61 @@ public final class BlifModel {
         if (!sorted.isEmpty()) {
             out.append('\n');
         }
+        final var sortedLatches = new ArrayList<Latch>(latches);
+        sortedLatches.sort(Comparator.comparing(Latch::output)
+                .thenComparing(Latch::type)
+                .thenComparing(Latch::input)
+                .thenComparing(Latch::control));
+        for (final var latch : sortedLatches) {
+            out.append(".latch ").append(latch.input).append(' ').append(latch.output)
+                    .append(' ').append(latch.type);
+            if (latch.hasControl) {
+                out.append(' ').append(latch.control);
+            } else if (latch.hasInit) {
+                out.append(" NIL");
+            }
+            if (latch.hasInit) {
+                out.append(' ').append(latch.init);
+            }
+            out.append('\n');
+        }
+        if (!sortedLatches.isEmpty()) {
+            out.append('\n');
+        }
+        final var sortedSubckts = new ArrayList<Subcircuit>(subcircuits);
+        sortedSubckts.sort(Comparator.comparing(BlifModel::subcktSortKey));
+        for (final var sub : sortedSubckts) {
+            out.append(".subckt ").append(sub.modelName);
+            final var pairs = new ArrayList<String>();
+            for (var i = 0; i < sub.formals.size(); i++) {
+                pairs.add(sub.formals.get(i) + "=" + sub.actuals.get(i));
+            }
+            pairs.sort(Comparator.naturalOrder());
+            for (final var pair : pairs) {
+                out.append(' ').append(pair);
+            }
+            out.append('\n');
+        }
+        if (!sortedSubckts.isEmpty()) {
+            out.append('\n');
+        }
+        for (final var directive : unknownDirectives) {
+            out.append(directive.text).append('\n');
+        }
+        if (!unknownDirectives.isEmpty()) {
+            out.append('\n');
+        }
         out.append(".end\n");
         return out.toString();
+    }
+
+    private static String subcktSortKey(Subcircuit sub) {
+        final var pairs = new ArrayList<String>();
+        for (var i = 0; i < sub.formals.size(); i++) {
+            pairs.add(sub.formals.get(i) + "=" + sub.actuals.get(i));
+        }
+        pairs.sort(Comparator.naturalOrder());
+        return sub.modelName + " " + String.join(" ", pairs);
     }
 
     /** Alias of {@link #toBlif()}. */
@@ -366,7 +944,8 @@ public final class BlifModel {
             throw new IllegalArgumentException("BLIF content exceeds "
                     + MAX_CONTENT_CHARS + " characters");
         }
-        final var lines = logicalLines(sourceText);
+        final var comments = new ArrayList<String>();
+        final var lines = logicalLines(sourceText, comments);
         String modelName = null;
         var sawInputs = false;
         var sawOutputs = false;
@@ -376,6 +955,9 @@ public final class BlifModel {
         final var declared = new LinkedHashSet<String>();
         final var nodeOrder = new ArrayList<String>();
         final var nodes = new ArrayList<Node>();
+        final var latches = new ArrayList<Latch>();
+        final var subcircuits = new ArrayList<Subcircuit>();
+        final var unknownDirectives = new ArrayList<UnknownDirective>();
         final var driven = new LinkedHashSet<String>();
         NodeBuilder current = null;
         for (final var logical : lines) {
@@ -395,16 +977,6 @@ public final class BlifModel {
             }
             final var words = text.split("\\s+");
             final var command = words[0].toLowerCase(java.util.Locale.ROOT);
-            if (UNSUPPORTED_SEQUENTIAL.contains(command)) {
-                throw error(logical.line, "unsupported BLIF command " + words[0]
-                        + ": sequential elements are not supported (combinational BLIF subset "
-                        + "only)");
-            }
-            if (UNSUPPORTED_HIERARCHICAL.contains(command)) {
-                throw error(logical.line, "unsupported BLIF command " + words[0]
-                        + ": hierarchical/blackbox models and gate subcircuits are not "
-                        + "supported (combinational BLIF subset only)");
-            }
             if (current != null) {
                 final var node = current.finish();
                 if (!driven.add(node.output)) {
@@ -466,7 +1038,22 @@ public final class BlifModel {
                         }
                         nodeInputs.add(input);
                     }
+                    if (driven.contains(output)) {
+                        throw error(logical.line, "duplicate .names driver for signal '"
+                                + output + "'");
+                    }
                     current = new NodeBuilder(output, nodeInputs, logical.line);
+                }
+                case ".latch" -> {
+                    final var latch = parseLatch(words, logical.line);
+                    if (!driven.add(latch.output)) {
+                        throw error(logical.line, "duplicate driver for signal '"
+                                + latch.output + "'");
+                    }
+                    latches.add(latch);
+                }
+                case ".subckt" -> {
+                    subcircuits.add(parseSubcircuit(words, logical.line));
                 }
                 case ".end" -> {
                     if (words.length != 1) {
@@ -474,7 +1061,9 @@ public final class BlifModel {
                     }
                     sawEnd = true;
                 }
-                default -> throw error(logical.line, "unknown BLIF command: " + words[0]);
+                default -> {
+                    unknownDirectives.add(new UnknownDirective(text, logical.line));
+                }
             }
         }
         if (current != null) {
@@ -505,7 +1094,110 @@ public final class BlifModel {
                         + node.output + "'");
             }
         }
-        return new BlifModel(modelName, inputNames, outputNames, nodeOrder, nodes, null);
+        for (final var latch : latches) {
+            if (inputSet.contains(latch.output)) {
+                throw error(latch.line, ".latch drives declared input signal '"
+                        + latch.output + "'");
+            }
+        }
+        return new BlifModel(modelName, inputNames, outputNames, nodeOrder, nodes, latches,
+                subcircuits, unknownDirectives, comments, null);
+    }
+
+    private static Latch parseLatch(String[] words, int line) {
+        if (words.length < 4) {
+            throw error(line, ".latch requires <input> <output> <type> <control> [<init>]");
+        }
+        final var input = checkSignalName(words[1], line);
+        final var output = checkSignalName(words[2], line);
+        final var type = words[3].toLowerCase(java.util.Locale.ROOT);
+        if (!LATCH_TYPES.contains(type)) {
+            throw error(line, "unknown .latch type '" + words[3]
+                    + "' (supported: re, fe, ah, al, as, high, low)");
+        }
+        final boolean constant = "high".equals(type) || "low".equals(type);
+        String control = "";
+        var hasControl = false;
+        char init = '3';
+        var hasInit = false;
+        final var rest = words.length - 4;
+        if (constant) {
+            if (rest > 2) {
+                throw error(line, ".latch " + type
+                        + " takes [<control>] [<init>] with at most two extra tokens");
+            }
+            if (rest >= 1) {
+                control = words[4];
+                if (!"NIL".equalsIgnoreCase(control)) {
+                    checkSignalName(control, line);
+                }
+                hasControl = true;
+            }
+            if (rest == 2) {
+                init = parseInit(words[5], line);
+                hasInit = true;
+            }
+        } else {
+            if (rest < 1) {
+                throw error(line, ".latch " + type + " requires a control signal");
+            }
+            if (rest > 2) {
+                throw error(line, ".latch takes <input> <output> <type> <control> [<init>]");
+            }
+            control = words[4];
+            if (!"NIL".equalsIgnoreCase(control)) {
+                checkSignalName(control, line);
+            }
+            hasControl = true;
+            if (rest == 2) {
+                init = parseInit(words[5], line);
+                hasInit = true;
+            }
+        }
+        return new Latch(input, output, type, control, init, hasControl, hasInit, line);
+    }
+
+    private static char parseInit(String token, int line) {
+        if ("0".equals(token)) {
+            return '0';
+        }
+        if ("1".equals(token)) {
+            return '1';
+        }
+        if ("2".equals(token)) {
+            return '2';
+        }
+        if ("3".equals(token)) {
+            return '3';
+        }
+        throw error(line, "invalid .latch init value '" + token
+                + "' (expected 0, 1, 2 or 3)");
+    }
+
+    private static Subcircuit parseSubcircuit(String[] words, int line) {
+        if (words.length < 2) {
+            throw error(line, ".subckt requires a model name");
+        }
+        final var model = checkSignalName(words[1], line);
+        final var formals = new ArrayList<String>();
+        final var actuals = new ArrayList<String>();
+        final var seen = new LinkedHashSet<String>();
+        for (var i = 2; i < words.length; i++) {
+            final var pair = words[i];
+            final int eq = pair.indexOf('=');
+            if (eq <= 0 || eq == pair.length() - 1) {
+                throw error(line, ".subckt binding '" + pair
+                        + "' must have the form <formal>=<actual>");
+            }
+            final var formal = checkSignalName(pair.substring(0, eq), line);
+            final var actual = checkSignalName(pair.substring(eq + 1), line);
+            if (!seen.add(formal)) {
+                throw error(line, "duplicate .subckt formal binding '" + formal + "'");
+            }
+            formals.add(formal);
+            actuals.add(actual);
+        }
+        return new Subcircuit(model, formals, actuals, line);
     }
 
     private static String checkSignalName(String name, int line) {
@@ -525,7 +1217,7 @@ public final class BlifModel {
     private record LogicalLine(String text, int line) {
     }
 
-    private static List<LogicalLine> logicalLines(String source) {
+    private static List<LogicalLine> logicalLines(String source, List<String> comments) {
         final var result = new ArrayList<LogicalLine>();
         final var physical = source.split("\r?\n", -1);
         final var pending = new StringBuilder();
@@ -534,6 +1226,7 @@ public final class BlifModel {
             var line = physical[i];
             final int hash = line.indexOf('#');
             if (hash >= 0) {
+                comments.add(line.substring(hash).stripTrailing());
                 line = line.substring(0, hash);
             }
             var continued = false;

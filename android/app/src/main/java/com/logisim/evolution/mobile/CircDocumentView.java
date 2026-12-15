@@ -20,6 +20,11 @@ import java.util.Map;
 /** Native renderer and touch surface for the original .circ canvas coordinates. */
 public final class CircDocumentView extends View {
 
+    /** Editing gesture tool for the canvas. */
+    public enum EditTool {
+        SELECT, MULTI, WIRE
+    }
+
     public interface Listener {
         void onInputPinTapped(CircProject.Component component);
 
@@ -30,6 +35,30 @@ public final class CircDocumentView extends View {
         }
 
         default void onCanvasTapped(float worldX, float worldY) {
+        }
+
+        /** A tap inside multi-selection mode; {@code index} is {@code -1} for empty canvas. */
+        default void onMultiSelectTapped(int index) {
+        }
+
+        /** Result of dragging a marquee box in multi-selection mode. */
+        default void onBoxSelection(int[] indices) {
+        }
+
+        /** Drag of a component or of an existing multi-selection by a snapped offset. */
+        default void onSelectionMoved(int[] indices, int dx, int dy) {
+        }
+
+        /** Tap-selected wire in wire mode. */
+        default void onWireTapped(int index, float worldX, float worldY) {
+        }
+
+        /** Tap on empty canvas in wire mode (wire drawing and deselection). */
+        default void onWireCanvasTapped(float worldX, float worldY) {
+        }
+
+        /** An endpoint of a wire was dragged to a snapped coordinate. */
+        default void onWireEndpointMoved(int index, boolean moveFrom, int newX, int newY) {
         }
     }
 
@@ -60,13 +89,35 @@ public final class CircDocumentView extends View {
     private boolean multiTouch;
     private boolean editMode;
     private boolean placementMode;
-    private int selectedIndex = -1;
+    private EditTool editTool = EditTool.SELECT;
+    private int[] selection = new int[0];
+    private int selectedWireIndex = -1;
+    private int[] diagnosticWireIndices = new int[0];
+    private boolean hasPendingWireStart;
+    private int pendingWireStartX;
+    private int pendingWireStartY;
     private int pressedIndex = -1;
     private boolean draggingComponent;
+    private boolean dragBatch;
     private int dragStartX;
     private int dragStartY;
     private int dragPreviewX;
     private int dragPreviewY;
+    private int dragDx;
+    private int dragDy;
+    private int[] dragIndices = new int[0];
+    private boolean marqueeActive;
+    private float marqueeStartX;
+    private float marqueeStartY;
+    private float marqueeEndX;
+    private float marqueeEndY;
+    private int dragWireIndex = -1;
+    private boolean dragWireFrom;
+    private int dragWireFixedX;
+    private int dragWireFixedY;
+    private int dragWirePreviewX;
+    private int dragWirePreviewY;
+    private boolean wireEndpointDragging;
 
     public CircDocumentView(Context context) {
         this(context, null);
@@ -102,7 +153,10 @@ public final class CircDocumentView extends View {
     public void setCircuit(CircProject.Circuit circuit) {
         this.circuit = circuit;
         componentValues.clear();
-        selectedIndex = -1;
+        selection = new int[0];
+        selectedWireIndex = -1;
+        diagnosticWireIndices = new int[0];
+        hasPendingWireStart = false;
         clearDragState();
         needsFit = true;
         if (getWidth() > 0 && getHeight() > 0) {
@@ -115,8 +169,21 @@ public final class CircDocumentView extends View {
     public void setCircuitKeepViewport(CircProject.Circuit circuit) {
         this.circuit = circuit;
         componentValues.clear();
-        if (selectedIndex >= (circuit == null ? 0 : circuit.components().size())) {
-            selectedIndex = -1;
+        final int componentCount = circuit == null ? 0 : circuit.components().size();
+        final java.util.ArrayList<Integer> kept = new java.util.ArrayList<>();
+        for (final int index : selection) {
+            if (index >= 0 && index < componentCount) {
+                kept.add(index);
+            }
+        }
+        final int[] next = new int[kept.size()];
+        for (int i = 0; i < kept.size(); i++) {
+            next[i] = kept.get(i);
+        }
+        selection = next;
+        final int wireCount = circuit == null ? 0 : circuit.wires().size();
+        if (selectedWireIndex < 0 || selectedWireIndex >= wireCount) {
+            selectedWireIndex = -1;
         }
         clearDragState();
         needsFit = false;
@@ -145,15 +212,60 @@ public final class CircDocumentView extends View {
         if (placementMode) {
             clearDragState();
         }
+        invalidate();
+    }
+
+    public void setEditTool(EditTool tool) {
+        editTool = tool == null ? EditTool.SELECT : tool;
+        clearDragState();
+        invalidate();
+    }
+
+    public EditTool editTool() {
+        return editTool;
+    }
+
+    public void setSelection(int[] indices) {
+        selection = indices == null ? new int[0] : indices.clone();
+        invalidate();
+    }
+
+    public int[] selection() {
+        return selection.clone();
     }
 
     public void setSelectedIndex(int selectedIndex) {
-        this.selectedIndex = selectedIndex;
+        selection = selectedIndex < 0 ? new int[0] : new int[] {selectedIndex};
         invalidate();
     }
 
     public int selectedIndex() {
-        return selectedIndex;
+        return selection.length == 1 ? selection[0] : -1;
+    }
+
+    public void setSelectedWireIndex(int index) {
+        selectedWireIndex = index;
+        invalidate();
+    }
+
+    public int selectedWireIndex() {
+        return selectedWireIndex;
+    }
+
+    public void setDiagnosticWireIndices(int[] indices) {
+        diagnosticWireIndices = indices == null ? new int[0] : indices.clone();
+        invalidate();
+    }
+
+    public void setPendingWireStart(Integer x, Integer y) {
+        if (x == null || y == null) {
+            hasPendingWireStart = false;
+        } else {
+            hasPendingWireStart = true;
+            pendingWireStartX = x;
+            pendingWireStartY = y;
+        }
+        invalidate();
     }
 
     public void setComponentValue(int componentIndex, Value value) {
@@ -214,8 +326,37 @@ public final class CircDocumentView extends View {
             return;
         }
         drawScene(canvas, circuit, componentValues, scale, offsetX, offsetY, paint, text,
-                selectedIndex, draggingComponent ? pressedIndex : -1,
-                dragPreviewX, dragPreviewY);
+                buildRenderState());
+    }
+
+    private RenderState buildRenderState() {
+        final RenderState state = new RenderState();
+        state.selection = selection;
+        state.selectedWire = selectedWireIndex;
+        state.diagnosticWires = diagnosticWireIndices;
+        if (draggingComponent) {
+            state.dragIndices = dragBatch ? selection : new int[] {pressedIndex};
+            state.dragDx = dragDx;
+            state.dragDy = dragDy;
+        }
+        if (wireEndpointDragging && dragWireIndex >= 0) {
+            state.wireDragIndex = dragWireIndex;
+            state.wireDragFrom = dragWireFrom;
+            state.wireFixedX = dragWireFixedX;
+            state.wireFixedY = dragWireFixedY;
+            state.wirePreviewX = dragWirePreviewX;
+            state.wirePreviewY = dragWirePreviewY;
+        }
+        if (marqueeActive) {
+            state.marquee = normalizedRect(marqueeStartX, marqueeStartY,
+                    marqueeEndX, marqueeEndY);
+        }
+        if (hasPendingWireStart) {
+            state.hasPendingWireStart = true;
+            state.pendingWireStartX = pendingWireStartX;
+            state.pendingWireStartY = pendingWireStartY;
+        }
+        return state;
     }
 
     /** Immutable capture of the visible circuit; safe to rasterize off the UI thread. */
@@ -258,7 +399,7 @@ public final class CircDocumentView extends View {
                 text.setColor(0xffe2e8f0);
                 text.setTextAlign(Paint.Align.CENTER);
                 drawScene(target, circuit, values, renderScale, offsetX, offsetY, paint, text,
-                        -1, -1, 0, 0);
+                        new RenderState());
                 return bitmap;
             } catch (RuntimeException | OutOfMemoryError error) {
                 bitmap.recycle();
@@ -318,28 +459,95 @@ public final class CircDocumentView extends View {
         return bounds;
     }
 
+    private static final class RenderState {
+        int[] selection = new int[0];
+        int selectedWire = -1;
+        int[] diagnosticWires = new int[0];
+        int[] dragIndices = new int[0];
+        int dragDx;
+        int dragDy;
+        int wireDragIndex = -1;
+        boolean wireDragFrom;
+        int wireFixedX;
+        int wireFixedY;
+        int wirePreviewX;
+        int wirePreviewY;
+        RectF marquee;
+        boolean hasPendingWireStart;
+        int pendingWireStartX;
+        int pendingWireStartY;
+    }
+
     private static void drawScene(Canvas canvas, CircProject.Circuit circuit,
             Map<Integer, Value> values, float scale, float offsetX, float offsetY,
-            Paint paint, Paint text, int selectedIndex, int dragIndex,
-            int dragX, int dragY) {
+            Paint paint, Paint text, RenderState state) {
         canvas.save();
         canvas.translate(offsetX, offsetY);
         canvas.scale(scale, scale);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2f);
-        paint.setColor(0xff64748b);
-        for (var wire : circuit.wires()) {
-            canvas.drawLine(wire.from().x(), wire.from().y(), wire.to().x(), wire.to().y(), paint);
+        for (int i = 0; i < circuit.wires().size(); i++) {
+            final var wire = circuit.wires().get(i);
+            if (state.wireDragIndex == i) {
+                paint.setStrokeWidth(3f);
+                paint.setColor(0xff38bdf8);
+                canvas.drawLine(state.wireFixedX, state.wireFixedY,
+                        state.wirePreviewX, state.wirePreviewY, paint);
+                continue;
+            }
+            final boolean selected = i == state.selectedWire;
+            final boolean issue = contains(state.diagnosticWires, i);
+            paint.setStrokeWidth(selected || issue ? 3f : 2f);
+            paint.setColor(selected ? 0xff38bdf8 : issue ? 0xfff59e0b : 0xff64748b);
+            canvas.drawLine(wire.from().x(), wire.from().y(),
+                    wire.to().x(), wire.to().y(), paint);
         }
-        for (var i = 0; i < circuit.components().size(); i++) {
+        if (state.selectedWire >= 0 && state.selectedWire < circuit.wires().size()) {
+            final var wire = circuit.wires().get(state.selectedWire);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff38bdf8);
+            canvas.drawCircle(wire.from().x(), wire.from().y(), 4f, paint);
+            canvas.drawCircle(wire.to().x(), wire.to().y(), 4f, paint);
+        }
+        for (int i = 0; i < circuit.components().size(); i++) {
             final var component = circuit.components().get(i);
-            final boolean dragging = i == dragIndex;
-            final int x = dragging ? dragX : component.x();
-            final int y = dragging ? dragY : component.y();
-            drawComponent(canvas, component, x, y, values.get(i), i == selectedIndex,
-                    paint, text);
+            final boolean dragged = contains(state.dragIndices, i);
+            final int x = component.x() + (dragged ? state.dragDx : 0);
+            final int y = component.y() + (dragged ? state.dragDy : 0);
+            drawComponent(canvas, component, x, y, values.get(i),
+                    contains(state.selection, i), paint, text);
+        }
+        if (state.hasPendingWireStart) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f);
+            paint.setColor(0xff22c55e);
+            canvas.drawCircle(state.pendingWireStartX, state.pendingWireStartY, 6f, paint);
+            canvas.drawLine(state.pendingWireStartX - 8f, state.pendingWireStartY,
+                    state.pendingWireStartX + 8f, state.pendingWireStartY, paint);
+            canvas.drawLine(state.pendingWireStartX, state.pendingWireStartY - 8f,
+                    state.pendingWireStartX, state.pendingWireStartY + 8f, paint);
+        }
+        if (state.marquee != null) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x3338bdf8);
+            canvas.drawRect(state.marquee, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f);
+            paint.setColor(0xff38bdf8);
+            canvas.drawRect(state.marquee, paint);
         }
         canvas.restore();
+    }
+
+    private static boolean contains(int[] values, int needle) {
+        if (values == null) {
+            return false;
+        }
+        for (final int value : values) {
+            if (value == needle) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static RectF componentBounds(CircProject.Component component) {
@@ -407,13 +615,48 @@ public final class CircDocumentView extends View {
                 multiTouch = false;
                 clearDragState();
                 if (editMode && !placementMode && circuit != null) {
-                    pressedIndex = findComponentAt(toWorldX(x), toWorldY(y));
-                    if (pressedIndex >= 0) {
-                        final var component = circuit.components().get(pressedIndex);
-                        dragStartX = component.x();
-                        dragStartY = component.y();
-                        dragPreviewX = dragStartX;
-                        dragPreviewY = dragStartY;
+                    final float worldX = toWorldX(x);
+                    final float worldY = toWorldY(y);
+                    switch (editTool) {
+                        case SELECT -> {
+                            pressedIndex = findComponentAt(worldX, worldY);
+                            if (pressedIndex >= 0
+                                    && pressedIndex < circuit.components().size()) {
+                                final var component = circuit.components().get(pressedIndex);
+                                dragStartX = component.x();
+                                dragStartY = component.y();
+                                dragPreviewX = dragStartX;
+                                dragPreviewY = dragStartY;
+                                dragBatch = selection.length > 1
+                                        && contains(selection, pressedIndex);
+                                dragIndices = dragBatch
+                                        ? selection.clone() : new int[] {pressedIndex};
+                                dragDx = 0;
+                                dragDy = 0;
+                            }
+                        }
+                        case MULTI -> {
+                            marqueeStartX = worldX;
+                            marqueeStartY = worldY;
+                            marqueeEndX = worldX;
+                            marqueeEndY = worldY;
+                        }
+                        case WIRE -> {
+                            final int[] endpoint = findWireEndpointAt(worldX, worldY);
+                            if (endpoint != null) {
+                                dragWireIndex = endpoint[0];
+                                dragWireFrom = endpoint[1] == 1;
+                                final var wire = circuit.wires().get(dragWireIndex);
+                                final CircProject.Point fixed = dragWireFrom
+                                        ? wire.to() : wire.from();
+                                final CircProject.Point moving = dragWireFrom
+                                        ? wire.from() : wire.to();
+                                dragWireFixedX = fixed.x();
+                                dragWireFixedY = fixed.y();
+                                dragWirePreviewX = moving.x();
+                                dragWirePreviewY = moving.y();
+                            }
+                        }
                     }
                 }
                 return true;
@@ -423,20 +666,51 @@ public final class CircDocumentView extends View {
                 moved = true;
                 draggingComponent = false;
                 pressedIndex = -1;
+                dragWireIndex = -1;
+                wireEndpointDragging = false;
+                marqueeActive = false;
                 return true;
             }
             case MotionEvent.ACTION_MOVE -> {
                 if (Math.hypot(x - downX, y - downY) > touchSlop) {
                     moved = true;
                 }
+                boolean consumed = false;
                 if (moved) {
-                    if (editMode && !placementMode && !multiTouch && pressedIndex >= 0
-                            && circuit != null && pressedIndex < circuit.components().size()) {
-                        draggingComponent = true;
-                        dragPreviewX = snapGrid(dragStartX + (x - downX) / scale);
-                        dragPreviewY = snapGrid(dragStartY + (y - downY) / scale);
-                        invalidate();
-                    } else {
+                    final float worldX = toWorldX(x);
+                    final float worldY = toWorldY(y);
+                    if (editMode && !placementMode && !multiTouch && circuit != null) {
+                        if (editTool == EditTool.SELECT && pressedIndex >= 0
+                                && pressedIndex < circuit.components().size()) {
+                            draggingComponent = true;
+                            if (dragBatch) {
+                                dragDx = snapGrid((x - downX) / scale);
+                                dragDy = snapGrid((y - downY) / scale);
+                                dragPreviewX = dragStartX + dragDx;
+                                dragPreviewY = dragStartY + dragDy;
+                            } else {
+                                dragPreviewX = snapGrid(dragStartX + (x - downX) / scale);
+                                dragPreviewY = snapGrid(dragStartY + (y - downY) / scale);
+                                dragDx = dragPreviewX - dragStartX;
+                                dragDy = dragPreviewY - dragStartY;
+                            }
+                            invalidate();
+                            consumed = true;
+                        } else if (editTool == EditTool.MULTI) {
+                            marqueeActive = true;
+                            marqueeEndX = worldX;
+                            marqueeEndY = worldY;
+                            invalidate();
+                            consumed = true;
+                        } else if (editTool == EditTool.WIRE && dragWireIndex >= 0) {
+                            wireEndpointDragging = true;
+                            dragWirePreviewX = snapGrid(worldX);
+                            dragWirePreviewY = snapGrid(worldY);
+                            invalidate();
+                            consumed = true;
+                        }
+                    }
+                    if (!consumed) {
                         offsetX += x - lastX;
                         offsetY += y - lastY;
                         invalidate();
@@ -450,20 +724,47 @@ public final class CircDocumentView extends View {
                 final float worldX = toWorldX(x);
                 final float worldY = toWorldY(y);
                 final boolean wasDragging = draggingComponent;
+                final boolean wasBatch = dragBatch;
                 final int dragIndex = pressedIndex;
                 final int newX = dragPreviewX;
                 final int newY = dragPreviewY;
+                final int movedDx = dragDx;
+                final int movedDy = dragDy;
+                final int[] movedSelection = dragIndices.clone();
+                final boolean wasMarquee = marqueeActive;
+                final float marqueeStartWorldX = marqueeStartX;
+                final float marqueeStartWorldY = marqueeStartY;
+                final boolean wasWireDrag = wireEndpointDragging;
+                final int wireIndex = dragWireIndex;
+                final boolean wireFrom = dragWireFrom;
+                final int wirePreviewX = dragWirePreviewX;
+                final int wirePreviewY = dragWirePreviewY;
                 clearDragState();
                 if (!moved && !multiTouch && listener != null) {
                     if (editMode) {
                         if (placementMode) {
                             listener.onCanvasTapped(worldX, worldY);
                         } else if (circuit != null) {
-                            final int hit = findComponentAt(worldX, worldY);
-                            if (hit >= 0) {
-                                listener.onComponentSelected(hit, circuit.components().get(hit));
-                            } else {
-                                listener.onCanvasTapped(worldX, worldY);
+                            switch (editTool) {
+                                case SELECT -> {
+                                    final int hit = findComponentAt(worldX, worldY);
+                                    if (hit >= 0) {
+                                        listener.onComponentSelected(hit,
+                                                circuit.components().get(hit));
+                                    } else {
+                                        listener.onCanvasTapped(worldX, worldY);
+                                    }
+                                }
+                                case MULTI -> listener.onMultiSelectTapped(
+                                        findComponentAt(worldX, worldY));
+                                case WIRE -> {
+                                    final int hit = findWireAt(worldX, worldY);
+                                    if (hit >= 0) {
+                                        listener.onWireTapped(hit, worldX, worldY);
+                                    } else {
+                                        listener.onWireCanvasTapped(worldX, worldY);
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -472,13 +773,33 @@ public final class CircDocumentView extends View {
                             listener.onInputPinTapped(pin);
                         }
                     }
-                } else if (wasDragging && !multiTouch && listener != null && dragIndex >= 0) {
-                    listener.onComponentMoved(dragIndex, newX, newY);
+                } else if (moved && !multiTouch && listener != null) {
+                    if (editMode && !placementMode && circuit != null) {
+                        if (wasDragging && dragIndex >= 0) {
+                            if (wasBatch) {
+                                if (movedDx != 0 || movedDy != 0) {
+                                    listener.onSelectionMoved(movedSelection,
+                                            movedDx, movedDy);
+                                }
+                            } else if (dragIndex < circuit.components().size()) {
+                                listener.onComponentMoved(dragIndex, newX, newY);
+                            }
+                        } else if (wasMarquee) {
+                            final RectF rect = normalizedRect(marqueeStartWorldX,
+                                    marqueeStartWorldY, worldX, worldY);
+                            listener.onBoxSelection(componentsInside(rect));
+                        } else if (wasWireDrag && wireIndex >= 0) {
+                            listener.onWireEndpointMoved(wireIndex, wireFrom,
+                                    wirePreviewX, wirePreviewY);
+                        }
+                    }
                 }
+                invalidate();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL -> {
                 clearDragState();
+                invalidate();
                 return true;
             }
             default -> {
@@ -490,6 +811,14 @@ public final class CircDocumentView extends View {
     private void clearDragState() {
         pressedIndex = -1;
         draggingComponent = false;
+        dragBatch = false;
+        dragDx = 0;
+        dragDy = 0;
+        dragIndices = new int[0];
+        marqueeActive = false;
+        dragWireIndex = -1;
+        dragWireFrom = false;
+        wireEndpointDragging = false;
     }
 
     private int findComponentAt(float x, float y) {
@@ -502,6 +831,90 @@ public final class CircDocumentView extends View {
             }
         }
         return -1;
+    }
+
+    private int findWireAt(float x, float y) {
+        if (circuit == null) {
+            return -1;
+        }
+        final double tolerance = Math.max(4f, 12f / scale);
+        int best = -1;
+        double bestDistance = tolerance + 1.0;
+        for (int i = 0; i < circuit.wires().size(); i++) {
+            final var wire = circuit.wires().get(i);
+            final double distance = distanceToSegment(wire, x, y);
+            if (distance <= tolerance && distance < bestDistance) {
+                best = i;
+                bestDistance = distance;
+            }
+        }
+        return best;
+    }
+
+    private int[] findWireEndpointAt(float x, float y) {
+        if (circuit == null) {
+            return null;
+        }
+        final double tolerance = Math.max(5f, 14f / scale);
+        int bestWire = -1;
+        int bestWhich = 0;
+        double bestDistance = tolerance + 1.0;
+        for (int i = 0; i < circuit.wires().size(); i++) {
+            final var wire = circuit.wires().get(i);
+            final double fromDistance = Math.hypot(wire.from().x() - x, wire.from().y() - y);
+            if (fromDistance <= tolerance && fromDistance < bestDistance) {
+                bestWire = i;
+                bestWhich = 1;
+                bestDistance = fromDistance;
+            }
+            final double toDistance = Math.hypot(wire.to().x() - x, wire.to().y() - y);
+            if (toDistance <= tolerance && toDistance < bestDistance) {
+                bestWire = i;
+                bestWhich = 0;
+                bestDistance = toDistance;
+            }
+        }
+        return bestWire < 0 ? null : new int[] {bestWire, bestWhich};
+    }
+
+    private static double distanceToSegment(CircProject.Wire wire, float x, float y) {
+        final int fromX = wire.from().x();
+        final int fromY = wire.from().y();
+        final int toX = wire.to().x();
+        final int toY = wire.to().y();
+        if (fromY == toY) {
+            final double clamped = Math.max(Math.min(fromX, toX),
+                    Math.min(Math.max(fromX, toX), x));
+            return Math.hypot(x - clamped, y - fromY);
+        }
+        if (fromX == toX) {
+            final double clamped = Math.max(Math.min(fromY, toY),
+                    Math.min(Math.max(fromY, toY), y));
+            return Math.hypot(x - fromX, y - clamped);
+        }
+        return Math.min(Math.hypot(x - fromX, y - fromY), Math.hypot(x - toX, y - toY));
+    }
+
+    private int[] componentsInside(RectF rect) {
+        if (circuit == null) {
+            return new int[0];
+        }
+        final java.util.ArrayList<Integer> hits = new java.util.ArrayList<>();
+        for (int i = 0; i < circuit.components().size(); i++) {
+            if (RectF.intersects(rect, componentBounds(circuit.components().get(i)))) {
+                hits.add(i);
+            }
+        }
+        final int[] result = new int[hits.size()];
+        for (int i = 0; i < hits.size(); i++) {
+            result[i] = hits.get(i);
+        }
+        return result;
+    }
+
+    private static RectF normalizedRect(float x1, float y1, float x2, float y2) {
+        return new RectF(Math.min(x1, x2), Math.min(y1, y2),
+                Math.max(x1, x2), Math.max(y1, y2));
     }
 
     private CircProject.Component findInputPin(float x, float y) {

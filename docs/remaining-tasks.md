@@ -65,7 +65,7 @@ flowchart TD
   class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O2,O3 done;
 ```
 
-图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：57 项完成，35 项未完成，共 92 个工作包。
+图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：62 项完成，32 项未完成，共 94 个工作包。
 
 ### 当前完成度表
 
@@ -74,12 +74,12 @@ flowchart TD
 | 原生应用与核心基线 | 9 | 0 | — |
 | `.circ` 与项目兼容 | 11 | 2 | 库管理、旧内核替换 |
 | 时序、存储与基础器件 | 10 | 1 | 浮点统一行为验收 |
-| 编辑器与项目工作流 | 12 | 10 | 偏好应用、外观、层次调试、多选与导线编辑等 |
+| 编辑器与项目工作流 | 14 | 8 | 偏好应用、外观、层次调试、电路树等 |
 | 完整器件库验收 | 0 | 2 | 图形/端口一致性、198 器件行为验收 |
-| 分析、Chronogram 与导出 | 12 | 3 | 位图/批量导出、性能、打印 |
-| 外部语言、FPGA 与板卡 | 3 | 10 | FPGA 网表与 HDL、BLIF 时序/层次、SoC 调试、板卡编辑器 |
+| 分析、Chronogram 与导出 | 13 | 3 | 批量目录/缩放/printer view、性能、打印 |
+| 外部语言、FPGA 与板卡 | 5 | 9 | BLIF 其余指令、VHDL/Tcl/Verilog、SoC 调试、板卡编辑器 |
 | 验证与发布 | 0 | 7 | 统一语料、设备安装、发布包 |
-| **合计** | **57** | **35** | 共 **92** 个工作包 |
+| **合计** | **62** | **32** | 共 **94** 个工作包 |
 
 另有只读上游功能审计已完成，新增或拆分 15 个独立工作包；项目合并、外观编辑、测试向量、HEX 编辑、PLA 编辑、SoC 调试和导出格式等已纳入清单。
 
@@ -132,8 +132,8 @@ flowchart TD
 - [x] 撤销/重做命令接入全部现有编辑操作（添加、删除、移动、连线、清空、重置；Android 已实测，HarmonyOS 核心自检通过）
 - [x] 组件添加/删除/移动/复制/粘贴/创建副本（两端已接入撤销/重做，Android 已实测）
 - [x] 组件旋转（`.circ` 编辑器写入 facing；Android 已实测，HarmonyOS 核心自检通过）
-- [ ] 框选、多选、对齐和属性批量编辑
-- [ ] 导线折点、节点合并、网络冲突检测和导线删除
+- [x] 框选、多选、对齐、分布和属性批量编辑（两端 `CircSelectionOps` 核心与画布多选/对齐工具接入，支持批量删除/旋转/移动与撤销）
+- [x] 导线绘制、选择、折点/拆分、节点合并、网络冲突与重叠诊断和导线删除（两端 `WireEdit`/编辑器核心与画布工具接入，支持撤销）
 - [x] 组件标签编辑（Android 已实测撤销/重做，HarmonyOS 核心自检通过）
 - [x] 组件属性表、朝向、位宽和输入数编辑（两端 `.circ` 编辑器；Android 已实测）
 - [x] 分类器件箱和搜索（两端 198 器件目录，Android 放置已实测）
@@ -186,7 +186,8 @@ flowchart TD
 - K 图分组选择、SVG/TikZ 矢量导出、FPGA Commander 界面（板卡选择、自动引脚分配、约束编辑、DRC 与导出）已接入两端并通过 APK lint 与签名 HAP 构建。
 - 项目仿真选项（`simlimit`、未定义输入策略、随机种子、存储器初始未知值）已从两端 `.circ` 页面的“仿真选项”对话框写入电路属性并应用到 Simulator/TimedSimulation。
 - 偏好设置界面与持久化存储已接入两端首页（Android `PreferencesActivity`、HarmonyOS `PreferencesPanel`）。
-- FPGA 网表映射与 VHDL/Verilog 生成核心、JPEG/GIF/批量 ZIP 导出编码模块已完成自检，待接入界面入口。
+- 两端画布已接入多选/框选/对齐/分布、导线绘制/拆分/合并/端点移动/诊断；JPEG/GIF/批量 ZIP 导出与 FPGA VHDL/Verilog 导出已接入界面。
+- BLIF 核心已支持 `.latch`、`.subckt`、层次展平与顺序仿真。
 - 全部器件映射后，仍需完成 8/16 位浮点格式、全器件行为验收、平台服务接入、FPGA UI 与完整编辑器，才能视为全功能版本。
 
 ## 6. 分析、Chronogram 与导出
@@ -205,18 +206,20 @@ flowchart TD
 - [ ] 大电路增量传播、绘制和日志性能优化
 - [x] Chronogram step/real-time/clock 采集模式、时钟源、粒度、历史长度和 WaveDrom JSON 导出（两端核心自检通过）
 - [x] SVG 1.1 与 TikZ 矢量导出（两端生成器、自检与 SAF/系统保存入口）
-- [ ] GIF/JPEG、批量目录导出、缩放比例和 printer view（两端 JPEG/GIF/批量/ZIP 编码模块与自检已完成，待接入导出界面）
+- [x] JPEG/GIF 导出与批量 ZIP 导出接入两端 `.circ` 界面（单电路静态 GIF；项目全部非空电路打包 ZIP）
+- [ ] 批量目录逐文件导出、缩放比例选项、动画 GIF 界面和 printer view
 
 ## 7. 外部语言、FPGA 与板卡
 
 - [ ] VHDL 模型、解析、编辑和生成
 - [ ] VHDL 仿真接口及 Modelsim/Questa 外部服务
 - [x] BLIF 组合 `.names` 读取、稳定生成和统一四态仿真（Java/Harmony 共同语料互读通过）
-- [ ] BLIF `.latch`、`.subckt`、层次模型和其余命令
+- [x] BLIF `.latch`、`.subckt`、层次展开与顺序仿真（按模型解析/展平、环检测、未知指令与注释保留）
+- [ ] BLIF `.clock`/`.gate`/`.mlatch`/FSM/时序等其余指令语义
 - [ ] Tcl 控制台及移动端解释器/受控执行服务
 - [ ] Verilog 导入和 Yosys 外部服务
 - [x] FPGA Commander 界面：31 板选择、端口提取、自动引脚分配、约束编辑/清除、DRC 报告与约束文本/CSV 导出（两端已接入 `.circ` 页面）
-- [ ] FPGA 网表映射与 VHDL/Verilog 语义生成（两端 `FpgaNetlist`/`FpgaHdlGenerator` 核心与 54/49 项自检已完成，待接入 FPGA Commander 导出入口）
+- [x] FPGA 网表映射与 VHDL/Verilog 生成（两端 `FpgaNetlist`/`FpgaHdlGenerator` 核心与 FPGA Commander 导出入口；支持门、常量、分线器、Tunnel、DFF/Register，其他器件明确报告不支持）
 - [x] 31 块板卡模型加载、引脚数据与约束 DRC 校验（两端全部 31 板自检通过；硬件下载验证未做）
 - [ ] Vivado/Quartus 下载外部工具服务
 - [ ] JAR/自定义库兼容策略与沙箱说明

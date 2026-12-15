@@ -120,6 +120,42 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_catalog" />
+
+            <Button
+                android:id="@+id/btn_circ_multi"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_multi" />
+
+            <Button
+                android:id="@+id/btn_circ_wire"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_wire" />
+
+            <Button
+                android:id="@+id/btn_circ_align"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_align_title" />
+
+            <Button
+                android:id="@+id/btn_circ_wire_split"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_wire_split" />
+
+            <Button
+                android:id="@+id/btn_circ_wire_simplify"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_wire_simplify" />
+
+            <Button
+                android:id="@+id/btn_circ_wire_diag"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_wire_diag" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -232,6 +268,23 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_tikz" />
+            <Button
+                android:id="@+id/btn_circ_jpeg"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_jpeg" />
+
+            <Button
+                android:id="@+id/btn_circ_gif"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_gif" />
+
+            <Button
+                android:id="@+id/btn_circ_batch"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_batch" />
 
             <Button
                 android:id="@+id/btn_circ_share"

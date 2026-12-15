@@ -1,5 +1,5 @@
 /**
- * Logisim Mobile - combinational BLIF subset model.
+ * Logisim Mobile - BLIF model.
  *
  * Supported commands:
  *   .model <name>
@@ -7,23 +7,28 @@
  *   .outputs <net>...
  *   .names [<input>...] <output>
  *     <input-pattern> <output-bit>
+ *   .latch <input> <output> <type> <control> [<init>]
+ *   .subckt <model> <formal>=<actual>...
  *   .end
  *
- * Comments start with '#' and run to the end of a physical line. A trailing
- * backslash continues the statement on the next non-empty line. Truth-table
- * input patterns use '0', '1' and '-' (don't care). Output bits use '0', '1'
- * and 'X'; rows that do not match default to 0. Multiple outputs are expressed
- * with one .names node per output. Intermediate nets are driven by .names
- * nodes and may feed later nodes.
+ * Comments start with '#' and run to the end of a physical line and are
+ * preserved by generate(). A trailing backslash continues the statement on
+ * the next non-empty line. Unknown dot directives are preserved in order and
+ * emitted by generate(). Truth-table input patterns use '0', '1' and '-'
+ * (don't care). Output bits use '0', '1' and 'X'; rows that do not match
+ * default to 0. Multiple outputs are expressed with one .names node per
+ * output. Intermediate nets are driven by .names nodes and may feed later
+ * nodes.
  *
  * Four-state evaluation follows Logisim signal semantics: missing inputs and
  * undriven intermediate nets are UNKNOWN, uncovered outputs default to FALSE,
  * explicit X rows output UNKNOWN, and ERROR propagates with definite mismatch
  * dominating error and a definite 1 dominating error at the cover output.
  *
- * This is deliberately a combinational subset: .latch and .subckt (and any
- * other BLIF command) are rejected with an explicit error rather than being
- * accepted as if the full BLIF language were implemented.
+ * Sequential .latch types are re (rising edge), fe (falling edge), ah (active
+ * high level), al (active low level), as (asynchronous/transparent), high and
+ * low (constant devices). Hierarchical .subckt instances are flattened with
+ * flattenWithMap()/flattenWithResolver() before evaluation.
  */
 
 import { MAX_WIDTH, Sig, Value } from './Value';
@@ -35,6 +40,10 @@ export const BLIF_STATE_ZERO: number = 0;
 export const BLIF_STATE_ONE: number = 1;
 export const BLIF_STATE_UNKNOWN: number = 2;
 export const BLIF_STATE_ERROR: number = 3;
+
+export const BLIF_LATCH_TYPES: string[] = [
+  're', 'fe', 'ah', 'al', 'as', 'high', 'low'
+];
 
 export class BlifPort {
   readonly name: string;
@@ -79,6 +88,192 @@ export class BlifNamesNode {
   }
 }
 
+export class BlifLatch {
+  readonly input: string;
+  readonly output: string;
+  readonly type: string;
+  readonly control: string;
+  readonly init: string;
+  readonly hasControl: boolean;
+  readonly hasInit: boolean;
+  readonly line: number;
+
+  constructor(input: string, output: string, type: string, control: string,
+    init: string, hasControl: boolean, hasInit: boolean, line: number) {
+    this.input = input;
+    this.output = output;
+    this.type = type;
+    this.control = control;
+    this.init = init;
+    this.hasControl = hasControl;
+    this.hasInit = hasInit;
+    this.line = line;
+  }
+
+  isConstant(): boolean {
+    return this.type === 'high' || this.type === 'low';
+  }
+
+  initialLevel(): number {
+    if (this.init === '0') {
+      return BLIF_STATE_ZERO;
+    }
+    if (this.init === '1') {
+      return BLIF_STATE_ONE;
+    }
+    return BLIF_STATE_UNKNOWN;
+  }
+
+  text(): string {
+    let line: string = '.latch ' + this.input + ' ' + this.output + ' ' + this.type;
+    if (this.hasControl) {
+      line += ' ' + this.control;
+    } else if (this.hasInit) {
+      line += ' NIL';
+    }
+    if (this.hasInit) {
+      line += ' ' + this.init;
+    }
+    return line;
+  }
+}
+
+export class BlifSubckt {
+  readonly modelName: string;
+  readonly formals: string[];
+  readonly actuals: string[];
+  readonly line: number;
+
+  constructor(modelName: string, formals: string[], actuals: string[], line: number) {
+    this.modelName = modelName;
+    this.formals = formals.slice();
+    this.actuals = actuals.slice();
+    this.line = line;
+  }
+
+  bindingFor(formal: string): string | undefined {
+    for (let i: number = 0; i < this.formals.length; i++) {
+      if (this.formals[i] === formal) {
+        return this.actuals[i];
+      }
+    }
+    return undefined;
+  }
+
+  sortKey(): string {
+    const pairs: string[] = [];
+    for (let i: number = 0; i < this.formals.length; i++) {
+      pairs.push(this.formals[i] + '=' + this.actuals[i]);
+    }
+    pairs.sort((left: string, right: string): number =>
+      left < right ? -1 : (left > right ? 1 : 0));
+    return this.modelName + ' ' + pairs.join(' ');
+  }
+
+  text(): string {
+    const pairs: string[] = [];
+    for (let i: number = 0; i < this.formals.length; i++) {
+      pairs.push(this.formals[i] + '=' + this.actuals[i]);
+    }
+    pairs.sort((left: string, right: string): number =>
+      left < right ? -1 : (left > right ? 1 : 0));
+    let line: string = '.subckt ' + this.modelName;
+    for (let i: number = 0; i < pairs.length; i++) {
+      line += ' ' + pairs[i];
+    }
+    return line;
+  }
+}
+
+export class BlifDirective {
+  readonly text: string;
+  readonly line: number;
+
+  constructor(text: string, line: number) {
+    this.text = text;
+    this.line = line;
+  }
+}
+
+export interface BlifModelResolver {
+  resolveModel(modelName: string): BlifModel | null;
+}
+
+export class BlifMapResolver implements BlifModelResolver {
+  private readonly models: Map<string, BlifModel>;
+
+  constructor(models: Map<string, BlifModel>) {
+    this.models = models;
+  }
+
+  resolveModel(modelName: string): BlifModel | null {
+    const found: BlifModel | undefined = this.models.get(modelName);
+    return found === undefined ? null : found;
+  }
+}
+
+export class BlifFunctionResolver implements BlifModelResolver {
+  private readonly lookup: (modelName: string) => BlifModel | null;
+
+  constructor(lookup: (modelName: string) => BlifModel | null) {
+    this.lookup = lookup;
+  }
+
+  resolveModel(modelName: string): BlifModel | null {
+    return this.lookup(modelName);
+  }
+}
+
+export class BlifSequentialState {
+  private latchLevels: Map<string, number>;
+  private controlLevels: Map<string, number>;
+
+  constructor() {
+    this.latchLevels = new Map<string, number>();
+    this.controlLevels = new Map<string, number>();
+  }
+
+  latchLevel(output: string): number | undefined {
+    return this.latchLevels.get(output);
+  }
+
+  controlLevel(output: string): number {
+    const level: number | undefined = this.controlLevels.get(output);
+    return level === undefined ? BLIF_STATE_UNKNOWN : level;
+  }
+
+  setLatchState(output: string, value: number, control: number): void {
+    this.latchLevels.set(output, value);
+    this.controlLevels.set(output, control);
+  }
+
+  latchSignals(): Map<string, Sig> {
+    const result: Map<string, Sig> = new Map<string, Sig>();
+    this.latchLevels.forEach((level: number, output: string): void => {
+      let sig: Sig = Sig.UNKNOWN;
+      if (level === BLIF_STATE_ZERO) {
+        sig = Sig.ZERO;
+      } else if (level === BLIF_STATE_ONE) {
+        sig = Sig.ONE;
+      } else if (level === BLIF_STATE_ERROR) {
+        sig = Sig.ERROR;
+      }
+      result.set(output, sig);
+    });
+    return result;
+  }
+
+  copy(): BlifSequentialState {
+    const copy: BlifSequentialState = new BlifSequentialState();
+    this.latchLevels.forEach((level: number, output: string): void => {
+      const control: number | undefined = this.controlLevels.get(output);
+      copy.latchLevels.set(output, level);
+      copy.controlLevels.set(output, control === undefined ? BLIF_STATE_UNKNOWN : control);
+    });
+    return copy;
+  }
+}
+
 class BlifLogicalLine {
   readonly line: number;
   readonly text: string;
@@ -89,6 +284,22 @@ class BlifLogicalLine {
   }
 }
 
+class BlifFlattenContext {
+  readonly resolver: BlifModelResolver;
+  readonly nodes: BlifNamesNode[];
+  readonly latches: BlifLatch[];
+  readonly driven: Set<string>;
+  readonly stack: Set<string>;
+
+  constructor(resolver: BlifModelResolver) {
+    this.resolver = resolver;
+    this.nodes = [];
+    this.latches = [];
+    this.driven = new Set<string>();
+    this.stack = new Set<string>();
+  }
+}
+
 export class BlifModel {
   readonly name: string;
   readonly inputNets: string[];
@@ -96,14 +307,24 @@ export class BlifModel {
   readonly inputs: BlifPort[];
   readonly outputs: BlifPort[];
   readonly nodes: BlifNamesNode[];
+  readonly latches: BlifLatch[];
+  readonly subckts: BlifSubckt[];
+  readonly unknownDirectives: BlifDirective[];
+  readonly comments: string[];
   private readonly evaluationOrder: BlifNamesNode[];
 
   private constructor(name: string, inputNets: string[], outputNets: string[],
-    nodes: BlifNamesNode[], evaluationOrder: BlifNamesNode[]) {
+    nodes: BlifNamesNode[], evaluationOrder: BlifNamesNode[],
+    latches: BlifLatch[], subckts: BlifSubckt[],
+    unknownDirectives: BlifDirective[], comments: string[]) {
     this.name = name;
     this.inputNets = inputNets.slice();
     this.outputNets = outputNets.slice();
     this.nodes = nodes.slice();
+    this.latches = latches.slice();
+    this.subckts = subckts.slice();
+    this.unknownDirectives = unknownDirectives.slice();
+    this.comments = comments.slice();
     this.evaluationOrder = evaluationOrder.slice();
     this.inputs = BlifModel.buildPorts(this.inputNets, BLIF_PORT_INPUT);
     this.outputs = BlifModel.buildPorts(this.outputNets, BLIF_PORT_OUTPUT);
@@ -113,13 +334,18 @@ export class BlifModel {
     if (typeof source !== 'string') {
       throw new Error('BLIF source must be a string');
     }
-    const lines: BlifLogicalLine[] = BlifModel.logicalLines(source);
+    const comments: string[] = [];
+    const lines: BlifLogicalLine[] = BlifModel.logicalLines(source, comments);
     const declaredInputs: string[] = [];
     const declaredOutputs: string[] = [];
     const inputSet: Set<string> = new Set<string>();
     const outputSet: Set<string> = new Set<string>();
     const nodes: BlifNamesNode[] = [];
     const nodeOutputs: Set<string> = new Set<string>();
+    const latches: BlifLatch[] = [];
+    const latchOutputs: Set<string> = new Set<string>();
+    const subckts: BlifSubckt[] = [];
+    const unknownDirectives: BlifDirective[] = [];
 
     let modelName: string = '';
     let modelSeen: boolean = false;
@@ -148,7 +374,7 @@ export class BlifModel {
       if (command === '.model') {
         if (words.length !== 2) {
           throw new Error('BLIF line ' + String(lineNo) +
-            ': .model requires exactly one model name');
+            ': .model requires one model name');
         }
         if (modelSeen) {
           throw new Error('BLIF line ' + String(lineNo) + ': duplicate .model statement');
@@ -216,7 +442,7 @@ export class BlifModel {
           throw new Error('BLIF line ' + String(lineNo) +
             ': .names cannot drive declared input net "' + outputNet + '"');
         }
-        if (nodeOutputs.has(outputNet)) {
+        if (nodeOutputs.has(outputNet) || latchOutputs.has(outputNet)) {
           throw new Error('BLIF line ' + String(lineNo) +
             ': duplicate .names driver for net "' + outputNet + '"');
         }
@@ -288,21 +514,31 @@ export class BlifModel {
         }
         nodeOutputs.add(outputNet);
         nodes.push(new BlifNamesNode(outputNet, inputNames, rows, lineNo));
+      } else if (command === '.latch') {
+        const latch: BlifLatch = BlifModel.parseLatch(words, lineNo);
+        if (inputSet.has(latch.output)) {
+          throw new Error('BLIF line ' + String(lineNo) +
+            ': .latch cannot drive declared input net "' + latch.output + '"');
+        }
+        if (nodeOutputs.has(latch.output) || latchOutputs.has(latch.output)) {
+          throw new Error('BLIF line ' + String(lineNo) +
+            ': duplicate driver for net "' + latch.output + '"');
+        }
+        latchOutputs.add(latch.output);
+        latches.push(latch);
+        i++;
+      } else if (command === '.subckt') {
+        subckts.push(BlifModel.parseSubckt(words, lineNo));
+        i++;
       } else if (command === '.end') {
         if (words.length !== 1) {
           throw new Error('BLIF line ' + String(lineNo) + ': .end takes no arguments');
         }
         endSeen = true;
         i++;
-      } else if (command === '.latch') {
-        throw new Error('BLIF line ' + String(lineNo) +
-          ': unsupported command .latch (only the combinational .names subset is implemented)');
-      } else if (command === '.subckt') {
-        throw new Error('BLIF line ' + String(lineNo) +
-          ': unsupported command .subckt (hierarchical BLIF is not implemented)');
       } else {
-        throw new Error('BLIF line ' + String(lineNo) +
-          ': unknown or unsupported BLIF command "' + command + '"');
+        unknownDirectives.push(new BlifDirective(text, lineNo));
+        i++;
       }
     }
 
@@ -312,6 +548,12 @@ export class BlifModel {
     if (!endSeen) {
       throw new Error('BLIF: missing .end statement');
     }
+    for (let l: number = 0; l < latches.length; l++) {
+      if (inputSet.has(latches[l].output)) {
+        throw new Error('BLIF line ' + String(latches[l].line) +
+          ': .latch cannot drive declared input net "' + latches[l].output + '"');
+      }
+    }
     const inputNets: string[] = BlifModel.sortedStrings(declaredInputs);
     const outputNets: string[] = BlifModel.sortedStrings(declaredOutputs);
     const producerByNet: Map<string, BlifNamesNode> = new Map<string, BlifNamesNode>();
@@ -319,11 +561,112 @@ export class BlifModel {
       producerByNet.set(nodes[n].output, nodes[n]);
     }
     const order: BlifNamesNode[] = BlifModel.buildEvaluationOrder(nodes, producerByNet, inputSet);
-    return new BlifModel(modelName, inputNets, outputNets, nodes, order);
+    return new BlifModel(modelName, inputNets, outputNets, nodes, order, latches, subckts,
+      unknownDirectives, comments);
+  }
+
+  private static parseLatch(words: string[], lineNo: number): BlifLatch {
+    if (words.length < 4) {
+      throw new Error('BLIF line ' + String(lineNo) +
+        ': .latch requires <input> <output> <type> <control> [<init>]');
+    }
+    const input: string = words[1];
+    const output: string = words[2];
+    BlifModel.validateName(input, lineNo, 'latch input');
+    BlifModel.validateOutputNet(output, lineNo);
+    const type: string = words[3].toLowerCase();
+    if (BLIF_LATCH_TYPES.indexOf(type) < 0) {
+      throw new Error('BLIF line ' + String(lineNo) +
+        ': unknown .latch type "' + words[3] +
+        '" (supported: re, fe, ah, al, as, high, low)');
+    }
+    const constant: boolean = type === 'high' || type === 'low';
+    const rest: number = words.length - 4;
+    let control: string = '';
+    let hasControl: boolean = false;
+    let init: string = '3';
+    let hasInit: boolean = false;
+    if (constant) {
+      if (rest > 2) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .latch ' + type + ' takes [<control>] [<init>]');
+      }
+      if (rest >= 1) {
+        control = words[4];
+        if (control.toUpperCase() !== 'NIL') {
+          BlifModel.validateName(control, lineNo, 'latch control');
+        }
+        hasControl = true;
+      }
+      if (rest === 2) {
+        init = BlifModel.parseInit(words[5], lineNo);
+        hasInit = true;
+      }
+    } else {
+      if (rest < 1) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .latch ' + type + ' requires a control signal');
+      }
+      if (rest > 2) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .latch takes <input> <output> <type> <control> [<init>]');
+      }
+      control = words[4];
+      if (control.toUpperCase() !== 'NIL') {
+        BlifModel.validateName(control, lineNo, 'latch control');
+      }
+      hasControl = true;
+      if (rest === 2) {
+        init = BlifModel.parseInit(words[5], lineNo);
+        hasInit = true;
+      }
+    }
+    return new BlifLatch(input, output, type, control, init, hasControl, hasInit, lineNo);
+  }
+
+  private static parseInit(token: string, lineNo: number): string {
+    if (token === '0' || token === '1' || token === '2' || token === '3') {
+      return token;
+    }
+    throw new Error('BLIF line ' + String(lineNo) +
+      ': invalid .latch init value "' + token + '" (expected 0, 1, 2 or 3)');
+  }
+
+  private static parseSubckt(words: string[], lineNo: number): BlifSubckt {
+    if (words.length < 2) {
+      throw new Error('BLIF line ' + String(lineNo) + ': .subckt requires a model name');
+    }
+    BlifModel.validateName(words[1], lineNo, 'model name');
+    const formals: string[] = [];
+    const actuals: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    for (let w: number = 2; w < words.length; w++) {
+      const pair: string = words[w];
+      const eq: number = pair.indexOf('=');
+      if (eq <= 0 || eq === pair.length - 1) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .subckt binding "' + pair + '" must have the form <formal>=<actual>');
+      }
+      const formal: string = pair.substring(0, eq);
+      const actual: string = pair.substring(eq + 1);
+      BlifModel.validateName(formal, lineNo, 'formal name');
+      BlifModel.validateName(actual, lineNo, 'actual name');
+      if (seen.has(formal)) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': duplicate .subckt formal binding "' + formal + '"');
+      }
+      seen.add(formal);
+      formals.push(formal);
+      actuals.push(actual);
+    }
+    return new BlifSubckt(words[1], formals, actuals, lineNo);
   }
 
   generate(): string {
     const lines: string[] = [];
+    for (let c: number = 0; c < this.comments.length; c++) {
+      lines.push(this.comments[c]);
+    }
     lines.push('.model ' + this.name);
     const inputs: string[] = BlifModel.sortedStrings(this.inputNets);
     lines.push(inputs.length === 0 ? '.inputs' : '.inputs ' + inputs.join(' '));
@@ -352,6 +695,34 @@ export class BlifModel {
         lines.push(rows[r].text());
       }
     }
+    const latches: BlifLatch[] = this.latches.slice();
+    latches.sort((left: BlifLatch, right: BlifLatch): number => {
+      let cmp: number = BlifModel.compareStrings(left.output, right.output);
+      if (cmp !== 0) {
+        return cmp;
+      }
+      cmp = BlifModel.compareStrings(left.type, right.type);
+      if (cmp !== 0) {
+        return cmp;
+      }
+      cmp = BlifModel.compareStrings(left.input, right.input);
+      if (cmp !== 0) {
+        return cmp;
+      }
+      return BlifModel.compareStrings(left.control, right.control);
+    });
+    for (let i: number = 0; i < latches.length; i++) {
+      lines.push(latches[i].text());
+    }
+    const subckts: BlifSubckt[] = this.subckts.slice();
+    subckts.sort((left: BlifSubckt, right: BlifSubckt): number =>
+      BlifModel.compareStrings(left.sortKey(), right.sortKey()));
+    for (let i: number = 0; i < subckts.length; i++) {
+      lines.push(subckts[i].text());
+    }
+    for (let i: number = 0; i < this.unknownDirectives.length; i++) {
+      lines.push(this.unknownDirectives[i].text);
+    }
     lines.push('.end');
     return lines.join('\n') + '\n';
   }
@@ -370,7 +741,7 @@ export class BlifModel {
       return false;
     }
     const rightByOutput: Map<string, BlifNamesNode> = new Map<string, BlifNamesNode>();
-    for (let i: number = 0; i < this.nodes.length; i++) {
+    for (let i: number = 0; i < other.nodes.length; i++) {
       rightByOutput.set(other.nodes[i].output, other.nodes[i]);
     }
     for (let i: number = 0; i < this.nodes.length; i++) {
@@ -389,14 +760,227 @@ export class BlifModel {
         return false;
       }
     }
-    return true;
+    const latchesLeft: string[] = BlifModel.canonicalLatches(this.latches);
+    const latchesRight: string[] = BlifModel.canonicalLatches(other.latches);
+    if (!BlifModel.stringArraysEqual(latchesLeft, latchesRight)) {
+      return false;
+    }
+    const subLeft: string[] = BlifModel.canonicalSubckts(this.subckts);
+    const subRight: string[] = BlifModel.canonicalSubckts(other.subckts);
+    if (!BlifModel.stringArraysEqual(subLeft, subRight)) {
+      return false;
+    }
+    const dirLeft: string[] = BlifModel.canonicalDirectives(this.unknownDirectives);
+    const dirRight: string[] = BlifModel.canonicalDirectives(other.unknownDirectives);
+    if (!BlifModel.stringArraysEqual(dirLeft, dirRight)) {
+      return false;
+    }
+    return BlifModel.stringArraysEqual(this.comments, other.comments);
   }
 
   evaluate(inputs: Value[]): Value[] {
+    return this.evaluateWithState(inputs, this.initialState());
+  }
+
+  evaluateWithState(inputs: Value[], state: BlifSequentialState): Value[] {
+    this.ensureFlat();
     if (inputs.length !== this.inputs.length) {
       throw new Error('BLIF model "' + this.name + '" expects ' +
         String(this.inputs.length) + ' input values, got ' + String(inputs.length));
     }
+    const levels: Map<string, number> = this.evaluateLevels(inputs, state);
+    return this.translateOutputs(levels);
+  }
+
+  evaluateSignals(inputs: Map<string, number>,
+    state: BlifSequentialState | null): Map<string, number> {
+    this.ensureFlat();
+    const levels: Map<string, number> = new Map<string, number>();
+    levels.set('$false', BLIF_STATE_ZERO);
+    levels.set('$true', BLIF_STATE_ONE);
+    levels.set('$undef', BLIF_STATE_UNKNOWN);
+    for (let i: number = 0; i < this.inputNets.length; i++) {
+      const net: string = this.inputNets[i];
+      const supplied: number | undefined = inputs.get(net);
+      levels.set(net, supplied === undefined ? BLIF_STATE_UNKNOWN : supplied);
+    }
+    if (state !== null) {
+      for (let i: number = 0; i < this.latches.length; i++) {
+        const latch: BlifLatch = this.latches[i];
+        const level: number = latch.isConstant() ? this.constantLevel(latch) :
+          (state.latchLevel(latch.output) === undefined ?
+            this.effectiveInitialLevel(latch) : (state.latchLevel(latch.output) as number));
+        levels.set(latch.output, level);
+      }
+    } else {
+      for (let i: number = 0; i < this.latches.length; i++) {
+        const latch: BlifLatch = this.latches[i];
+        const supplied: number | undefined = inputs.get(latch.output);
+        const level: number = latch.isConstant() ? this.constantLevel(latch) :
+          (supplied === undefined ? this.effectiveInitialLevel(latch) : supplied);
+        levels.set(latch.output, level);
+      }
+    }
+    for (let k: number = 0; k < this.evaluationOrder.length; k++) {
+      const node: BlifNamesNode = this.evaluationOrder[k];
+      levels.set(node.output, BlifModel.evaluateNode(node, levels));
+    }
+    for (let i: number = 0; i < this.outputNets.length; i++) {
+      const net: string = this.outputNets[i];
+      if (!levels.has(net)) {
+        levels.set(net, BLIF_STATE_ZERO);
+      }
+    }
+    return levels;
+  }
+
+  initialState(): BlifSequentialState {
+    const state: BlifSequentialState = new BlifSequentialState();
+    for (let i: number = 0; i < this.latches.length; i++) {
+      const latch: BlifLatch = this.latches[i];
+      state.setLatchState(latch.output, this.effectiveInitialLevel(latch),
+        BLIF_STATE_UNKNOWN);
+    }
+    return state;
+  }
+
+  step(inputs: Value[], state: BlifSequentialState, clock: Sig): Value[] {
+    this.ensureFlat();
+    if (inputs.length !== this.inputs.length) {
+      throw new Error('BLIF model "' + this.name + '" expects ' +
+        String(this.inputs.length) + ' input values, got ' + String(inputs.length));
+    }
+    const levels: Map<string, number> = this.evaluateLevels(inputs, state);
+    const nextValues: Map<string, number> = new Map<string, number>();
+    const nextControls: Map<string, number> = new Map<string, number>();
+    for (let i: number = 0; i < this.latches.length; i++) {
+      const latch: BlifLatch = this.latches[i];
+      const data: number = BlifModel.levelOf(levels, latch.input);
+      const control: number = this.resolveControl(latch, levels, clock);
+      let oldQ: number | undefined = state.latchLevel(latch.output);
+      if (oldQ === undefined) {
+        oldQ = this.effectiveInitialLevel(latch);
+      }
+      if (latch.isConstant()) {
+        oldQ = this.constantLevel(latch);
+      }
+      const previous: number = state.controlLevel(latch.output);
+      const next: number = BlifModel.nextLatchLevel(latch, data, control, previous,
+        oldQ as number);
+      nextValues.set(latch.output, next);
+      nextControls.set(latch.output, control);
+    }
+    nextValues.forEach((level: number, output: string): void => {
+      const control: number | undefined = nextControls.get(output);
+      state.setLatchState(output, level,
+        control === undefined ? BLIF_STATE_UNKNOWN : control);
+    });
+    const nextLevels: Map<string, number> = this.evaluateLevels(inputs, state);
+    return this.translateOutputs(nextLevels);
+  }
+
+  flatten(): BlifModel {
+    if (this.subckts.length === 0) {
+      return this;
+    }
+    throw new Error('BLIF model "' + this.name +
+      '" contains .subckt references; use flattenWithMap() or flattenWithResolver()');
+  }
+
+  flattenWithMap(models: Map<string, BlifModel>): BlifModel {
+    return this.flattenWithResolver(new BlifMapResolver(models));
+  }
+
+  flattenWithResolver(resolver: BlifModelResolver): BlifModel {
+    if (this.subckts.length === 0) {
+      return this;
+    }
+    const ctx: BlifFlattenContext = new BlifFlattenContext(resolver);
+    ctx.stack.add(this.name);
+    this.expandInto(ctx, this, new Map<string, string>(), '');
+    const producerByNet: Map<string, BlifNamesNode> = new Map<string, BlifNamesNode>();
+    for (let n: number = 0; n < ctx.nodes.length; n++) {
+      producerByNet.set(ctx.nodes[n].output, ctx.nodes[n]);
+    }
+    const inputSet: Set<string> = new Set<string>(this.inputNets);
+    const order: BlifNamesNode[] = BlifModel.buildEvaluationOrder(ctx.nodes,
+      producerByNet, inputSet);
+    return new BlifModel(this.name, this.inputNets, this.outputNets, ctx.nodes, order,
+      ctx.latches, [], this.unknownDirectives, this.comments);
+  }
+
+  private expandInto(ctx: BlifFlattenContext, source: BlifModel,
+    rename: Map<string, string>, prefix: string): void {
+    for (let n: number = 0; n < source.nodes.length; n++) {
+      const node: BlifNamesNode = source.nodes[n];
+      const out: string = BlifModel.renameNet(node.output, rename, prefix);
+      if (ctx.driven.has(out)) {
+        throw new Error('BLIF flatten: duplicate driver for signal "' + out + '"');
+      }
+      ctx.driven.add(out);
+      const inputs: string[] = [];
+      for (let i: number = 0; i < node.inputs.length; i++) {
+        inputs.push(BlifModel.renameNet(node.inputs[i], rename, prefix));
+      }
+      ctx.nodes.push(new BlifNamesNode(out, inputs, node.rows, node.line));
+    }
+    for (let l: number = 0; l < source.latches.length; l++) {
+      const latch: BlifLatch = source.latches[l];
+      const out: string = BlifModel.renameNet(latch.output, rename, prefix);
+      if (ctx.driven.has(out)) {
+        throw new Error('BLIF flatten: duplicate driver for signal "' + out + '"');
+      }
+      ctx.driven.add(out);
+      const input: string = BlifModel.renameNet(latch.input, rename, prefix);
+      let control: string = latch.control;
+      if (latch.hasControl && control.toUpperCase() !== 'NIL') {
+        control = BlifModel.renameNet(control, rename, prefix);
+      }
+      ctx.latches.push(new BlifLatch(input, out, latch.type, control, latch.init,
+        latch.hasControl, latch.hasInit, latch.line));
+    }
+    for (let s: number = 0; s < source.subckts.length; s++) {
+      const sub: BlifSubckt = source.subckts[s];
+      const child: BlifModel | null = ctx.resolver.resolveModel(sub.modelName);
+      if (child === null) {
+        throw new Error('BLIF: unresolved .subckt model "' + sub.modelName + '"');
+      }
+      if (ctx.stack.has(child.name)) {
+        throw new Error('BLIF: cyclic .subckt reference involving model "' +
+          child.name + '"');
+      }
+      ctx.stack.add(child.name);
+      const childPorts: Set<string> = new Set<string>();
+      for (let p: number = 0; p < child.inputNets.length; p++) {
+        childPorts.add(child.inputNets[p]);
+      }
+      for (let p: number = 0; p < child.outputNets.length; p++) {
+        childPorts.add(child.outputNets[p]);
+      }
+      const childRename: Map<string, string> = new Map<string, string>();
+      for (let b: number = 0; b < sub.formals.length; b++) {
+        const formal: string = sub.formals[b];
+        if (!childPorts.has(formal)) {
+          throw new Error('BLIF: unknown formal "' + formal +
+            '" in .subckt instance of model "' + sub.modelName + '"');
+        }
+        childRename.set(formal,
+          BlifModel.renameNet(sub.actuals[b], rename, prefix));
+      }
+      const childPrefix: string = prefix + sub.modelName + '$' + String(s) + '/';
+      this.expandInto(ctx, child, childRename, childPrefix);
+      ctx.stack.delete(child.name);
+    }
+  }
+
+  private ensureFlat(): void {
+    if (this.subckts.length > 0) {
+      throw new Error('BLIF model "' + this.name +
+        '" has unresolved .subckt references; flatten it before evaluation');
+    }
+  }
+
+  private evaluateLevels(inputs: Value[], state: BlifSequentialState): Map<string, number> {
     const levels: Map<string, number> = new Map<string, number>();
     levels.set('$false', BLIF_STATE_ZERO);
     levels.set('$true', BLIF_STATE_ONE);
@@ -409,10 +993,24 @@ export class BlifModel {
         levels.set(BlifModel.pinSymbol(port, j), BlifModel.stateFromValueBit(bit));
       }
     }
+    for (let i: number = 0; i < this.latches.length; i++) {
+      const latch: BlifLatch = this.latches[i];
+      let level: number | undefined = state.latchLevel(latch.output);
+      if (latch.isConstant()) {
+        level = this.constantLevel(latch);
+      } else if (level === undefined) {
+        level = this.effectiveInitialLevel(latch);
+      }
+      levels.set(latch.output, level as number);
+    }
     for (let k: number = 0; k < this.evaluationOrder.length; k++) {
       const node: BlifNamesNode = this.evaluationOrder[k];
       levels.set(node.output, BlifModel.evaluateNode(node, levels));
     }
+    return levels;
+  }
+
+  private translateOutputs(levels: Map<string, number>): Value[] {
     const out: Value[] = new Array<Value>(this.outputs.length);
     for (let i: number = 0; i < this.outputs.length; i++) {
       const port: BlifPort = this.outputs[i];
@@ -428,7 +1026,62 @@ export class BlifModel {
     return out;
   }
 
-  private static logicalLines(source: string): BlifLogicalLine[] {
+  private resolveControl(latch: BlifLatch, levels: Map<string, number>,
+    clock: Sig): number {
+    if (latch.hasControl && latch.control.toUpperCase() !== 'NIL') {
+      return BlifModel.levelOf(levels, latch.control);
+    }
+    return clock as number;
+  }
+
+  private constantLevel(latch: BlifLatch): number {
+    return latch.type === 'high' ? BLIF_STATE_ONE : BLIF_STATE_ZERO;
+  }
+
+  private effectiveInitialLevel(latch: BlifLatch): number {
+    if (latch.isConstant()) {
+      return this.constantLevel(latch);
+    }
+    return latch.initialLevel();
+  }
+
+  private static renameNet(net: string, rename: Map<string, string>,
+    prefix: string): string {
+    const bound: string | undefined = rename.get(net);
+    if (bound !== undefined) {
+      return bound;
+    }
+    return prefix + net;
+  }
+
+  private static nextLatchLevel(latch: BlifLatch, data: number, control: number,
+    previous: number, oldQ: number): number {
+    if (latch.type === 'high') {
+      return BLIF_STATE_ONE;
+    }
+    if (latch.type === 'low') {
+      return BLIF_STATE_ZERO;
+    }
+    if (latch.type === 'as') {
+      return data;
+    }
+    if (latch.type === 'ah') {
+      return control === BLIF_STATE_ONE ? data : oldQ;
+    }
+    if (latch.type === 'al') {
+      return control === BLIF_STATE_ZERO ? data : oldQ;
+    }
+    if (latch.type === 're') {
+      return previous === BLIF_STATE_ZERO && control === BLIF_STATE_ONE ? data : oldQ;
+    }
+    if (latch.type === 'fe') {
+      return previous === BLIF_STATE_ONE && control === BLIF_STATE_ZERO ? data : oldQ;
+    }
+    return oldQ;
+  }
+
+  private static logicalLines(source: string,
+    comments: string[]): BlifLogicalLine[] {
     const physical: string[] = source.split(/\r\n|\r|\n/);
     const result: BlifLogicalLine[] = [];
     let buffer: string = '';
@@ -438,6 +1091,7 @@ export class BlifModel {
       let raw: string = physical[i];
       const hash: number = raw.indexOf('#');
       if (hash >= 0) {
+        comments.push(raw.substring(hash).replace(/\s+$/, ''));
         raw = raw.substring(0, hash);
       }
       let end: number = raw.length;
@@ -546,6 +1200,34 @@ export class BlifModel {
     rows.sort((left: string, right: string): number =>
       BlifModel.compareStrings(left, right));
     return rows;
+  }
+
+  private static canonicalLatches(latches: BlifLatch[]): string[] {
+    const out: string[] = new Array<string>(latches.length);
+    for (let i: number = 0; i < latches.length; i++) {
+      out[i] = latches[i].text();
+    }
+    out.sort((left: string, right: string): number =>
+      BlifModel.compareStrings(left, right));
+    return out;
+  }
+
+  private static canonicalSubckts(subckts: BlifSubckt[]): string[] {
+    const out: string[] = new Array<string>(subckts.length);
+    for (let i: number = 0; i < subckts.length; i++) {
+      out[i] = subckts[i].sortKey();
+    }
+    out.sort((left: string, right: string): number =>
+      BlifModel.compareStrings(left, right));
+    return out;
+  }
+
+  private static canonicalDirectives(directives: BlifDirective[]): string[] {
+    const out: string[] = new Array<string>(directives.length);
+    for (let i: number = 0; i < directives.length; i++) {
+      out[i] = directives[i].text;
+    }
+    return out;
   }
 
   private static buildPorts(netNames: string[], direction: string): BlifPort[] {

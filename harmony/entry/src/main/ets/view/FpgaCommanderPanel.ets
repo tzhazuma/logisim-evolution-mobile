@@ -15,6 +15,9 @@ import { util } from '@kit.ArkTS';
 import { CircProject } from '../core/CircProject';
 import { CircFileStore, CircFileError, CircFileErrorKind } from '../core/CircFileStore';
 import { FpgaBoardCatalog, FpgaCatalogBoardEntry } from '../core/FpgaBoardCatalog';
+import { FpgaNetlist, FpgaNetlistAnalysis } from '../core/FpgaNetlist';
+import { generateFpgaVhdl, generateFpgaVerilog } from '../core/FpgaHdlGenerator';
+import { CircTextExporter } from './CircDocumentExport';
 import {
   FpgaBoard,
   FpgaBoardPin,
@@ -107,6 +110,7 @@ export struct FpgaCommanderPanel {
   @State boardWarnings: string = '';
   @State rows: FpgaPortRow[] = [];
   @State drcText: string = '';
+  @State hdlText: string = '';
   @State drcSummary: string = '';
   @State drcOk: boolean = true;
   @State status: string = '正在载入 FPGA 开发板目录…';
@@ -628,6 +632,60 @@ export struct FpgaCommanderPanel {
     }
   }
 
+  private async exportHdl(vhdl: boolean): Promise<void> {
+    if (this.exporting || this.busy) {
+      return;
+    }
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.setStatus('当前没有可生成 HDL 的工程', true);
+      return;
+    }
+    this.exporting = true;
+    this.setStatus(vhdl ? '正在生成 VHDL…' : '正在生成 Verilog…', false);
+    try {
+      const netlist: FpgaNetlist = FpgaNetlist.build(project, this.circuitName);
+      const analysis: FpgaNetlistAnalysis = netlist.analysis;
+      this.hdlText = analysis.toText();
+      if (!analysis.isValid()) {
+        this.setStatus('网表分析未通过：' + analysis.unsupported.length +
+          ' 个不支持组件，' + analysis.errors.length + ' 个错误', true);
+        return;
+      }
+      let constraints: FpgaConstraint[] | null = null;
+      const board: FpgaBoard | null = this.selectedBoard;
+      if (board !== null && this.specs.length > 0) {
+        try {
+          constraints = generateFpgaConstraints(board, this.specs);
+        } catch (err) {
+          constraints = null;
+        }
+      }
+      const text: string = vhdl ? generateFpgaVhdl(netlist, constraints) :
+        generateFpgaVerilog(netlist, constraints);
+      const base: string = this.circuitName.length > 0 ? this.circuitName : netlist.topName;
+      const suffix: string = vhdl ? '.vhd' : '.v';
+      const defaultName: string = vhdl ? 'circuit.vhd' : 'circuit.v';
+      const choices: string[] = vhdl ? ['VHDL 源码 (.vhd)|.vhd'] :
+        ['Verilog 源码 (.v)|.v'];
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircTextExporter.saveText(context, text, base,
+        suffix, defaultName, choices);
+      if (uri === null) {
+        this.setStatus('已取消导出', false);
+        return;
+      }
+      const warningNote: string = analysis.warnings.length > 0 ?
+        '（' + analysis.warnings.length + ' 个警告）' : '';
+      this.setStatus('已导出：' + CircTextExporter.fileName(base, suffix, defaultName) +
+        warningNote, false);
+    } catch (err) {
+      this.setStatus('HDL 导出失败：' + FpgaCommanderPanel.describe(err), true);
+    } finally {
+      this.exporting = false;
+    }
+  }
+
   // -------------------------------------------------------------------------------------------
   // UI
 
@@ -791,6 +849,20 @@ export struct FpgaCommanderPanel {
               }
             })
             FpgaActionChip({
+              label: '导出 VHDL',
+              disabled: this.exporting || this.busy,
+              onTap: (): void => {
+                this.exportHdl(true);
+              }
+            })
+            FpgaActionChip({
+              label: '导出 Verilog',
+              disabled: this.exporting || this.busy,
+              onTap: (): void => {
+                this.exportHdl(false);
+              }
+            })
+            FpgaActionChip({
               label: '清空分配',
               onTap: (): void => {
                 this.clearAll();
@@ -931,6 +1003,25 @@ export struct FpgaCommanderPanel {
               }
               .width('100%')
               Text(this.drcText)
+                .fontSize(11)
+                .fontColor('#cbd5e1')
+                .fontFamily('monospace')
+                .width('100%')
+            }
+            .width('100%')
+            .padding(10)
+            .backgroundColor(CARD_DARK)
+            .borderRadius(10)
+            .border({ width: 1, color: BORDER })
+            .alignItems(HorizontalAlign.Start)
+          }
+          if (this.hdlText.length > 0) {
+            Column({ space: 4 }) {
+              Text('HDL 网表分析')
+                .fontSize(12)
+                .fontColor(MUTED)
+                .width('100%')
+              Text(this.hdlText)
                 .fontSize(11)
                 .fontColor('#cbd5e1')
                 .fontFamily('monospace')

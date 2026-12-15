@@ -190,6 +190,229 @@ public final class CircProjectEditor {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Wire editing. All operations return a new project and leave the input untouched.
+
+    /** Appends an orthogonal, non-zero length wire segment to the circuit. */
+    public static CircProject addWire(CircProject project, String circuitName,
+            CircProject.Point from, CircProject.Point to) {
+        final CircProject.Circuit circuit = requireCircuit(project, circuitName);
+        final CircProject.Wire wire = WireEdit.createWire(from, to);
+        final var wires = new ArrayList<>(circuit.wires());
+        wires.add(wire);
+        final var parts = new ArrayList<>(circuit.parts());
+        insertWirePart(parts, wires.size() - 1);
+        return replaceCircuit(project, circuitName,
+                rebuildCircuit(circuit, circuit.components(), wires, parts));
+    }
+
+    /** Removes the wire at {@code index}, keeping later wire indices and XML order consistent. */
+    public static CircProject deleteWire(CircProject project, String circuitName, int index) {
+        final CircProject.Circuit circuit = requireCircuit(project, circuitName);
+        requireWire(circuit, index);
+        final var wires = new ArrayList<>(circuit.wires());
+        wires.remove(index);
+        final var parts = new ArrayList<CircProject.XmlPart>();
+        for (final var part : circuit.parts()) {
+            if (part.kind == CircProject.XmlPart.Kind.WIRE) {
+                if (part.index == index) {
+                    continue;
+                }
+                if (part.index > index) {
+                    parts.add(CircProject.XmlPart.wire(part.index - 1));
+                    continue;
+                }
+            }
+            parts.add(part);
+        }
+        return replaceCircuit(project, circuitName,
+                rebuildCircuit(circuit, circuit.components(), wires, parts));
+    }
+
+    /**
+     * Splits the wire at {@code index} at an interior point into two collinear segments.
+     * Both resulting segments inherit the original wire's extra attributes and children.
+     */
+    public static CircProject splitWire(CircProject project, String circuitName,
+            int index, CircProject.Point point) {
+        final CircProject.Circuit circuit = requireCircuit(project, circuitName);
+        final CircProject.Wire wire = requireWire(circuit, index);
+        WireEdit.requireValidPoint(point, "point");
+        if (!WireEdit.isStrictlyInside(wire, point)) {
+            throw new IllegalArgumentException("point must lie strictly inside wire " + index
+                    + ": " + WireEdit.formatPoint(point));
+        }
+        final CircProject.Wire first =
+                WireEdit.copyWireWithEndpoints(wire, wire.from(), point);
+        final CircProject.Wire second =
+                WireEdit.copyWireWithEndpoints(wire, point, wire.to());
+        final var wires = new ArrayList<>(circuit.wires());
+        wires.set(index, first);
+        wires.add(index + 1, second);
+        final var parts = new ArrayList<CircProject.XmlPart>();
+        for (final var part : circuit.parts()) {
+            if (part.kind == CircProject.XmlPart.Kind.WIRE) {
+                if (part.index == index) {
+                    parts.add(CircProject.XmlPart.wire(index));
+                    parts.add(CircProject.XmlPart.wire(index + 1));
+                    continue;
+                }
+                if (part.index > index) {
+                    parts.add(CircProject.XmlPart.wire(part.index + 1));
+                    continue;
+                }
+            }
+            parts.add(part);
+        }
+        return replaceCircuit(project, circuitName,
+                rebuildCircuit(circuit, circuit.components(), wires, parts));
+    }
+
+    /** Adds a bend point on a wire; equivalent to splitting the wire at that interior point. */
+    public static CircProject addBendPoint(CircProject project, String circuitName,
+            int index, CircProject.Point point) {
+        return splitWire(project, circuitName, index, point);
+    }
+
+    /**
+     * Repeatedly merges untouched collinear segments that touch at a single endpoint.
+     * Overlapping segments and wires carrying extra metadata are left for diagnostics.
+     */
+    public static CircProject simplifyCollinear(CircProject project, String circuitName) {
+        final CircProject.Circuit circuit = requireCircuit(project, circuitName);
+        final var wires = new ArrayList<>(circuit.wires());
+        List<CircProject.XmlPart> parts = new ArrayList<>(circuit.parts());
+        boolean changed = false;
+        while (true) {
+            boolean merged = false;
+            outer:
+            for (int i = 0; i < wires.size(); i++) {
+                for (int j = i + 1; j < wires.size(); j++) {
+                    final CircProject.Wire result =
+                            WireEdit.mergeCollinear(wires.get(i), wires.get(j));
+                    if (result == null) {
+                        continue;
+                    }
+                    wires.set(i, result);
+                    wires.remove(j);
+                    parts = removeWirePart(parts, j);
+                    changed = true;
+                    merged = true;
+                    break outer;
+                }
+            }
+            if (!merged) {
+                break;
+            }
+        }
+        if (!changed) {
+            return project;
+        }
+        return replaceCircuit(project, circuitName,
+                rebuildCircuit(circuit, circuit.components(), wires, parts));
+    }
+
+    /** Alias for {@link #simplifyCollinear(CircProject, String)}. */
+    public static CircProject mergeCollinearWires(CircProject project, String circuitName) {
+        return simplifyCollinear(project, circuitName);
+    }
+
+    /**
+     * Moves one endpoint of the wire at {@code index} to {@code newPoint}. The resulting segment
+     * must remain orthogonal and non-zero length; other wires are untouched.
+     */
+    public static CircProject moveWireEndpoint(CircProject project, String circuitName,
+            int index, boolean moveFrom, CircProject.Point newPoint) {
+        final CircProject.Circuit circuit = requireCircuit(project, circuitName);
+        final CircProject.Wire old = requireWire(circuit, index);
+        WireEdit.requireValidPoint(newPoint, "point");
+        final CircProject.Point oldFrom = old.from();
+        final CircProject.Point oldTo = old.to();
+        final CircProject.Point current = moveFrom ? oldFrom : oldTo;
+        if (WireEdit.pointEquals(current, newPoint)) {
+            return project;
+        }
+        final CircProject.Wire replacement = moveFrom
+                ? WireEdit.copyWireWithEndpoints(old, newPoint, oldTo)
+                : WireEdit.copyWireWithEndpoints(old, oldFrom, newPoint);
+        final var wires = new ArrayList<>(circuit.wires());
+        wires.set(index, replacement);
+        return replaceCircuit(project, circuitName,
+                rebuildCircuit(circuit, circuit.components(), wires,
+                        new ArrayList<>(circuit.parts())));
+    }
+
+    /** Convenience wrapper for moving the {@code from} endpoint of a wire. */
+    public static CircProject moveWireFrom(CircProject project, String circuitName,
+            int index, CircProject.Point newPoint) {
+        return moveWireEndpoint(project, circuitName, index, true, newPoint);
+    }
+
+    /** Convenience wrapper for moving the {@code to} endpoint of a wire. */
+    public static CircProject moveWireTo(CircProject project, String circuitName,
+            int index, CircProject.Point newPoint) {
+        return moveWireEndpoint(project, circuitName, index, false, newPoint);
+    }
+
+    /**
+     * Moves every wire endpoint at {@code from} to {@code to} as one atomic edit. The operation
+     * throws when any affected segment would become non-orthogonal, zero-length or invalid, and
+     * leaves the project untouched in that case.
+     */
+    public static CircProject moveWireVertex(CircProject project, String circuitName,
+            CircProject.Point from, CircProject.Point to) {
+        final CircProject.Circuit circuit = requireCircuit(project, circuitName);
+        WireEdit.requireValidPoint(from, "from");
+        WireEdit.requireValidPoint(to, "to");
+        if (WireEdit.pointEquals(from, to)) {
+            return project;
+        }
+        final var wires = new ArrayList<>(circuit.wires());
+        final CircProject.Point[] newFroms = new CircProject.Point[wires.size()];
+        final CircProject.Point[] newTos = new CircProject.Point[wires.size()];
+        boolean affected = false;
+        for (int i = 0; i < wires.size(); i++) {
+            final CircProject.Wire wire = wires.get(i);
+            if (wire == null) {
+                continue;
+            }
+            final boolean fromMatches = WireEdit.pointEquals(wire.from(), from);
+            final boolean toMatches = WireEdit.pointEquals(wire.to(), from);
+            if (!fromMatches && !toMatches) {
+                continue;
+            }
+            affected = true;
+            final CircProject.Point nextFrom = fromMatches ? to : wire.from();
+            final CircProject.Point nextTo = toMatches ? to : wire.to();
+            if (!WireEdit.isOrthogonal(nextFrom, nextTo)
+                    || WireEdit.isZeroLength(nextFrom, nextTo)) {
+                throw new IllegalArgumentException("cannot move wire vertex "
+                        + WireEdit.formatPoint(from) + " to " + WireEdit.formatPoint(to)
+                        + ": wire " + i + " would not be a valid orthogonal segment");
+            }
+            newFroms[i] = nextFrom;
+            newTos[i] = nextTo;
+        }
+        if (!affected) {
+            return project;
+        }
+        for (int i = 0; i < wires.size(); i++) {
+            if (newFroms[i] != null) {
+                wires.set(i, WireEdit.copyWireWithEndpoints(wires.get(i),
+                        newFroms[i], newTos[i]));
+            }
+        }
+        return replaceCircuit(project, circuitName,
+                rebuildCircuit(circuit, circuit.components(), wires,
+                        new ArrayList<>(circuit.parts())));
+    }
+
+    /** Reports duplicate, overlapping, degenerate and wire-net conflict diagnostics. */
+    public static List<WireEdit.WireIssue> diagnoseWires(CircProject project,
+            String circuitName) {
+        return WireEdit.diagnoseWires(requireCircuit(project, circuitName));
+    }
+
+    // ---------------------------------------------------------------------------------------------
 
     private static CircProject.Circuit requireCircuit(CircProject project, String circuitName) {
         Objects.requireNonNull(project, "project must not be null");
@@ -207,10 +430,63 @@ public final class CircProjectEditor {
         return circuit.components().get(index);
     }
 
+    private static CircProject.Wire requireWire(CircProject.Circuit circuit, int index) {
+        if (index < 0 || index >= circuit.wires().size()) {
+            throw new IllegalArgumentException("wire index out of range: " + index);
+        }
+        return circuit.wires().get(index);
+    }
+
     private static CircProject.Circuit rebuildCircuit(CircProject.Circuit circuit,
             List<CircProject.Component> components, List<CircProject.XmlPart> parts) {
+        return rebuildCircuit(circuit, components, circuit.wires(), parts);
+    }
+
+    private static CircProject.Circuit rebuildCircuit(CircProject.Circuit circuit,
+            List<CircProject.Component> components, List<CircProject.Wire> wires,
+            List<CircProject.XmlPart> parts) {
         return new CircProject.Circuit(circuit.name(), circuit.attributes(),
-                circuit.extraAttributes(), components, circuit.wires(), parts);
+                circuit.extraAttributes(), components, wires, parts);
+    }
+
+    private static void insertWirePart(List<CircProject.XmlPart> parts, int index) {
+        int lastWire = -1;
+        int lastComponent = -1;
+        for (int i = 0; i < parts.size(); i++) {
+            final var part = parts.get(i);
+            if (part.kind == CircProject.XmlPart.Kind.WIRE) {
+                lastWire = i;
+            } else if (part.kind == CircProject.XmlPart.Kind.COMPONENT) {
+                lastComponent = i;
+            }
+        }
+        final int insertAt;
+        if (lastWire >= 0) {
+            insertAt = lastWire + 1;
+        } else if (lastComponent >= 0) {
+            insertAt = lastComponent + 1;
+        } else {
+            insertAt = parts.size();
+        }
+        parts.add(insertAt, CircProject.XmlPart.wire(index));
+    }
+
+    private static List<CircProject.XmlPart> removeWirePart(
+            List<CircProject.XmlPart> parts, int index) {
+        final var result = new ArrayList<CircProject.XmlPart>();
+        for (final var part : parts) {
+            if (part.kind == CircProject.XmlPart.Kind.WIRE) {
+                if (part.index == index) {
+                    continue;
+                }
+                if (part.index > index) {
+                    result.add(CircProject.XmlPart.wire(part.index - 1));
+                    continue;
+                }
+            }
+            result.add(part);
+        }
+        return result;
     }
 
     private static void insertComponentPart(List<CircProject.XmlPart> parts, int index) {

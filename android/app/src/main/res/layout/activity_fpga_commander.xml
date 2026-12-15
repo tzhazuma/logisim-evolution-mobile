@@ -65,6 +65,17 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/fpga_export_csv" />
+            <Button
+                android:id="@+id/btn_fpga_vhdl"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_export_vhdl" />
+
+            <Button
+                android:id="@+id/btn_fpga_verilog"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_export_verilog" />
 
             <Button
                 android:id="@+id/btn_fpga_clear"

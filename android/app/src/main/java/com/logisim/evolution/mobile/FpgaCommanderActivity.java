@@ -23,6 +23,8 @@ import com.logisim.evolution.mobile.core.FpgaCircuitPorts;
 import com.logisim.evolution.mobile.core.FpgaConstraints;
 import com.logisim.evolution.mobile.core.FpgaDirection;
 import com.logisim.evolution.mobile.core.FpgaDrc;
+import com.logisim.evolution.mobile.core.FpgaHdlGenerator;
+import com.logisim.evolution.mobile.core.FpgaNetlist;
 import com.logisim.evolution.mobile.core.FpgaPinAssignment;
 import com.logisim.evolution.mobile.core.FpgaPort;
 
@@ -49,6 +51,8 @@ public final class FpgaCommanderActivity extends Activity {
 
     private static final int REQUEST_EXPORT_TEXT = 51;
     private static final int REQUEST_EXPORT_CSV = 52;
+    private static final int REQUEST_EXPORT_VHDL = 54;
+    private static final int REQUEST_EXPORT_VERILOG = 55;
     private static final String BOARDS_DIR = "boards";
 
     private static final int COLOR_TEXT = 0xFFE2E8F0;
@@ -83,6 +87,7 @@ public final class FpgaCommanderActivity extends Activity {
     private CircProject project;
     private String pendingExportText;
     private String pendingExportName;
+    private String pendingExportNote = "";
 
     private static final class AssetSource implements FpgaBoardCatalog.AssetSource {
         private final AssetManager assets;
@@ -134,6 +139,10 @@ public final class FpgaCommanderActivity extends Activity {
                 .setOnClickListener(view -> requestExport(false));
         findViewById(R.id.btn_fpga_export_csv)
                 .setOnClickListener(view -> requestExport(true));
+        findViewById(R.id.btn_fpga_vhdl)
+                .setOnClickListener(view -> requestHdlExport(true));
+        findViewById(R.id.btn_fpga_verilog)
+                .setOnClickListener(view -> requestHdlExport(false));
         findViewById(R.id.btn_fpga_clear).setOnClickListener(view -> clearAllAssignments());
         findViewById(R.id.btn_fpga_back).setOnClickListener(view -> finish());
 
@@ -760,22 +769,81 @@ public final class FpgaCommanderActivity extends Activity {
         startActivityForResult(intent, csv ? REQUEST_EXPORT_CSV : REQUEST_EXPORT_TEXT);
     }
 
+    private void requestHdlExport(boolean vhdl) {
+        if (project == null) {
+            setStatus(getString(R.string.fpga_hdl_project_none), true);
+            showToast(getString(R.string.fpga_hdl_project_none));
+            return;
+        }
+        final FpgaNetlist netlist;
+        try {
+            netlist = FpgaNetlist.build(project,
+                    circuitName == null || circuitName.isEmpty() ? null : circuitName);
+        } catch (RuntimeException error) {
+            setStatus(getString(R.string.fpga_hdl_failed, describe(error)), true);
+            showToast(getString(R.string.fpga_hdl_failed, describe(error)));
+            return;
+        }
+        final FpgaNetlist.Analysis analysis = netlist.analysis();
+        if (drcReport != null) {
+            drcReport.setText(analysis.toText());
+        }
+        if (!analysis.isValid()) {
+            final String message = getString(R.string.fpga_hdl_invalid,
+                    analysis.unsupported().size(), analysis.errors().size());
+            setStatus(message, true);
+            showToast(message);
+            return;
+        }
+        FpgaConstraints constraints = null;
+        if (selectedBoard != null && !ports.isEmpty()) {
+            try {
+                constraints = FpgaConstraints.fromAssignments(selectedBoard, ports, assignments);
+            } catch (RuntimeException ignored) {
+                constraints = null;
+            }
+        }
+        final String content;
+        try {
+            content = vhdl
+                    ? FpgaHdlGenerator.generateVhdl(netlist, constraints)
+                    : FpgaHdlGenerator.generateVerilog(netlist, constraints);
+        } catch (RuntimeException error) {
+            setStatus(getString(R.string.fpga_hdl_failed, describe(error)), true);
+            showToast(getString(R.string.fpga_hdl_failed, describe(error)));
+            return;
+        }
+        pendingExportText = content;
+        pendingExportNote = analysis.warnings().isEmpty() ? ""
+                : " · " + getString(R.string.fpga_hdl_warnings, analysis.warnings().size());
+        pendingExportName = netlist.topName() + (vhdl ? "_vhdl.vhd" : "_verilog.v");
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, pendingExportName);
+        startActivityForResult(intent, vhdl ? REQUEST_EXPORT_VHDL : REQUEST_EXPORT_VERILOG);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_EXPORT_TEXT && requestCode != REQUEST_EXPORT_CSV) {
+        if (requestCode != REQUEST_EXPORT_TEXT && requestCode != REQUEST_EXPORT_CSV
+                && requestCode != REQUEST_EXPORT_VHDL && requestCode != REQUEST_EXPORT_VERILOG) {
             return;
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             pendingExportText = null;
             pendingExportName = null;
+            pendingExportNote = "";
             return;
         }
         final Uri uri = data.getData();
         final String content = pendingExportText;
         final String name = pendingExportName;
+        final String note = pendingExportNote == null ? "" : pendingExportNote;
         pendingExportText = null;
         pendingExportName = null;
+        pendingExportNote = "";
         if (content == null) {
             return;
         }
@@ -790,7 +858,7 @@ public final class FpgaCommanderActivity extends Activity {
                     if (!isAlive()) {
                         return;
                     }
-                    final String message = getString(R.string.fpga_export_done, name);
+                    final String message = getString(R.string.fpga_export_done, name) + note;
                     setStatus(message, false);
                     showToast(message);
                 });
