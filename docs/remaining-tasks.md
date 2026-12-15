@@ -65,7 +65,7 @@ flowchart TD
   class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O2,O3 done;
 ```
 
-图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：65 项完成，31 项未完成，共 96 个工作包。
+图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：68 项完成，31 项未完成，共 99 个工作包。
 
 ### 当前完成度表
 
@@ -77,9 +77,9 @@ flowchart TD
 | 编辑器与项目工作流 | 14 | 8 | 偏好应用、外观、层次调试、电路树等 |
 | 完整器件库验收 | 0 | 2 | 图形/端口一致性、198 器件行为验收 |
 | 分析、Chronogram 与导出 | 14 | 2 | 批量目录/缩放/printer view、性能 |
-| 外部语言、FPGA 与板卡 | 7 | 9 | VHDL 编辑器、BLIF 合成、Tcl/Verilog、SoC 调试、板卡编辑器 |
+| 外部语言、FPGA 与板卡 | 10 | 9 | VHDL 图形编辑、BLIF 合成、Tcl 控制台/Verilog、SoC 调试、板卡编辑器 |
 | 验证与发布 | 0 | 7 | 统一语料、设备安装、发布包 |
-| **合计** | **65** | **31** | 共 **96** 个工作包 |
+| **合计** | **68** | **31** | 共 **99** 个工作包 |
 
 另有只读上游功能审计已完成，新增或拆分 15 个独立工作包；项目合并、外观编辑、测试向量、HEX 编辑、PLA 编辑、SoC 调试和导出格式等已纳入清单。
 
@@ -188,7 +188,7 @@ flowchart TD
 - 偏好设置界面与持久化存储已接入两端首页（Android `PreferencesActivity`、HarmonyOS `PreferencesPanel`）。
 - 两端画布已接入多选/框选/对齐/分布、导线绘制/拆分/合并/端点移动/诊断；JPEG/GIF/批量 ZIP 导出与 FPGA VHDL/Verilog 导出已接入界面。
 - BLIF 核心已支持 `.latch`、`.subckt`、层次展平与顺序仿真，并解析 `.clock`/`.gate`/`.mlatch` 与 FSM 保留块。
-- 两端系统打印与打印选项已接入 `.circ` 页面；`VhdlCore`、RV32IM SoC 汇编器/反汇编器/参考 CPU 核心完成自检，待接入界面。
+- 两端系统打印与打印选项、VHDL 工作台、SoC RV32IM 汇编工作台已接入；受限 Tcl 解释器核心与 FPGA 板卡编辑核心完成自检。
 - 全部器件映射后，仍需完成 8/16 位浮点格式、全器件行为验收、平台服务接入、FPGA UI 与完整编辑器，才能视为全功能版本。
 
 ## 6. 分析、Chronogram 与导出
@@ -213,21 +213,24 @@ flowchart TD
 ## 7. 外部语言、FPGA 与板卡
 
 - [x] VHDL 模型、解析、校验、生成与仿真核心（两端 `VhdlCore`：entity/architecture、端口/信号/常量/组件声明、组合赋值、条件/选择赋值、时钟进程与异步复位、组件实例、诊断与模板；Java/ArkTS 自检通过）
-- [ ] VHDL 编辑器界面与图形化实体/架构编辑
-- [ ] VHDL 仿真接口及 Modelsim/Questa 外部服务
+- [x] VHDL 编辑/校验/模板/仿真/导出工作台界面（两端 `VhdlEditorPanel`/`VhdlEditorActivity`，主界面入口已接入）
+- [ ] VHDL 图形化实体/架构编辑
+- [ ] VHDL 外部仿真接口（Modelsim/Questa）与外部工具服务
 - [x] BLIF 组合 `.names` 读取、稳定生成和统一四态仿真（Java/Harmony 共同语料互读通过）
 - [x] BLIF `.latch`、`.subckt`、层次展开与顺序仿真（按模型解析/展平、环检测、未知指令与注释保留）
 - [x] BLIF `.clock`/`.gate`/`.mlatch` 解析校验、`.clock` 逻辑步进与 FSM 块/指令保留（两端自检通过）
 - [ ] BLIF `.gate` 逻辑合成、`.exdc` don't-care 合并与 FSM 状态机综合
-- [ ] Tcl 控制台及移动端解释器/受控执行服务
+- [x] 移动端受限 Tcl 解释器核心（两端，支持常用命令/过程/表达式/列表字符串，带命令/递归/输出预算与危险命令禁用）
+- [ ] Tcl 控制台界面与受控执行服务接入
 - [ ] Verilog 导入和 Yosys 外部服务
 - [x] FPGA Commander 界面：31 板选择、端口提取、自动引脚分配、约束编辑/清除、DRC 报告与约束文本/CSV 导出（两端已接入 `.circ` 页面）
 - [x] FPGA 网表映射与 VHDL/Verilog 生成（两端 `FpgaNetlist`/`FpgaHdlGenerator` 核心与 FPGA Commander 导出入口；支持门、常量、分线器、Tunnel、DFF/Register，其他器件明确报告不支持）
 - [x] 31 块板卡模型加载、引脚数据与约束 DRC 校验（两端全部 31 板自检通过；硬件下载验证未做）
 - [ ] Vivado/Quartus 下载外部工具服务
 - [ ] JAR/自定义库兼容策略与沙箱说明
-- [ ] SoC 汇编编辑/汇编/下载、LSS 查看、断点、总线事务注入和跟踪窗口（两端 RV32IM 汇编器/反汇编器/参考 CPU 核心已完成自检，待接入界面）
-- [ ] 自定义 FPGA 板卡编辑保存及 FPGA Commander 流程报告视图
+- [x] SoC RV32IM 汇编工作台：编辑、汇编、反汇编/Listing、运行/单步/重置、寄存器查看、HEX/Listing 导出（两端核心与界面，主界面入口已接入）
+- [ ] SoC 硬件下载、断点、总线事务注入和跟踪窗口
+- [ ] 自定义 FPGA 板卡编辑保存及 FPGA Commander 流程报告视图（两端 `FpgaBoardEditor` 编辑/校验/XML/目录保存核心与自检已完成，待接入界面）
 
 ## 8. 验证与发布
 

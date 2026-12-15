@@ -260,6 +260,10 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         findViewById(R.id.btn_recent).setOnClickListener(view -> showRecentProjects());
         findViewById(R.id.btn_settings).setOnClickListener(view ->
                 startActivity(new Intent(this, PreferencesActivity.class)));
+        findViewById(R.id.btn_soc_workbench).setOnClickListener(view ->
+                startActivity(new Intent(this, SocWorkbenchActivity.class)));
+        findViewById(R.id.btn_vhdl_editor).setOnClickListener(view ->
+                VhdlEditorActivity.open(this, ""));
         findViewById(R.id.btn_circ_sample).setOnClickListener(view ->
                 startActivity(new Intent(this, CircDocumentActivity.class)));
         findViewById(R.id.btn_circ_migrate).setOnClickListener(view ->

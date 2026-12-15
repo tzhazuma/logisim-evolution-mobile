@@ -176,6 +176,16 @@
                     android:text="@string/circ_migrate" />
 
                 <Button
+                    android:id="@+id/btn_soc_workbench"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/soc_entry" />
+
+                <Button
+                    android:id="@+id/btn_vhdl_editor"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/vhdl_entry" />
+
+                <Button
                     android:id="@+id/btn_settings"
                     style="@style/Widget.LogisimMobile.Button"
                     android:text="@string/btn_settings" />

@@ -11,6 +11,8 @@ import { DEFAULT_RECENT_LIMIT, RECENT_KIND_LEGACY, RecentProjects } from '../sto
 import type { RecentProject } from '../store/RecentProjects';
 import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/CircuitCanvas';
 import { PreferencesPanel } from '../view/PreferencesPanel';
+import { SocWorkbenchPanel } from '../view/SocWorkbenchPanel';
+import { VhdlEditorPanel } from '../view/VhdlEditorPanel';
 
 interface PaletteItem {
   type: CompType;
@@ -51,6 +53,8 @@ struct Index {
   @State saveStateText: string = '已保存';
   @State showRecent: boolean = false;
   @State showPreferences: boolean = false;
+  @State showSocWorkbench: boolean = false;
+  @State showVhdlEditor: boolean = false;
   @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
   private session: AutoSaveSession | null = null;
@@ -401,6 +405,20 @@ struct Index {
     this.showPreferences = true;
   }
 
+  private openSocWorkbench(): void {
+    this.showRecent = false;
+    this.showPreferences = false;
+    this.showVhdlEditor = false;
+    this.showSocWorkbench = true;
+  }
+
+  private openVhdlEditor(): void {
+    this.showRecent = false;
+    this.showPreferences = false;
+    this.showSocWorkbench = false;
+    this.showVhdlEditor = true;
+  }
+
   private pad2(value: number): string {
     return value < 10 ? '0' + value : '' + value;
   }
@@ -627,7 +645,19 @@ struct Index {
   }
 
   build() {
-    if (this.showPreferences) {
+    if (this.showVhdlEditor) {
+      VhdlEditorPanel({
+        onBack: (): void => {
+          this.showVhdlEditor = false;
+        }
+      })
+    } else if (this.showSocWorkbench) {
+      SocWorkbenchPanel({
+        onBack: (): void => {
+          this.showSocWorkbench = false;
+        }
+      })
+    } else if (this.showPreferences) {
       PreferencesPanel({
         onBack: (): void => {
           this.showPreferences = false;
@@ -649,6 +679,24 @@ struct Index {
               .fontSize(19)
               .fontWeight(700)
               .fontColor('#e2e8f0')
+            Text('SoC 汇编')
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.openSocWorkbench();
+              })
+            Text('VHDL')
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.openVhdlEditor();
+              })
             Text('设置')
               .fontSize(11)
               .fontColor('#7dd3fc')

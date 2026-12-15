@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/soc_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas_bg"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/soc_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="10dp"
+        android:text="@string/soc_workbench_title"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_panel"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="8dp">
+
+            <Button
+                android:id="@+id/btn_soc_assemble"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_assemble" />
+
+            <Button
+                android:id="@+id/btn_soc_disassemble"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_disassemble" />
+
+            <Button
+                android:id="@+id/btn_soc_listing"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_listing" />
+
+            <Button
+                android:id="@+id/btn_soc_run"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_run" />
+
+            <Button
+                android:id="@+id/btn_soc_step"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_step" />
+
+            <Button
+                android:id="@+id/btn_soc_reset"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_reset" />
+
+            <Button
+                android:id="@+id/btn_soc_export_hex"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_export_hex" />
+
+            <Button
+                android:id="@+id/btn_soc_export_listing"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/soc_btn_export_listing" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView
+        style="@style/Text.LogisimMobile.RowLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="6dp"
+        android:paddingBottom="4dp"
+        android:text="@string/soc_source_label" />
+
+    <EditText
+        android:id="@+id/soc_source"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/panel"
+        android:fontFamily="monospace"
+        android:gravity="top|start"
+        android:hint="@string/soc_source_hint"
+        android:inputType="textMultiLine|textNoSuggestions"
+        android:padding="10dp"
+        android:scrollbars="vertical"
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_secondary"
+        android:textSize="13sp"
+        android:typeface="monospace" />
+
+    <TextView
+        style="@style/Text.LogisimMobile.RowLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp"
+        android:text="@string/soc_output_label" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/panel_dark"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/soc_output"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textColor="@color/text_primary"
+            android:textIsSelectable="true"
+            android:textSize="12sp"
+            android:typeface="monospace" />
+    </ScrollView>
+
+</LinearLayout>

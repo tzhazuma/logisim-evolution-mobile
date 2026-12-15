@@ -509,4 +509,57 @@
     <string name="pref_save">保存</string>
     <string name="pref_back">返回</string>
     <string name="pref_saved">设置已保存</string>
+    <string name="soc_entry">SoC 汇编</string>
+    <string name="vhdl_entry">VHDL</string>
+    <string name="soc_workbench_title">SoC 汇编工作台 · RV32IM</string>
+    <string name="soc_btn_assemble">汇编</string>
+    <string name="soc_btn_disassemble">反汇编</string>
+    <string name="soc_btn_listing">Listing</string>
+    <string name="soc_btn_run">运行</string>
+    <string name="soc_btn_step">单步</string>
+    <string name="soc_btn_reset">重置</string>
+    <string name="soc_btn_export_hex">导出 HEX</string>
+    <string name="soc_btn_export_listing">导出 Listing</string>
+    <string name="soc_source_label">汇编源码</string>
+    <string name="soc_source_hint">在此输入 RV32IM 汇编代码</string>
+    <string name="soc_output_label">输出 / 寄存器 / Listing</string>
+
+    <string name="vhdl_title">VHDL 编辑器</string>
+    <string name="vhdl_title_named">VHDL 编辑器 · %1$s</string>
+    <string name="vhdl_source_hint">在此输入 VHDL 源码（实体与结构体）</string>
+    <string name="vhdl_parse">解析/校验</string>
+    <string name="vhdl_normalize">生成规范 VHDL</string>
+    <string name="vhdl_template">模板</string>
+    <string name="vhdl_sim">仿真</string>
+    <string name="vhdl_export">导出/保存</string>
+    <string name="vhdl_back">返回</string>
+    <string name="vhdl_entity">实体</string>
+    <string name="vhdl_entity_hint">half_adder</string>
+    <string name="vhdl_ports">端口</string>
+    <string name="vhdl_ports_hint">a:in,b:in,s:out,c:out</string>
+    <string name="vhdl_stimulus">激励</string>
+    <string name="vhdl_stimulus_hint">a=1,b=0（逗号分隔）</string>
+    <string name="vhdl_clock">时钟上升沿</string>
+    <string name="vhdl_parse_ok">校验通过：%1$d 个实体，%2$d 个结构体，%3$d 个警告</string>
+    <string name="vhdl_parse_failed">校验失败：%1$d 个错误，%2$d 个警告</string>
+    <string name="vhdl_diag_error">错误 第 %1$d 行 第 %2$d 列：%3$s</string>
+    <string name="vhdl_diag_warning">警告 第 %1$d 行 第 %2$d 列：%3$s</string>
+    <string name="vhdl_normalized">已生成规范 VHDL（%1$d 字节）</string>
+    <string name="vhdl_template_done">已生成模板：实体 %1$s，%2$d 个端口</string>
+    <string name="vhdl_template_bad_port">端口格式无效：%1$s（应为 name:in|out|inout[:width]）</string>
+    <string name="vhdl_template_bad_width">端口 %1$s 的位宽无效（1–64）</string>
+    <string name="vhdl_sim_need_model">请先修复语法错误再仿真</string>
+    <string name="vhdl_sim_no_entity">没有可仿真的实体</string>
+    <string name="vhdl_sim_bad_token">激励格式无效：%1$s（应为 name=value）</string>
+    <string name="vhdl_sim_bad_value">端口 %1$s 的值无效：%2$s</string>
+    <string name="vhdl_sim_unknown_port">未知输入端口：%1$s</string>
+    <string name="vhdl_sim_result">仿真结果（%1$s%2$s）
+%3$s</string>
+    <string name="vhdl_sim_result_clock">时钟上升沿</string>
+    <string name="vhdl_sim_result_comb">组合逻辑</string>
+    <string name="vhdl_sim_output_line">%1$s = %2$s</string>
+    <string name="vhdl_sim_no_output">（没有输出端口）</string>
+    <string name="vhdl_exported">VHDL 已保存：%1$s</string>
+    <string name="vhdl_export_failed">保存失败：%1$s</string>
+    <string name="vhdl_export_empty">没有可导出的 VHDL 源码</string>
 </resources>
