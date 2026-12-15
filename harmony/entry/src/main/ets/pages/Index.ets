@@ -1,4 +1,5 @@
 import { CompType } from '../model/CircuitEngine';
+import { CircDocumentPanel } from '../view/CircDocumentPanel';
 import { CircuitStore } from '../store/CircuitStore';
 import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/CircuitCanvas';
 
@@ -30,6 +31,7 @@ struct Index {
   @State compCount: number = 0;
   @State connCount: number = 0;
   @State zoomText: string = '100%';
+  @State showCirc: boolean = false;
 
   aboutToAppear(): void {
     this.canvas.onStatus = (text: string): void => {
@@ -165,8 +167,10 @@ struct Index {
       this.restoreCircuit();
     } else if (actionId === 2) {
       this.loadSample();
-    } else {
+    } else if (actionId === 3) {
       this.clearCircuit();
+    } else {
+      this.showCirc = true;
     }
   }
 
@@ -215,6 +219,13 @@ struct Index {
   }
 
   build() {
+    if (this.showCirc) {
+      CircDocumentPanel({
+        onBack: (): void => {
+          this.showCirc = false;
+        }
+      })
+    } else {
     Column() {
       Row() {
         Column() {
@@ -339,6 +350,7 @@ struct Index {
         this.fileButton('读取', 1)
         this.fileButton('重置示例', 2)
         this.fileButton('清空', 3)
+        this.fileButton('.circ 仿真', 4)
       }
       .width('100%')
       .padding({ left: 12, right: 12, bottom: 10 })
@@ -346,5 +358,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor('#050a12')
+    }
   }
 }

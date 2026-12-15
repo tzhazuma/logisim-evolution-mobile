@@ -256,7 +256,7 @@ class DemuxEvaluator implements Evaluator {
       }
       return out;
     }
-    return Plexers.demultiplex(inputs[0], inputs[1], this.outputCount);
+    return Plexers.demultiplex(inputs[0], selectorIndex(inputs[1]), this.outputCount);
   }
 }
 
@@ -269,7 +269,7 @@ class DecoderEvaluator implements Evaluator {
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
     const selector: Value = inputs.length > 0 ? inputs[0] : Value.ERROR;
-    return Plexers.decode(selector, this.outputCount);
+    return Plexers.decode(selectorIndex(selector), this.outputCount);
   }
 }
 

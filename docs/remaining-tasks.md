@@ -32,7 +32,7 @@
 - [x] Android `.circ` 几何网络到仿真模型的映射
 - [x] HarmonyOS `.circ` 几何网络到仿真模型的映射
 - [x] Android SAF 文件导入导出
-- [ ] HarmonyOS Picker 文件导入导出（开发中）
+- [x] HarmonyOS Picker 文件导入导出
 - [ ] `.circ` 写出后重新读取的结构与语义回归
 - [ ] 旧 v1 JSON 到 v2 网络模型迁移
 - [ ] 工程内多电路切换、主电路和库管理
