@@ -45,7 +45,7 @@
 
 - [x] Counter、Up/Down Counter、Shift Register、Register
 - [x] RAM、ROM、Dual RAM、地址/数据位宽和 HEX 内容
-- [ ] Clock 器件接入真实编辑器和传播器
+- [x] Clock 器件接入真实编辑器和传播器
 - [x] 可控缓冲/反相器、三态与多驱动冲突
 - [x] 可配置门输入数、负输入、门尺寸、朝向和位宽
 - [x] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
@@ -70,36 +70,35 @@
 
 ## 5. 完整器件库
 
-统计口径：上游 `shared/component-catalog.json` 共 198 个可放置器件；“已接入”指两端 `.circ` 映射器均可建立仿真模型且通过对应平台编译，不表示全部属性变体和实机场景已验收。当前已接入 **83/198（41.9%）**，剩余 **115 个**。
+统计口径：上游 `shared/component-catalog.json` 共 198 个可放置器件；“已接入”指两端 `.circ` 映射器均可建立仿真模型且通过对应平台编译，不表示全部属性变体和实机场景已验收。当前已接入 **186/198（93.9%）**，剩余 **12 个**。
 
 | 库 | 总数 | 已接入 | 剩余 | 未完成器件或说明 |
 |---|---:|---:|---:|---|
-| Wiring | 14 | 9 | 5 | Do not connect、Transistor、Transmission Gate、Clock、POR |
+| Wiring | 14 | 14 | 0 | 已全部接入；Clock/POR 已接入时间步进，双向电气场景仍需继续验收 |
 | Gates | 13 | 13 | 0 | 已全部接入，包括 PLA 和输入取反 |
 | Plexers | 5 | 5 | 0 | 已全部接入，包括 enable、disabled 和 tristate 变体 |
 | Arithmetic | 13 | 13 | 0 | 已全部接入，包括符号模式、移位方式、多输入计数和 Bit Finder 类型 |
 | FPArithmetic | 18 | 18 | 0 | 已全部接入 32/64 位格式；上游 8/16 位格式仍未实现 |
 | Memory | 11 | 11 | 0 | 已全部接入；时序、HEX 和跨仿真状态场景仍需进一步验收 |
-| I/O | 17 | 9 | 8 | LED Matrix、TTY、Port I/O、Reptar Local Bus、Telnet、Real-Time Clock、Matrix Keypad、RGB Video |
-| Input/Output-Extra | 8 | 5 | 3 | PLA、Digital oscilloscope、NE555 |
-| TTL | 85 | 0 | 85 | 全部器件及逐个功能验证 |
-| BFH-Praktika | 2 | 0 | 2 | Binary to BCD、BCD to seven segment |
+| I/O | 17 | 17 | 0 | 已全部接入；Telnet、Video、RTC 等平台适配需继续验收 |
+| Input/Output-Extra | 8 | 8 | 0 | 已全部接入，包括示波器与 NE555 |
+| TTL | 85 | 85 | 0 | 已全部接入，仍需逐个器件的统一语料与行为验收 |
+| BFH-Praktika | 2 | 2 | 0 | Binary to BCD、BCD to seven segment 已接入 |
 | HDL-IP | 2 | 0 | 2 | VHDL Entity、BLIF Component |
 | TCL | 2 | 0 | 2 | TCL REDS console、TCL generic |
 | Soc | 8 | 0 | 8 | RV32IM、Nios2、SoC Bus、Memory、PIO、VGA、DMA、JTAG UART |
-| **合计** | **198** | **83** | **115** | 器件接入完成度 **41.9%** |
+| **合计** | **198** | **186** | **12** | 器件接入完成度 **93.9%** |
 
 - [ ] 器件图形、端口位置、朝向和属性与上游一致
 - [ ] 198 个器件的两端统一语料和逐个行为验收
 
-器件之外的完整编辑器、组合分析、Chronogram、VHDL/BLIF/Tcl、FPGA 下载和板卡工作流仍按第 4、6、7 节执行，不能仅按 83 个已接入器件推算整体完成度。
+器件之外的完整编辑器、组合分析、Chronogram、VHDL/BLIF/Tcl、FPGA 下载和板卡工作流仍按第 4、6、7 节执行，不能仅按 186 个已接入器件推算整体完成度。
 
-### 正在集成验收、尚未计入上述完成数
+### 剩余器件与正在集成的工作
 
-- Wiring 剩余 5 种：Clock、POR、Transistor、Transmission Gate、Do not connect。
-- TTL 85 种：两端组合与时序工厂已生成，正在接入映射器并逐项回归。
-- BFH 2 种及复杂 I/O 11 种：工厂已生成，正在接入；Telnet、Video 等平台适配需单独验收。
-- 上述开发中器件共 103 个。全部接入后仍需完成 SoC 8 个、HDL-IP 2 个和 TCL 2 个，并完成全器件行为验收。
+- HDL-IP 2 种和 TCL 2 种：两端工厂已生成，正在接入映射器。
+- SoC 8 种：两端实现开发中。
+- 全部 198 个器件接入后，仍需完成 8/16 位浮点格式、全器件行为验收、平台服务接入、子电路和完整编辑器，才能视为全功能版本。
 
 ## 6. 分析、Chronogram 与导出
 
