@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="4.1.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <main name="Wiring"/>
+  <circuit name="Wiring">
+    <comp lib="0" loc="(100,100)" name="Pin"><a name="label" val="A"/><a name="width" val="2"/></comp>
+    <comp lib="0" loc="(200,100)" name="Bit Extender">
+      <a name="in_width" val="2"/><a name="out_width" val="4"/><a name="type" val="sign"/>
+    </comp>
+    <comp lib="0" loc="(300,100)" name="Pin"><a name="facing" val="west"/><a name="label" val="E"/><a name="type" val="output"/><a name="width" val="4"/></comp>
+    <comp lib="0" loc="(150,200)" name="Tunnel"><a name="label" val="T"/><a name="width" val="2"/></comp>
+    <comp lib="0" loc="(250,200)" name="Tunnel"><a name="label" val="T"/><a name="width" val="2"/></comp>
+    <comp lib="0" loc="(300,200)" name="Pin"><a name="facing" val="west"/><a name="label" val="T"/><a name="type" val="output"/><a name="width" val="2"/></comp>
+    <comp lib="0" loc="(300,250)" name="Pull Resistor"><a name="pull" val="0"/></comp>
+    <comp lib="0" loc="(300,300)" name="Pin"><a name="facing" val="west"/><a name="label" val="R"/><a name="type" val="output"/></comp>
+    <comp lib="0" loc="(300,350)" name="Pull Resistor"><a name="pull" val="1"/></comp>
+    <comp lib="0" loc="(300,400)" name="Pin"><a name="facing" val="west"/><a name="label" val="U"/><a name="type" val="output"/></comp>
+    <wire from="(100,100)" to="(160,100)"/>
+    <wire from="(200,100)" to="(300,100)"/>
+    <wire from="(100,100)" to="(100,200)"/>
+    <wire from="(100,200)" to="(150,200)"/>
+    <wire from="(250,200)" to="(300,200)"/>
+    <wire from="(300,250)" to="(300,300)"/>
+    <wire from="(300,350)" to="(300,400)"/>
+  </circuit>
+</project>
