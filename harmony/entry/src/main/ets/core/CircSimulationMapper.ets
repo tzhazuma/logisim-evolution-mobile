@@ -166,13 +166,96 @@ class ExactlyOneEvaluator implements Evaluator {
   }
 }
 
+class EnabledMuxEvaluator implements Evaluator {
+  private readonly width: number;
+  private readonly inputCount: number;
+  private readonly disabledZero: boolean;
+
+  constructor(width: number, inputCount: number, disabledZero: boolean) {
+    this.width = width;
+    this.inputCount = inputCount;
+    this.disabledZero = disabledZero;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const out: Value[] = new Array<Value>(1);
+    const enable: Value = inputs[this.inputCount + 1];
+    if (enable.equals(Value.FALSE)) {
+      out[0] = this.disabledZero ? Value.known(this.width, []) : Value.unknown(this.width);
+      return out;
+    }
+    if (enable.equals(Value.ERROR)) {
+      out[0] = Value.error(this.width);
+      return out;
+    }
+    const selector: Value = inputs[this.inputCount];
+    for (let i: number = 0; i < selector.width(); i++) {
+      if (selector.get(i).equals(Value.ERROR)) {
+        out[0] = Value.error(this.width);
+        return out;
+      }
+    }
+    const selected: number = selectorIndex(selector);
+    out[0] = selected < 0 ? Value.unknown(this.width) : inputs[selected];
+    return out;
+  }
+}
+
+class EnabledDemuxEvaluator implements Evaluator {
+  private readonly width: number;
+  private readonly outputCount: number;
+  private readonly disabledZero: boolean;
+  private readonly tristate: boolean;
+
+  constructor(width: number, outputCount: number, disabledZero: boolean, tristate: boolean) {
+    this.width = width;
+    this.outputCount = outputCount;
+    this.disabledZero = disabledZero;
+    this.tristate = tristate;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const out: Value[] = new Array<Value>(this.outputCount);
+    let base: Value = this.tristate ? Value.unknown(this.width) : Value.known(this.width, []);
+    let selected: number = -1;
+    const enable: Value = inputs[2];
+    if (enable.equals(Value.FALSE)) {
+      base = this.disabledZero ? Value.known(this.width, []) : Value.unknown(this.width);
+    } else if (enable.equals(Value.ERROR)) {
+      base = Value.error(this.width);
+    } else {
+      const selector: Value = inputs[1];
+      let error: boolean = false;
+      for (let i: number = 0; i < selector.width(); i++) {
+        if (selector.get(i).equals(Value.ERROR)) {
+          error = true;
+        }
+      }
+      if (error) {
+        base = Value.error(this.width);
+      } else {
+        selected = selectorIndex(selector);
+        if (selected < 0) {
+          base = Value.unknown(this.width);
+        }
+      }
+    }
+    for (let i: number = 0; i < this.outputCount; i++) {
+      out[i] = i === selected ? inputs[0] : base;
+    }
+    return out;
+  }
+}
+
 class EnabledDecoderEvaluator implements Evaluator {
   private readonly outputCount: number;
   private readonly disabledZero: boolean;
+  private readonly tristate: boolean;
 
-  constructor(outputCount: number, disabledZero: boolean) {
+  constructor(outputCount: number, disabledZero: boolean, tristate: boolean) {
     this.outputCount = outputCount;
     this.disabledZero = disabledZero;
+    this.tristate = tristate;
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
@@ -198,15 +281,25 @@ class EnabledDecoderEvaluator implements Evaluator {
       }
       return out;
     }
-    const index: number = selectorIndex(inputs[0]);
+    const selector: Value = inputs[0];
+    for (let i: number = 0; i < selector.width(); i++) {
+      if (selector.get(i).equals(Value.ERROR)) {
+        for (let j: number = 0; j < this.outputCount; j++) {
+          out[j] = Value.ERROR;
+        }
+        return out;
+      }
+    }
+    const index: number = selectorIndex(selector);
+    const base: Value = this.tristate ? Value.UNKNOWN : Value.FALSE;
     if (index < 0) {
       for (let i: number = 0; i < this.outputCount; i++) {
-        out[i] = Value.ERROR;
+        out[i] = Value.UNKNOWN;
       }
       return out;
     }
     for (let i: number = 0; i < this.outputCount; i++) {
-      out[i] = i === index ? Value.TRUE : Value.FALSE;
+      out[i] = i === index ? Value.TRUE : base;
     }
     return out;
   }
@@ -1699,10 +1792,8 @@ export class CircuitSimulationMapper {
     const selectWidth: number = CircuitSimulationMapper.readSelectWidth(component, ctx);
     const selloc: string = CircuitSimulationMapper.readSelectLoc(component, ctx);
     const size: number = CircuitSimulationMapper.readPlexerSize(component, 40, ctx);
-    CircuitSimulationMapper.checkPlexerDisabled(component, false, ctx);
-    if (CircuitSimulationMapper.readBool(component, 'enable', false, ctx)) {
-      throw new Error(ctx + ': Multiplexer enable input is not supported');
-    }
+    const disabledZero: boolean = CircuitSimulationMapper.checkPlexerDisabled(component, true, ctx);
+    const enable: boolean = CircuitSimulationMapper.readBool(component, 'enable', false, ctx);
     const inputs: number = 1 << selectWidth;
     if (inputs > MAX_WIDTH) {
       throw new Error(ctx + ': Multiplexer has too many inputs');
@@ -1710,7 +1801,7 @@ export class CircuitSimulationMapper {
     const wide: boolean = size === 40;
     const botLeft: boolean = selloc === 'bl';
     const selMult: number = botLeft ? 1 : -1;
-    const places: PortPlace[] = new Array<PortPlace>(inputs + 2);
+    const places: PortPlace[] = new Array<PortPlace>(inputs + 3);
     let selX: number = 0;
     let selY: number = 0;
     if (inputs === 2) {
@@ -1780,8 +1871,18 @@ export class CircuitSimulationMapper {
     places[inputs] = { x: selX, y: selY };
     places[inputs + 1] = { x: 0, y: 0 };
 
-    const node: ComponentNode = StandardComponents.mux(id, width, inputs, selectWidth);
-    const ports: PortDef[] = new Array<PortDef>(inputs + 2);
+    let node: ComponentNode = StandardComponents.mux(id, width, inputs, selectWidth);
+    if (enable) {
+      const inputPorts: Port[] = new Array<Port>(inputs + 2);
+      for (let i: number = 0; i < inputs; i++) {
+        inputPorts[i] = new Port(width);
+      }
+      inputPorts[inputs] = new Port(selectWidth);
+      inputPorts[inputs + 1] = new Port(1);
+      node = new ComponentNode(id, inputPorts, [new Port(width)],
+        new EnabledMuxEvaluator(width, inputs, disabledZero));
+    }
+    const ports: PortDef[] = new Array<PortDef>(enable ? inputs + 3 : inputs + 2);
     for (let i: number = 0; i < inputs; i++) {
       ports[i] = {
         upstreamIndex: i,
@@ -1808,6 +1909,18 @@ export class CircuitSimulationMapper {
       dx: 0,
       dy: 0
     };
+    if (enable) {
+      const enablePoint: CircPoint = CircuitSimulationMapper.translateFacing(
+        selX, selY, facing, 10, 0);
+      ports[inputs + 2] = {
+        upstreamIndex: inputs + 2,
+        isOutput: false,
+        nodeIndex: inputs + 1,
+        width: 1,
+        dx: enablePoint.x,
+        dy: enablePoint.y
+      };
+    }
     return { node: node, ports: ports, label: label, pin: null, probe: null };
   }
 
@@ -1819,16 +1932,15 @@ export class CircuitSimulationMapper {
     const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
     const selectWidth: number = CircuitSimulationMapper.readSelectWidth(component, ctx);
     const selloc: string = CircuitSimulationMapper.readSelectLoc(component, ctx);
-    CircuitSimulationMapper.checkPlexerDisabled(component, false, ctx);
-    if (CircuitSimulationMapper.readBool(component, 'enable', false, ctx)) {
-      throw new Error(ctx + ': Demultiplexer enable input is not supported');
-    }
+    const disabledZero: boolean = CircuitSimulationMapper.checkPlexerDisabled(component, true, ctx);
+    const enable: boolean = CircuitSimulationMapper.readBool(component, 'enable', false, ctx);
+    const tristate: boolean = CircuitSimulationMapper.readBool(component, 'tristate', false, ctx);
     const outputs: number = 1 << selectWidth;
     if (outputs > MAX_WIDTH) {
       throw new Error(ctx + ': Demultiplexer has too many outputs');
     }
     const selMult: number = selloc === 'bl' ? 1 : -1;
-    const places: PortPlace[] = new Array<PortPlace>(outputs + 2);
+    const places: PortPlace[] = new Array<PortPlace>(outputs + 3);
     let selX: number = 0;
     let selY: number = 0;
     if (outputs === 2) {
@@ -1888,8 +2000,17 @@ export class CircuitSimulationMapper {
     places[outputs] = { x: selX, y: selY };
     places[outputs + 1] = { x: 0, y: 0 };
 
-    const node: ComponentNode = StandardComponents.demux(id, width, outputs, selectWidth);
-    const ports: PortDef[] = new Array<PortDef>(outputs + 2);
+    let node: ComponentNode = StandardComponents.demux(id, width, outputs, selectWidth);
+    if (enable) {
+      const inputPorts: Port[] = [new Port(width), new Port(selectWidth), new Port(1)];
+      const outputPorts: Port[] = new Array<Port>(outputs);
+      for (let i: number = 0; i < outputs; i++) {
+        outputPorts[i] = new Port(width);
+      }
+      node = new ComponentNode(id, inputPorts, outputPorts,
+        new EnabledDemuxEvaluator(width, outputs, disabledZero, tristate));
+    }
+    const ports: PortDef[] = new Array<PortDef>(enable ? outputs + 3 : outputs + 2);
     for (let i: number = 0; i < outputs; i++) {
       ports[i] = {
         upstreamIndex: i,
@@ -1916,6 +2037,18 @@ export class CircuitSimulationMapper {
       dx: 0,
       dy: 0
     };
+    if (enable) {
+      const enablePoint: CircPoint = CircuitSimulationMapper.translateFacing(
+        selX, selY, facing, -10, 0);
+      ports[outputs + 2] = {
+        upstreamIndex: outputs + 2,
+        isOutput: false,
+        nodeIndex: 2,
+        width: 1,
+        dx: enablePoint.x,
+        dy: enablePoint.y
+      };
+    }
     return { node: node, ports: ports, label: label, pin: null, probe: null };
   }
 
@@ -1990,7 +2123,8 @@ export class CircuitSimulationMapper {
         outPorts[i] = new Port(1);
       }
       node = new ComponentNode(id, inPorts, outPorts,
-        new EnabledDecoderEvaluator(outputs, disabledZero));
+        new EnabledDecoderEvaluator(outputs, disabledZero,
+          CircuitSimulationMapper.readBool(component, 'tristate', false, ctx)));
     }
 
     const ports: PortDef[] = new Array<PortDef>(outputs + (enable ? 2 : 1));
@@ -2965,18 +3099,18 @@ export class CircuitSimulationMapper {
 
   private static checkPlexerDisabled(component: CircComponent, allowDefaultEnable: boolean,
     ctx: string): boolean {
-    const triRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'tristate');
-    if (triRaw !== undefined && CircuitSimulationMapper.parseBool(triRaw, ctx + ' tristate')) {
-      throw new Error(ctx + ': tristate="true" is not supported');
-    }
     const disabledRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'disabled');
-    if (disabledRaw !== undefined) {
-      const value: string = disabledRaw.trim();
-      if (value !== '0') {
-        throw new Error(ctx + ': disabled="' + disabledRaw + '" is not supported');
-      }
+    if (disabledRaw === undefined) {
+      return allowDefaultEnable;
     }
-    return allowDefaultEnable;
+    const value: string = disabledRaw.trim().toLowerCase();
+    if (value === '0') {
+      return true;
+    }
+    if (value === 'z') {
+      return false;
+    }
+    throw new Error(ctx + ': invalid disabled value "' + disabledRaw + '"');
   }
 
   private static parseValueBits(raw: string, width: number, ctx: string): boolean[] {

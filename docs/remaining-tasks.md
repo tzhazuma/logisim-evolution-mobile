@@ -48,7 +48,7 @@
 - [ ] Clock 器件接入真实编辑器和传播器
 - [x] 可控缓冲/反相器、三态与多驱动冲突
 - [x] 可配置门输入数、负输入、门尺寸、朝向和位宽
-- [ ] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
+- [x] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
 - [x] Arithmetic 全部变体：Adder/Subtractor/Multiplier/Divider/Negator/Comparator/BitAdder/BitFinder/Shift
 - [ ] Floating Point 全部 18 个器件及特殊值语义
 - [ ] BFH 两个器件
@@ -76,7 +76,7 @@
 |---|---:|---:|---:|---|
 | Wiring | 14 | 9 | 5 | Do not connect、Transistor、Transmission Gate、Clock、POR |
 | Gates | 13 | 13 | 0 | 已全部接入，包括 PLA 和输入取反 |
-| Plexers | 5 | 5 | 0 | 已全部接入；既有 Mux/Demux/Decoder 的部分 enable/tristate 变体仍需统一 |
+| Plexers | 5 | 5 | 0 | 已全部接入，包括 enable、disabled 和 tristate 变体 |
 | Arithmetic | 13 | 13 | 0 | 已全部接入，包括符号模式、移位方式、多输入计数和 Bit Finder 类型 |
 | FPArithmetic | 18 | 0 | 18 | 全部器件及特殊浮点值语义 |
 | Memory | 11 | 11 | 0 | 已全部接入；时序、HEX 和跨仿真状态场景仍需进一步验收 |
