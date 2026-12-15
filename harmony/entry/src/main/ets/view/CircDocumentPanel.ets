@@ -127,7 +127,18 @@ import {
   pointInEditBox,
   snapToGrid
 } from './CircEditSupport';
-import { CircCatalogPanel, CircPropertyPanel } from './CircEditPanel';
+import { CircPropertyPanel } from './CircEditPanel';
+import { FavoritesCatalogPanel, CircLibraryManagerPanel } from './CircWorkflowPanels';
+import { ComponentFavoritesStore } from '../store/ComponentFavoritesStore';
+import { buildCircuitTree } from '../core/CircuitTree';
+import type { CircuitTreeNode } from '../core/CircuitTree';
+import {
+  addProjectLibrary,
+  listProjectLibraries,
+  removeProjectLibrary,
+  setProjectMainCircuit
+} from '../core/ProjectLibraryManager';
+import type { LibraryInfo } from '../core/ProjectLibraryManager';
 import {
   CircCircuitChoicePanel,
   describeMergeFailure,
@@ -218,6 +229,11 @@ export struct CircDocumentPanel {
   @State catalogOpen: boolean = false;
   @State catalogEntries: CatalogEntry[] = [];
   @State catalogError: string = '';
+  @State favoriteKeys: string[] = [];
+  @State libraryPanelOpen: boolean = false;
+  @State libraryRows: LibraryInfo[] = [];
+  @State libraryStatus: string = '';
+  private favoritesStore: ComponentFavoritesStore = new ComponentFavoritesStore();
   @State selectedIndex: number = -1;
   @State selectedIndices: number[] = [];
   @State selectedName: string = '';
@@ -326,6 +342,7 @@ export struct CircDocumentPanel {
   private pinchAnchorY: number = 0;
 
   aboutToAppear(): void {
+    this.openFavoritesStore();
     this.loadCatalog();
     this.ensureAutoSave();
     this.loadStoredRecentItems();
@@ -628,6 +645,7 @@ export struct CircDocumentPanel {
       this.circuitChooser = false;
       this.mergeChooser = false;
       this.catalogOpen = false;
+      this.libraryPanelOpen = false;
       this.optionsOpen = false;
     }
     this.redraw();
@@ -733,6 +751,137 @@ export struct CircDocumentPanel {
     return circuit !== null ? circuit.name : '';
   }
 
+  private openFavoritesStore(): void {
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      this.favoritesStore.open(context);
+      this.favoriteKeys = this.favoritesStore.allKeys();
+    } catch (err) {
+      this.favoriteKeys = [];
+    }
+  }
+
+  private toggleCatalogFavorite(entry: CatalogEntry): void {
+    let added: boolean = false;
+    try {
+      added = this.favoritesStore.toggle(entry.library, entry.componentName);
+    } catch (err) {
+      this.status = '收藏失败：' + CircDocumentPanel.describe(err);
+      return;
+    }
+    this.favoriteKeys = this.favoritesStore.allKeys();
+    this.status = (added ? '已收藏 ' : '已取消收藏 ') + entry.componentName;
+  }
+
+  private refreshLibraryRows(): void {
+    const project: CircProject | null = this.project;
+    this.libraryRows = project !== null ? listProjectLibraries(project) : [];
+  }
+
+  private projectCircuitNames(): string[] {
+    const project: CircProject | null = this.project;
+    return project !== null ? project.circuitNames() : [];
+  }
+
+  private projectMainName(): string {
+    const project: CircProject | null = this.project;
+    return project !== null ? project.mainName : '';
+  }
+
+  private librarySummary(): string {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      return '';
+    }
+    const mainText: string = project.mainName.length > 0 ? project.mainName : '-';
+    return '当前 ' + project.libraries.length + ' 个库，主电路：' + mainText;
+  }
+
+  openLibraryManager(): void {
+    if (this.project === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    this.stopAuto();
+    this.cancelEditDrag();
+    this.circuitChooser = false;
+    this.mergeChooser = false;
+    this.catalogOpen = false;
+    this.optionsOpen = false;
+    this.showRecent = false;
+    this.printPanelOpen = false;
+    this.refreshLibraryRows();
+    this.libraryStatus = this.librarySummary();
+    this.libraryPanelOpen = true;
+    this.redraw();
+  }
+
+  private closeLibraryManager(): void {
+    this.libraryPanelOpen = false;
+    this.redraw();
+  }
+
+  private handleAddLibrary(canonical: string): void {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.libraryStatus = '没有可用的电路工程';
+      return;
+    }
+    let id: string = '';
+    try {
+      id = addProjectLibrary(project, canonical);
+    } catch (err) {
+      this.libraryStatus = '添加失败：' + CircDocumentPanel.describe(err);
+      this.status = this.libraryStatus;
+      this.redraw();
+      return;
+    }
+    this.refreshLibraryRows();
+    const message: string = '已添加库 #' + canonical + '（id=' + id + '）';
+    this.rebuildAfterEdit(message);
+    this.libraryStatus = message + ' · ' + this.librarySummary();
+  }
+
+  private handleRemoveLibrary(libraryName: string): void {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.libraryStatus = '没有可用的电路工程';
+      return;
+    }
+    try {
+      removeProjectLibrary(project, libraryName);
+    } catch (err) {
+      this.libraryStatus = '删除失败：' + CircDocumentPanel.describe(err);
+      this.status = this.libraryStatus;
+      this.redraw();
+      return;
+    }
+    this.refreshLibraryRows();
+    const message: string = '已删除库 ' + libraryName;
+    this.rebuildAfterEdit(message);
+    this.libraryStatus = message + ' · ' + this.librarySummary();
+  }
+
+  private handleSetMainCircuit(circuitName: string): void {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.libraryStatus = '没有可用的电路工程';
+      return;
+    }
+    try {
+      setProjectMainCircuit(project, circuitName);
+    } catch (err) {
+      this.libraryStatus = '设置失败：' + CircDocumentPanel.describe(err);
+      this.status = this.libraryStatus;
+      this.redraw();
+      return;
+    }
+    this.refreshLibraryRows();
+    const message: string = '已将 ' + circuitName + ' 设为主电路';
+    this.rebuildAfterEdit(message);
+    this.libraryStatus = message + ' · ' + this.librarySummary();
+  }
+
   private openSimulationOptions(): void {
     this.printPanelOpen = false;
     if (this.project === null || this.circuit === null) {
@@ -744,6 +893,7 @@ export struct CircDocumentPanel {
     this.circuitChooser = false;
     this.mergeChooser = false;
     this.catalogOpen = false;
+    this.libraryPanelOpen = false;
     this.showRecent = false;
     this.optionsInitial = readCircuitSimulationOptions(this.project, this.currentCircuitName());
     this.optionsOpen = true;
@@ -788,6 +938,7 @@ export struct CircDocumentPanel {
     this.cancelEditDrag();
     this.circuitChooser = false;
     this.optionsOpen = false;
+    this.libraryPanelOpen = false;
     this.analysisMode = mode;
   }
 
@@ -1155,6 +1306,9 @@ export struct CircDocumentPanel {
       return;
     }
     this.catalogOpen = !this.catalogOpen;
+    if (this.catalogOpen) {
+      this.libraryPanelOpen = false;
+    }
     this.cancelEditDrag();
     this.redraw();
   }
@@ -2036,6 +2190,7 @@ export struct CircDocumentPanel {
       this.mergeChooser = true;
       this.circuitChooser = false;
       this.catalogOpen = false;
+      this.libraryPanelOpen = false;
       this.status = '请选择要合并的电路';
     } catch (err) {
       if (err instanceof CircFileError && err.kind === CircFileErrorKind.Cancelled) {
@@ -3196,6 +3351,7 @@ export struct CircDocumentPanel {
     this.clearSelection();
     this.editMode = false;
     this.catalogOpen = false;
+    this.libraryPanelOpen = false;
     this.mergeChooser = false;
     this.optionsOpen = false;
     this.pendingMergeProject = null;
@@ -3955,30 +4111,101 @@ export struct CircDocumentPanel {
         }
         .width('100%')
         .layoutWeight(1)
+      } else if (this.libraryPanelOpen) {
+        Column() {
+          CircLibraryManagerPanel({
+            rows: this.libraryRows,
+            statusText: this.libraryStatus,
+            circuitNames: this.projectCircuitNames(),
+            currentMain: this.projectMainName(),
+            onAdd: (canonical: string): void => {
+              this.handleAddLibrary(canonical);
+            },
+            onRemove: (libraryName: string): void => {
+              this.handleRemoveLibrary(libraryName);
+            },
+            onSetMain: (circuitName: string): void => {
+              this.handleSetMainCircuit(circuitName);
+            },
+            onClose: (): void => {
+              this.closeLibraryManager();
+            }
+          })
+        }
+        .width('100%')
+        .layoutWeight(1)
       } else if (this.circuitChooser) {
         Scroll() {
           Column() {
-            ForEach(this.circuitNames, (name: string) => {
-              Text(name)
-                .fontSize(16)
-                .fontColor('#dbeafe')
+            if (this.project === null || this.project.circuits.length === 0) {
+              Text('工程中没有电路')
+                .fontSize(13)
+                .fontColor('#8fa2ba')
                 .width('100%')
-                .padding(14)
+                .padding(16)
+            }
+            ForEach(buildCircuitTree(this.project, this.currentCircuitName()),
+              (node: CircuitTreeNode, index: number) => {
+                Row({ space: 6 }) {
+                  Text((node.depth > 0 ? '└ ' : '') + node.name)
+                    .fontSize(14)
+                    .fontColor(node.cycle ? '#fbbf24' : (node.current ? '#7dd3fc' : '#dbeafe'))
+                    .fontWeight(node.current ? 700 : 400)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (node.main) {
+                    Text('[主]')
+                      .fontSize(10)
+                      .fontColor('#0b1220')
+                      .backgroundColor('#4ade80')
+                      .borderRadius(6)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  }
+                  if (node.current) {
+                    Text('[当前]')
+                      .fontSize(10)
+                      .fontColor('#0b1220')
+                      .backgroundColor('#38bdf8')
+                      .borderRadius(6)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  }
+                  if (node.cycle) {
+                    Text('[循环引用]')
+                      .fontSize(10)
+                      .fontColor('#fbbf24')
+                      .backgroundColor('#2b2415')
+                      .borderRadius(6)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                .padding({ left: 14 + node.depth * 18, right: 12, top: 12, bottom: 12 })
+                .border({ width: { bottom: 1 }, color: '#16233a' })
                 .onClick(() => {
-                  this.selectCircuit(name);
+                  if (!node.cycle && this.currentCircuitName() !== node.name) {
+                    this.selectCircuit(node.name);
+                  }
                 })
-            }, (name: string) => name)
+              }, (node: CircuitTreeNode, index: number) =>
+                node.name + '|' + index + '|' + node.depth + '|' +
+                (node.main ? 'm' : '') + (node.current ? 'c' : '') + (node.cycle ? 'x' : ''))
           }
           .width('100%')
         }
         .layoutWeight(1)
       } else if (this.editMode && this.catalogOpen) {
         Column() {
-          CircCatalogPanel({
+          FavoritesCatalogPanel({
             entries: this.catalogEntries,
             errorText: this.catalogError,
+            favoriteKeys: this.favoriteKeys,
             onPick: (entry: CatalogEntry): void => {
               this.placeCatalogEntry(entry);
+            },
+            onToggleFavorite: (entry: CatalogEntry): void => {
+              this.toggleCatalogFavorite(entry);
             }
           })
         }
@@ -4607,7 +4834,19 @@ export struct CircDocumentPanel {
           highlighted: this.circuitChooser,
           onTap: (): void => {
             this.stopAuto();
+            this.libraryPanelOpen = false;
             this.circuitChooser = !this.circuitChooser;
+          }
+        })
+        CircActionButton({
+          label: '工程库',
+          highlighted: this.libraryPanelOpen,
+          onTap: (): void => {
+            if (this.libraryPanelOpen) {
+              this.closeLibraryManager();
+            } else {
+              this.openLibraryManager();
+            }
           }
         })
         CircActionButton({

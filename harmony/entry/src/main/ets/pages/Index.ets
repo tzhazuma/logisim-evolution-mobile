@@ -13,6 +13,7 @@ import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/C
 import { PreferencesPanel } from '../view/PreferencesPanel';
 import { SocWorkbenchPanel } from '../view/SocWorkbenchPanel';
 import { VhdlEditorPanel } from '../view/VhdlEditorPanel';
+import { TclConsolePanel } from '../view/TclConsolePanel';
 
 interface PaletteItem {
   type: CompType;
@@ -55,6 +56,7 @@ struct Index {
   @State showPreferences: boolean = false;
   @State showSocWorkbench: boolean = false;
   @State showVhdlEditor: boolean = false;
+  @State showTclConsole: boolean = false;
   @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
   private session: AutoSaveSession | null = null;
@@ -416,7 +418,16 @@ struct Index {
     this.showRecent = false;
     this.showPreferences = false;
     this.showSocWorkbench = false;
+    this.showTclConsole = false;
     this.showVhdlEditor = true;
+  }
+
+  private openTclConsole(): void {
+    this.showRecent = false;
+    this.showPreferences = false;
+    this.showSocWorkbench = false;
+    this.showVhdlEditor = false;
+    this.showTclConsole = true;
   }
 
   private pad2(value: number): string {
@@ -645,7 +656,13 @@ struct Index {
   }
 
   build() {
-    if (this.showVhdlEditor) {
+    if (this.showTclConsole) {
+      TclConsolePanel({
+        onBack: (): void => {
+          this.showTclConsole = false;
+        }
+      })
+    } else if (this.showVhdlEditor) {
       VhdlEditorPanel({
         onBack: (): void => {
           this.showVhdlEditor = false;
@@ -696,6 +713,15 @@ struct Index {
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
                 this.openVhdlEditor();
+              })
+            Text('Tcl')
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.openTclConsole();
               })
             Text('设置')
               .fontSize(11)

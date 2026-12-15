@@ -37,6 +37,12 @@
                 android:text="@string/fpga_choose_board" />
 
             <Button
+                android:id="@+id/btn_fpga_edit_board"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_edit_board" />
+
+            <Button
                 android:id="@+id/btn_fpga_extract"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workflow_tree_button">电路树</string>
+    <string name="workflow_libs_button">工程库</string>
+    <string name="workflow_tree_title">电路与子电路层级</string>
+    <string name="workflow_tree_empty">工程中没有电路</string>
+    <string name="workflow_tree_mark_main">[主]</string>
+    <string name="workflow_tree_mark_current">[当前]</string>
+    <string name="workflow_tree_mark_cycle">[循环引用]</string>
+    <string name="workflow_libs_title">项目库管理</string>
+    <string name="workflow_libs_empty">工程中没有库声明</string>
+    <string name="workflow_libs_item_format">%1$s (id=%2$s) · %3$d 个组件引用</string>
+    <string name="workflow_libs_item_unused">%1$s (id=%2$s) · 未使用</string>
+    <string name="workflow_libs_actions_title">库：%1$s (id=%2$s)</string>
+    <string name="workflow_libs_remove">删除未使用库</string>
+    <string name="workflow_libs_remove_confirm">删除库 %1$s (id=%2$s)？</string>
+    <string name="workflow_libs_remove_done">已删除库 %1$s</string>
+    <string name="workflow_libs_remove_blocked">无法删除：该库仍被 %1$d 个组件引用</string>
+    <string name="workflow_libs_add">添加库</string>
+    <string name="workflow_libs_add_title">选择要添加的规范库</string>
+    <string name="workflow_libs_add_done">已添加库 #%1$s（id=%2$s）</string>
+    <string name="workflow_libs_add_exists">%1$s（已存在）</string>
+    <string name="workflow_libs_set_main">设为主电路</string>
+    <string name="workflow_libs_set_main_title">设为主电路</string>
+    <string name="workflow_libs_set_main_done">已将 %1$s 设为主电路</string>
+    <string name="workflow_libs_status_format">当前 %1$d 个库，主电路：%2$s</string>
+    <string name="workflow_libs_error">库操作失败：%1$s</string>
+    <string name="workflow_fav_filter">仅收藏</string>
+    <string name="workflow_fav_hint">长按器件可收藏/取消收藏</string>
+    <string name="workflow_fav_added">已收藏 %1$s</string>
+    <string name="workflow_fav_removed">已取消收藏 %1$s</string>
+    <string name="workflow_fav_empty">没有收藏的器件</string>
+    <string name="workflow_fav_star">★ </string>
+</resources>

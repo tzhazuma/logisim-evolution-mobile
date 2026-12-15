@@ -18,6 +18,7 @@ import { FpgaBoardCatalog, FpgaCatalogBoardEntry } from '../core/FpgaBoardCatalo
 import { FpgaNetlist, FpgaNetlistAnalysis } from '../core/FpgaNetlist';
 import { generateFpgaVhdl, generateFpgaVerilog } from '../core/FpgaHdlGenerator';
 import { CircTextExporter } from './CircDocumentExport';
+import { FpgaBoardEditorPanel } from './FpgaBoardEditorPanel';
 import {
   FpgaBoard,
   FpgaBoardPin,
@@ -121,6 +122,9 @@ export struct FpgaCommanderPanel {
   @State editingText: string = '';
   @State portCount: number = 0;
   @State portsMessage: string = '';
+  @State editorOpen: boolean = false;
+  @State editorBoardId: string = '';
+  @State editorRawfilePath: string = '';
 
   private boardCache: Map<string, FpgaBoard> = new Map<string, FpgaBoard>();
   private selectedBoard: FpgaBoard | null = null;
@@ -200,6 +204,8 @@ export struct FpgaCommanderPanel {
   private applySelectedBoard(entry: FpgaCatalogBoardEntry, board: FpgaBoard): void {
     this.selectedBoard = board;
     this.selectedBoardId = entry.id;
+    this.editorBoardId = entry.id;
+    this.editorRawfilePath = entry.rawfilePath;
     this.boardSummary = this.formatBoardSummary(board);
     let warnings: string = '';
     for (let i: number = 0; i < board.warnings.length; i++) {
@@ -689,9 +695,33 @@ export struct FpgaCommanderPanel {
   // -------------------------------------------------------------------------------------------
   // UI
 
+  private openBoardEditor(): void {
+    if (this.selectedBoard === null) {
+      this.setStatus('请先选择开发板', true);
+      return;
+    }
+    if (this.editorRawfilePath.length === 0) {
+      this.setStatus('开发板缺少 rawfile 路径', true);
+      return;
+    }
+    this.editorOpen = true;
+  }
+
   build() {
-    Column() {
-      Row({ space: 10 }) {
+    Stack() {
+      if (this.editorOpen && this.editorBoardId.length > 0) {
+        FpgaBoardEditorPanel({
+          boardId: this.editorBoardId,
+          rawfilePath: this.editorRawfilePath,
+          onBack: (): void => {
+            this.editorOpen = false;
+          }
+        })
+          .width('100%')
+          .height('100%')
+      } else {
+        Column() {
+          Row({ space: 10 }) {
         Text('← 返回')
           .fontSize(13)
           .fontColor('#cbd5e1')
@@ -820,6 +850,13 @@ export struct FpgaCommanderPanel {
           .alignItems(HorizontalAlign.Start)
 
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+            FpgaActionChip({
+              label: '编辑板卡',
+              disabled: this.busy || this.selectedBoard === null,
+              onTap: (): void => {
+                this.openBoardEditor();
+              }
+            })
             FpgaActionChip({
               label: '自动分配引脚',
               disabled: this.busy,
@@ -1040,6 +1077,11 @@ export struct FpgaCommanderPanel {
       }
       .layoutWeight(1)
       .width('100%')
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor(PANEL_BG)
+      }
     }
     .width('100%')
     .height('100%')

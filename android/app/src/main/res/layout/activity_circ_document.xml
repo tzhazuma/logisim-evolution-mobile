@@ -305,6 +305,18 @@
                 android:text="@string/circ_select" />
 
             <Button
+                android:id="@+id/btn_circ_tree"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/workflow_tree_button" />
+
+            <Button
+                android:id="@+id/btn_circ_libs"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/workflow_libs_button" />
+
+            <Button
                 android:id="@+id/btn_circ_truth"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

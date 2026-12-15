@@ -132,6 +132,14 @@ public final class FpgaCommanderActivity extends Activity {
         }
 
         findViewById(R.id.btn_fpga_board).setOnClickListener(view -> showBoardChooser());
+        findViewById(R.id.btn_fpga_edit_board).setOnClickListener(view -> {
+            if (selectedBoard == null) {
+                setStatus(getString(R.string.fpga_need_board), true);
+                showToast(getString(R.string.fpga_need_board));
+                return;
+            }
+            FpgaBoardEditorActivity.open(this, selectedBoard.id());
+        });
         findViewById(R.id.btn_fpga_extract).setOnClickListener(view -> extractPortsAsync(true));
         findViewById(R.id.btn_fpga_auto).setOnClickListener(view -> autoAssignPins());
         findViewById(R.id.btn_fpga_drc).setOnClickListener(view -> runDrc(true));

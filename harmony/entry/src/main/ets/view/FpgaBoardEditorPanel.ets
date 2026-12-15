@@ -1,0 +1,1474 @@
+/**
+ * Logisim Mobile - FPGA board editor panel.
+ *
+ * Loads the selected bundled board XML from rawfile through parseFpgaBoardXml,
+ * converts it into an FpgaDraftBoard via FpgaBoardEditor.forBoard, and exposes
+ * field / component / pin editing, validation diagnostics, XML preview and
+ * export through CircTextExporter (DocumentViewPicker). Catalog JSON export is
+ * available as an optional action.
+ */
+
+import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
+import { FpgaBoard, FpgaPinDirection, parseFpgaBoardXml } from '../core/FpgaBoardModel';
+import {
+  FpgaBoardDiagnostic,
+  FpgaBoardEditor,
+  FpgaBoardEditorError,
+  FpgaBoardValidation,
+  FpgaCatalogSaveResult,
+  FpgaDraftBoard,
+  FpgaDraftComponent,
+  FpgaDraftPin,
+  FPGA_EDITOR_ACTIVITY_LEVELS,
+  FPGA_EDITOR_COMPONENT_TYPES,
+  FPGA_EDITOR_DRIVE_STRENGTHS,
+  FPGA_EDITOR_IO_STANDARDS,
+  FPGA_EDITOR_PULL_BEHAVIORS
+} from '../core/FpgaBoardEditor';
+import { CircTextExporter } from './CircDocumentExport';
+
+const PANEL_BG: string = '#0b1220';
+const CARD_BG: string = '#111c2e';
+const CARD_DARK: string = '#0b1422';
+const BORDER: string = '#23334d';
+const TEXT: string = '#e2e8f0';
+const MUTED: string = '#8fa2ba';
+const ACCENT: string = '#38bdf8';
+const ERROR_TEXT: string = '#f87171';
+const OK_TEXT: string = '#4ade80';
+const UTF8: string = 'utf-8';
+
+const FIELD_ID: number = 0;
+const FIELD_NAME: number = 1;
+const FIELD_VENDOR: number = 2;
+const FIELD_FAMILY: number = 3;
+const FIELD_PART: number = 4;
+const FIELD_PACKAGE: number = 5;
+const FIELD_SPEED: number = 6;
+const FIELD_CLOCK_PIN: number = 7;
+const FIELD_CLOCK_FREQ: number = 8;
+const FIELD_TEMPERATURE: number = 9;
+const FIELD_FLASH: number = 10;
+
+const EDIT_DIRECTIONS: FpgaPinDirection[] = ['input', 'output', 'bidir'];
+
+@Component
+struct EditorChip {
+  label: string = '';
+  selected: boolean = false;
+  danger: boolean = false;
+  disabled: boolean = false;
+  onTap: () => void = () => {};
+
+  build() {
+    Text(this.label)
+      .fontSize(12)
+      .fontWeight(this.selected ? 700 : 400)
+      .fontColor(this.disabled ? '#4b5b73' : (this.danger ? '#fca5a5' :
+        (this.selected ? '#0b1220' : '#cbd5e1')))
+      .backgroundColor(this.selected ? '#7dd3fc' :
+        (this.danger ? '#2a1518' : CARD_BG))
+      .borderRadius(9)
+      .border({ width: 1, color: BORDER })
+      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+      .margin({ right: 6, bottom: 6 })
+      .onClick(() => {
+        if (!this.disabled) {
+          this.onTap();
+        }
+      })
+  }
+}
+
+class EditorPinRow {
+  readonly componentIndex: number;
+  readonly name: string;
+  readonly direction: string;
+  readonly ioStandard: string;
+  readonly pullBehavior: string;
+  readonly activityLevel: string;
+  readonly driveStrength: string;
+  readonly isClock: boolean;
+  readonly summary: string;
+  readonly key: string;
+
+  constructor(componentIndex: number, pin: FpgaDraftPin, isClock: boolean,
+    rev: number) {
+    this.componentIndex = componentIndex;
+    this.name = pin.name;
+    this.direction = pin.direction === null ? 'none' : pin.direction;
+    this.ioStandard = pin.ioStandard;
+    this.pullBehavior = pin.pullBehavior;
+    this.activityLevel = pin.activityLevel.length > 0 ? pin.activityLevel : '—';
+    this.driveStrength = pin.driveStrength;
+    this.isClock = isClock;
+    this.summary = pin.name + ' · ' + this.direction + ' · ' + this.ioStandard +
+      ' · ' + this.pullBehavior + ' · ' + this.activityLevel + ' · ' +
+      this.driveStrength + (isClock ? ' · ★时钟' : '');
+    this.key = rev + ':' + componentIndex + ':' + pin.name;
+  }
+}
+
+class EditorComponentRow {
+  readonly index: number;
+  readonly tag: string;
+  readonly label: string;
+  readonly direction: string;
+  readonly pins: EditorPinRow[];
+  readonly key: string;
+
+  constructor(index: number, component: FpgaDraftComponent, pins: EditorPinRow[],
+    rev: number) {
+    this.index = index;
+    this.tag = component.tag;
+    this.label = component.label.length > 0 ? component.label : '（无标签）';
+    this.direction = component.direction();
+    this.pins = pins;
+    this.key = rev + ':' + index + ':' + this.tag;
+  }
+}
+
+@Component
+export struct FpgaBoardEditorPanel {
+  boardId: string = '';
+  rawfilePath: string = '';
+  onBack: () => void = () => {};
+
+  @State status: string = '正在载入开发板…';
+  @State statusError: boolean = false;
+  @State busy: boolean = false;
+  @State rev: number = 0;
+  @State diagnosticsText: string = '';
+  @State diagnosticsOk: boolean = true;
+  @State xmlPreview: string = '';
+  @State xmlOpen: boolean = false;
+
+  @State editingComponentIndex: number = -1;
+  @State editingPinName: string = '';
+  @State editName: string = '';
+  @State editDirection: string = 'bidir';
+  @State editIo: string = 'Default';
+  @State editPull: string = 'Default';
+  @State editActivity: string = '';
+  @State editDrive: string = 'Default';
+
+  @State addPinOpen: boolean = false;
+  @State addPinComponentIndex: number = -1;
+  @State addPinName: string = '';
+  @State addPinDirection: string = 'input';
+
+  @State bulkOpen: boolean = false;
+  @State bulkComponentIndex: number = -1;
+  @State bulkNames: string = '';
+  @State bulkDirection: string = 'input';
+
+  @State addComponentOpen: boolean = false;
+  @State newComponentType: string = FPGA_EDITOR_COMPONENT_TYPES[0];
+  @State newComponentLabel: string = '';
+
+  @State renameComponentIndex: number = -1;
+  @State renameComponentLabel: string = '';
+
+  private editor: FpgaBoardEditor | null = null;
+  private draft: FpgaDraftBoard | null = null;
+
+  aboutToAppear(): void {
+    this.loadDraft();
+  }
+
+  private static describe(err: Object): string {
+    const error: Error = err as Error;
+    if (error !== null && error !== undefined && error.message !== undefined &&
+      error.message.length > 0) {
+      return error.message;
+    }
+    return String(err);
+  }
+
+  private static toDirection(value: string): FpgaPinDirection {
+    if (value === 'input') {
+      return 'input';
+    }
+    if (value === 'output') {
+      return 'output';
+    }
+    return 'bidir';
+  }
+
+  private setStatus(message: string, error: boolean): void {
+    this.status = message;
+    this.statusError = error;
+  }
+
+  private async loadDraft(): Promise<void> {
+    this.busy = true;
+    this.setStatus('正在载入开发板 ' + this.boardId + '…', false);
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const raw: Uint8Array = await context.resourceManager.getRawFileContent(this.rawfilePath);
+      const decoder: util.TextDecoder = util.TextDecoder.create(UTF8);
+      const text: string = decoder.decodeToString(raw);
+      const board: FpgaBoard = parseFpgaBoardXml(text, this.rawfilePath, this.boardId);
+      this.editor = FpgaBoardEditor.forBoard(board);
+      this.draft = this.editor.board;
+      this.rev++;
+      this.setStatus('已载入开发板 ' + board.id + '（' + board.name + '）', false);
+    } catch (err) {
+      this.editor = null;
+      this.draft = null;
+      this.setStatus('开发板加载失败：' + FpgaBoardEditorPanel.describe(err), true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Board field helpers
+
+  private boardText(fieldKey: number): string {
+    const draft: FpgaDraftBoard | null = this.draft;
+    if (draft === null) {
+      return '';
+    }
+    if (fieldKey === FIELD_ID) {
+      return draft.id;
+    }
+    if (fieldKey === FIELD_NAME) {
+      return draft.name;
+    }
+    if (fieldKey === FIELD_VENDOR) {
+      return draft.vendor;
+    }
+    if (fieldKey === FIELD_FAMILY) {
+      return draft.family;
+    }
+    if (fieldKey === FIELD_PART) {
+      return draft.part;
+    }
+    if (fieldKey === FIELD_PACKAGE) {
+      return draft.packageName;
+    }
+    if (fieldKey === FIELD_SPEED) {
+      return draft.speedGrade;
+    }
+    if (fieldKey === FIELD_CLOCK_PIN) {
+      return draft.clockPin;
+    }
+    if (fieldKey === FIELD_CLOCK_FREQ) {
+      return String(draft.clockFrequencyHz);
+    }
+    if (fieldKey === FIELD_TEMPERATURE) {
+      return draft.temperature;
+    }
+    return draft.flashName;
+  }
+
+  private updateBoardField(fieldKey: number, value: string): void {
+    const draft: FpgaDraftBoard | null = this.draft;
+    if (draft === null) {
+      return;
+    }
+    if (fieldKey === FIELD_ID) {
+      draft.id = value;
+    } else if (fieldKey === FIELD_NAME) {
+      draft.name = value;
+    } else if (fieldKey === FIELD_VENDOR) {
+      draft.vendor = value;
+    } else if (fieldKey === FIELD_FAMILY) {
+      draft.family = value;
+    } else if (fieldKey === FIELD_PART) {
+      draft.part = value;
+    } else if (fieldKey === FIELD_PACKAGE) {
+      draft.packageName = value;
+    } else if (fieldKey === FIELD_SPEED) {
+      draft.speedGrade = value;
+    } else if (fieldKey === FIELD_CLOCK_PIN) {
+      draft.clockPin = value;
+    } else if (fieldKey === FIELD_CLOCK_FREQ) {
+      const parsed: number = Number.parseInt(value.trim(), 10);
+      draft.clockFrequencyHz = Number.isSafeInteger(parsed) && /^[0-9]+$/.test(value.trim()) ?
+        parsed : -1;
+    } else if (fieldKey === FIELD_TEMPERATURE) {
+      draft.temperature = value;
+    } else if (fieldKey === FIELD_FLASH) {
+      draft.flashName = value;
+    }
+  }
+
+  private setClockIo(value: string): void {
+    if (this.draft !== null) {
+      this.draft.clockIoStandard = value;
+      this.rev++;
+    }
+  }
+
+  private setClockPull(value: string): void {
+    if (this.draft !== null) {
+      this.draft.clockPullBehavior = value;
+      this.rev++;
+    }
+  }
+
+  private setDefaultIo(value: string): void {
+    if (this.draft !== null) {
+      this.draft.defaultIoStandard = value;
+      this.rev++;
+    }
+  }
+
+  private setUnusedPull(value: string): void {
+    if (this.draft !== null) {
+      this.draft.unusedPinsPullBehavior = value;
+      this.rev++;
+    }
+  }
+
+  private toggleUsbTmc(): void {
+    if (this.draft !== null) {
+      this.draft.usbTmc = !this.draft.usbTmc;
+      this.rev++;
+    }
+  }
+
+  private isClockIo(value: string): boolean {
+    return this.draft !== null && this.draft.clockIoStandard === value;
+  }
+
+  private isClockPull(value: string): boolean {
+    return this.draft !== null && this.draft.clockPullBehavior === value;
+  }
+
+  private isDefaultIo(value: string): boolean {
+    return this.draft !== null && this.draft.defaultIoStandard === value;
+  }
+
+  private isUnusedPull(value: string): boolean {
+    return this.draft !== null && this.draft.unusedPinsPullBehavior === value;
+  }
+
+  private usbTmcLabel(): string {
+    return this.draft !== null && this.draft.usbTmc ? 'USBTMC：开启' : 'USBTMC：关闭';
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Snapshots for rendering
+
+  private componentRows(): EditorComponentRow[] {
+    const rows: EditorComponentRow[] = [];
+    const draft: FpgaDraftBoard | null = this.draft;
+    if (draft === null) {
+      return rows;
+    }
+    const clockKey: string = draft.clockPin.trim().toUpperCase();
+    for (let c: number = 0; c < draft.components.length; c++) {
+      const component: FpgaDraftComponent = draft.components[c];
+      const pins: EditorPinRow[] = [];
+      for (let p: number = 0; p < component.pins.length; p++) {
+        const pin: FpgaDraftPin = component.pins[p];
+        pins.push(new EditorPinRow(c, pin,
+          clockKey.length > 0 && pin.name.trim().toUpperCase() === clockKey, this.rev));
+      }
+      rows.push(new EditorComponentRow(c, component, pins, this.rev));
+    }
+    return rows;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Validation, preview and saving
+
+  private reportDiagnostics(diagnostics: FpgaBoardDiagnostic[], prefix: string): void {
+    const lines: string[] = [];
+    for (let i: number = 0; i < diagnostics.length; i++) {
+      lines.push(diagnostics[i].toString());
+    }
+    this.diagnosticsOk = diagnostics.length === 0;
+    this.diagnosticsText = diagnostics.length === 0 ? '校验通过：没有错误' : lines.join('\n');
+    if (diagnostics.length === 0) {
+      this.setStatus(prefix + '校验通过', false);
+    } else {
+      this.setStatus(prefix + '校验失败：' + diagnostics.length + ' 个问题', true);
+    }
+  }
+
+  private validateDraft(): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return;
+    }
+    const validation: FpgaBoardValidation = editor.validate();
+    this.reportDiagnostics(validation.diagnostics, '');
+  }
+
+  private serializeOrDiagnose(): string | null {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return null;
+    }
+    try {
+      const xml: string = editor.serializeXml();
+      this.diagnosticsOk = true;
+      this.diagnosticsText = '校验通过：没有错误';
+      return xml;
+    } catch (err) {
+      if (err instanceof FpgaBoardEditorError) {
+        const typed: FpgaBoardEditorError = err as FpgaBoardEditorError;
+        this.reportDiagnostics(typed.diagnostics, '无法生成 XML：');
+      } else {
+        this.setStatus('序列化失败：' + FpgaBoardEditorPanel.describe(err), true);
+      }
+      return null;
+    }
+  }
+
+  private previewXml(): void {
+    const xml: string | null = this.serializeOrDiagnose();
+    if (xml === null) {
+      return;
+    }
+    this.xmlPreview = xml;
+    this.xmlOpen = true;
+    this.setStatus('已生成 XML 预览', false);
+  }
+
+  private async saveXml(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const xml: string | null = this.serializeOrDiagnose();
+    if (xml === null) {
+      return;
+    }
+    this.busy = true;
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const nameBase: string = this.boardId.length > 0 ? this.boardId : 'board';
+      const uri: string | null = await CircTextExporter.saveText(context, xml, nameBase,
+        '.xml', 'board.xml', ['Board XML (.xml)|.xml']);
+      if (uri === null) {
+        this.setStatus('已取消保存', false);
+        return;
+      }
+      this.setStatus('已保存：' + CircTextExporter.fileName(nameBase, '.xml', 'board.xml'), false);
+    } catch (err) {
+      this.setStatus('保存失败：' + FpgaBoardEditorPanel.describe(err), true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async saveCatalogJson(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const draft: FpgaDraftBoard | null = this.draft;
+    if (draft === null) {
+      return;
+    }
+    let json: string = '';
+    try {
+      const result: FpgaCatalogSaveResult = FpgaBoardEditor.saveDrafts([draft]);
+      json = result.catalogJson;
+      this.diagnosticsOk = true;
+      this.diagnosticsText = '校验通过：没有错误';
+    } catch (err) {
+      if (err instanceof FpgaBoardEditorError) {
+        const typed: FpgaBoardEditorError = err as FpgaBoardEditorError;
+        this.reportDiagnostics(typed.diagnostics, '无法生成目录 JSON：');
+      } else {
+        this.setStatus('目录 JSON 生成失败：' + FpgaBoardEditorPanel.describe(err), true);
+      }
+      return;
+    }
+    this.busy = true;
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircTextExporter.saveText(context, json,
+        'board-catalog', '.json', 'board-catalog.json', ['JSON 文件 (.json)|.json']);
+      if (uri === null) {
+        this.setStatus('已取消保存', false);
+        return;
+      }
+      this.setStatus('已保存：board-catalog.json', false);
+    } catch (err) {
+      this.setStatus('保存失败：' + FpgaBoardEditorPanel.describe(err), true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private resetDraft(): void {
+    if (this.editor === null) {
+      return;
+    }
+    // Reload the pristine board by re-parsing the rawfile asynchronously.
+    this.xmlPreview = '';
+    this.xmlOpen = false;
+    this.cancelPinEdit();
+    this.addPinOpen = false;
+    this.bulkOpen = false;
+    this.addComponentOpen = false;
+    this.renameComponentIndex = -1;
+    this.rev++;
+    this.loadDraft();
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Components and pins mutations
+
+  private afterMutation(diagnostic: FpgaBoardDiagnostic | null,
+    okMessage: string): boolean {
+    if (diagnostic !== null) {
+      this.setStatus(diagnostic.toString(), true);
+      this.diagnosticsOk = false;
+      this.diagnosticsText = diagnostic.toString();
+      return false;
+    }
+    this.rev++;
+    this.setStatus(okMessage, false);
+    return true;
+  }
+
+  private startRenameComponent(index: number, label: string): void {
+    this.renameComponentIndex = index;
+    this.renameComponentLabel = label;
+    this.rev++;
+  }
+
+  private applyRenameComponent(): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null || this.renameComponentIndex < 0) {
+      return;
+    }
+    const diagnostic: FpgaBoardDiagnostic | null =
+      editor.renameComponent(this.renameComponentIndex, this.renameComponentLabel);
+    if (this.afterMutation(diagnostic, '已重命名组件')) {
+      this.renameComponentIndex = -1;
+      this.renameComponentLabel = '';
+      this.rev++;
+    }
+  }
+
+  private removeComponent(index: number): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return;
+    }
+    const diagnostic: FpgaBoardDiagnostic | null = editor.removeComponent(index);
+    if (this.afterMutation(diagnostic, '已删除组件')) {
+      if (this.editingComponentIndex === index) {
+        this.cancelPinEdit();
+      }
+      this.renameComponentIndex = -1;
+    }
+  }
+
+  private openAddComponent(): void {
+    this.addComponentOpen = true;
+    this.newComponentType = FPGA_EDITOR_COMPONENT_TYPES[0];
+    this.newComponentLabel = '';
+    this.rev++;
+  }
+
+  private confirmAddComponent(): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return;
+    }
+    const component: FpgaDraftComponent =
+      new FpgaDraftComponent(this.newComponentType, this.newComponentLabel);
+    const diagnostic: FpgaBoardDiagnostic | null = editor.addComponent(component);
+    if (this.afterMutation(diagnostic, '已添加组件 ' + this.newComponentType)) {
+      this.addComponentOpen = false;
+      this.newComponentLabel = '';
+      this.rev++;
+    }
+  }
+
+  private openPinEdit(componentIndex: number, pinName: string): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return;
+    }
+    const pin: FpgaDraftPin | null = editor.findPin(pinName);
+    if (pin === null) {
+      this.setStatus('未找到引脚：' + pinName, true);
+      return;
+    }
+    this.editingComponentIndex = componentIndex;
+    this.editingPinName = pin.name;
+    this.editName = pin.name;
+    this.editDirection = pin.direction === null ? 'bidir' : pin.direction;
+    this.editIo = pin.ioStandard;
+    this.editPull = pin.pullBehavior;
+    this.editActivity = pin.activityLevel;
+    this.editDrive = pin.driveStrength;
+    this.rev++;
+  }
+
+  private cancelPinEdit(): void {
+    this.editingComponentIndex = -1;
+    this.editingPinName = '';
+    this.rev++;
+  }
+
+  private applyPinEdit(): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null || this.editingPinName.length === 0) {
+      return;
+    }
+    const oldName: string = this.editingPinName;
+    let workingName: string = oldName;
+    const nextName: string = this.editName.trim();
+    if (nextName.length === 0) {
+      this.setStatus('EMPTY_PIN_NAME: 新引脚名称不能为空', true);
+      return;
+    }
+    if (nextName !== oldName) {
+      const renamed: FpgaBoardDiagnostic | null = editor.renamePin(oldName, nextName);
+      if (renamed !== null) {
+        this.afterMutation(renamed, '');
+        return;
+      }
+      workingName = nextName;
+    }
+    let diagnostic: FpgaBoardDiagnostic | null =
+      editor.setPinDirection(workingName,
+        FpgaBoardEditorPanel.toDirection(this.editDirection));
+    if (diagnostic === null) {
+      diagnostic = editor.setPinIoStandard(workingName, this.editIo);
+    }
+    if (diagnostic === null && this.editPull !== 'Default') {
+      diagnostic = editor.setPinPullBehavior(workingName, this.editPull);
+    }
+    if (diagnostic === null) {
+      diagnostic = editor.setPinActivityLevel(workingName, this.editActivity);
+    }
+    if (diagnostic === null) {
+      diagnostic = editor.setPinDriveStrength(workingName, this.editDrive);
+    }
+    if (this.afterMutation(diagnostic, '已更新引脚 ' + workingName)) {
+      this.editingComponentIndex = -1;
+      this.editingPinName = '';
+      this.rev++;
+    }
+  }
+
+  private removePin(componentIndex: number, pinName: string): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return;
+    }
+    const diagnostic: FpgaBoardDiagnostic | null =
+      editor.removePinFrom(componentIndex, pinName);
+    if (this.afterMutation(diagnostic, '已移除引脚 ' + pinName)) {
+      if (this.editingPinName === pinName &&
+        this.editingComponentIndex === componentIndex) {
+        this.editingComponentIndex = -1;
+        this.editingPinName = '';
+      }
+    }
+  }
+
+  private setClockPin(pinName: string): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null) {
+      return;
+    }
+    const diagnostic: FpgaBoardDiagnostic | null = editor.setClockPin(pinName);
+    this.afterMutation(diagnostic, '已将 ' + pinName + ' 设为时钟引脚');
+  }
+
+  private openAddPin(componentIndex: number): void {
+    this.addPinOpen = true;
+    this.addPinComponentIndex = componentIndex;
+    this.addPinName = '';
+    this.addPinDirection = 'input';
+    this.rev++;
+  }
+
+  private confirmAddPin(): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null || this.addPinComponentIndex < 0) {
+      return;
+    }
+    const diagnostic: FpgaBoardDiagnostic | null = editor.addPinNamed(
+      this.addPinComponentIndex, this.addPinName,
+      FpgaBoardEditorPanel.toDirection(this.addPinDirection));
+    if (this.afterMutation(diagnostic, '已添加引脚 ' + this.addPinName.trim())) {
+      this.addPinOpen = false;
+      this.addPinName = '';
+      this.addPinComponentIndex = -1;
+      this.rev++;
+    }
+  }
+
+  private openBulkAdd(componentIndex: number): void {
+    this.bulkOpen = true;
+    this.bulkComponentIndex = componentIndex;
+    this.bulkNames = '';
+    this.bulkDirection = 'input';
+    this.rev++;
+  }
+
+  private confirmBulkAdd(): void {
+    const editor: FpgaBoardEditor | null = this.editor;
+    if (editor === null || this.bulkComponentIndex < 0) {
+      return;
+    }
+    const names: string[] = [];
+    const parts: string[] = this.bulkNames.split(',');
+    for (let i: number = 0; i < parts.length; i++) {
+      const name: string = parts[i].trim();
+      if (name.length > 0) {
+        names.push(name);
+      }
+    }
+    const diagnostic: FpgaBoardDiagnostic | null = editor.bulkAddPins(
+      this.bulkComponentIndex, names,
+      FpgaBoardEditorPanel.toDirection(this.bulkDirection));
+    if (this.afterMutation(diagnostic, '已批量添加 ' + names.length + ' 个引脚')) {
+      this.bulkOpen = false;
+      this.bulkNames = '';
+      this.bulkComponentIndex = -1;
+      this.rev++;
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // UI builders
+
+  @Builder
+  boardField(label: string, value: string, fieldKey: number) {
+    Column({ space: 3 }) {
+      Text(label)
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      TextInput({ text: value, placeholder: label })
+        .fontSize(13)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_DARK)
+        .borderRadius(8)
+        .height(36)
+        .padding({ left: 10, right: 10 })
+        .onChange((input: string): void => {
+          this.updateBoardField(fieldKey, input);
+        })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({ bottom: 6 })
+  }
+
+  @Builder
+  sectionTitle(title: string) {
+    Text(title)
+      .fontSize(12)
+      .fontWeight(700)
+      .fontColor(TEXT)
+      .width('100%')
+      .margin({ top: 4, bottom: 6 })
+  }
+
+  @Builder
+  pinEditForm() {
+    Column({ space: 6 }) {
+      Text('编辑引脚 ' + this.editingPinName)
+        .fontSize(12)
+        .fontWeight(600)
+        .fontColor(ACCENT)
+        .width('100%')
+      TextInput({ text: this.editName, placeholder: '引脚名称' })
+        .fontSize(13)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_DARK)
+        .borderRadius(8)
+        .height(34)
+        .padding({ left: 10, right: 10 })
+        .onChange((value: string): void => {
+          this.editName = value;
+        })
+      Text('方向')
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(EDIT_DIRECTIONS, (dir: FpgaPinDirection) => {
+          EditorChip({
+            label: dir,
+            selected: this.editDirection === dir,
+            onTap: (): void => {
+              this.editDirection = dir;
+              this.rev++;
+            }
+          })
+        }, (dir: FpgaPinDirection) => dir)
+      }
+      .width('100%')
+      Text('IO 标准')
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(FPGA_EDITOR_IO_STANDARDS, (value: string) => {
+          EditorChip({
+            label: value,
+            selected: this.editIo === value,
+            onTap: (): void => {
+              this.editIo = value;
+              this.rev++;
+            }
+          })
+        }, (value: string) => value)
+      }
+      .width('100%')
+      Text('上下拉行为')
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(FPGA_EDITOR_PULL_BEHAVIORS, (value: string) => {
+          EditorChip({
+            label: value,
+            selected: this.editPull === value,
+            onTap: (): void => {
+              this.editPull = value;
+              this.rev++;
+            }
+          })
+        }, (value: string) => value)
+      }
+      .width('100%')
+      Text('活动电平')
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      Flex({ wrap: FlexWrap.Wrap }) {
+        EditorChip({
+          label: '（空）',
+          selected: this.editActivity.length === 0,
+          onTap: (): void => {
+            this.editActivity = '';
+            this.rev++;
+          }
+        })
+        ForEach(FPGA_EDITOR_ACTIVITY_LEVELS, (value: string) => {
+          EditorChip({
+            label: value,
+            selected: this.editActivity === value,
+            onTap: (): void => {
+              this.editActivity = value;
+              this.rev++;
+            }
+          })
+        }, (value: string) => value)
+      }
+      .width('100%')
+      Text('驱动强度')
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(FPGA_EDITOR_DRIVE_STRENGTHS, (value: string) => {
+          EditorChip({
+            label: value,
+            selected: this.editDrive === value,
+            onTap: (): void => {
+              this.editDrive = value;
+              this.rev++;
+            }
+          })
+        }, (value: string) => value)
+      }
+      .width('100%')
+      Row({ space: 6 }) {
+        EditorChip({
+          label: '应用',
+          selected: true,
+          onTap: (): void => {
+            this.applyPinEdit();
+          }
+        })
+        EditorChip({
+          label: '取消',
+          onTap: (): void => {
+            this.cancelPinEdit();
+          }
+        })
+      }
+    }
+    .width('100%')
+    .padding(8)
+    .backgroundColor(CARD_DARK)
+    .borderRadius(8)
+    .border({ width: 1, color: BORDER })
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: 6 })
+  }
+
+  @Builder
+  addPinForm(componentIndex: number) {
+    Column({ space: 6 }) {
+      Text('添加引脚到 ' + (componentIndex + 1) + ' 号组件')
+        .fontSize(12)
+        .fontWeight(600)
+        .fontColor(ACCENT)
+        .width('100%')
+      TextInput({ text: this.addPinName, placeholder: '引脚名称' })
+        .fontSize(13)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_DARK)
+        .borderRadius(8)
+        .height(34)
+        .padding({ left: 10, right: 10 })
+        .onChange((value: string): void => {
+          this.addPinName = value;
+        })
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(EDIT_DIRECTIONS, (dir: FpgaPinDirection) => {
+          EditorChip({
+            label: dir,
+            selected: this.addPinDirection === dir,
+            onTap: (): void => {
+              this.addPinDirection = dir;
+              this.rev++;
+            }
+          })
+        }, (dir: FpgaPinDirection) => dir)
+      }
+      .width('100%')
+      Row({ space: 6 }) {
+        EditorChip({
+          label: '添加',
+          selected: true,
+          onTap: (): void => {
+            this.confirmAddPin();
+          }
+        })
+        EditorChip({
+          label: '取消',
+          onTap: (): void => {
+            this.addPinOpen = false;
+            this.addPinComponentIndex = -1;
+            this.rev++;
+          }
+        })
+      }
+    }
+    .width('100%')
+    .padding(8)
+    .backgroundColor(CARD_DARK)
+    .borderRadius(8)
+    .border({ width: 1, color: BORDER })
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: 6 })
+  }
+
+  @Builder
+  bulkAddForm(componentIndex: number) {
+    Column({ space: 6 }) {
+      Text('批量添加引脚到 ' + (componentIndex + 1) + ' 号组件')
+        .fontSize(12)
+        .fontWeight(600)
+        .fontColor(ACCENT)
+        .width('100%')
+      TextInput({ text: this.bulkNames, placeholder: '引脚1, 引脚2, …（逗号分隔）' })
+        .fontSize(13)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_DARK)
+        .borderRadius(8)
+        .height(34)
+        .padding({ left: 10, right: 10 })
+        .onChange((value: string): void => {
+          this.bulkNames = value;
+        })
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(EDIT_DIRECTIONS, (dir: FpgaPinDirection) => {
+          EditorChip({
+            label: dir,
+            selected: this.bulkDirection === dir,
+            onTap: (): void => {
+              this.bulkDirection = dir;
+              this.rev++;
+            }
+          })
+        }, (dir: FpgaPinDirection) => dir)
+      }
+      .width('100%')
+      Row({ space: 6 }) {
+        EditorChip({
+          label: '批量添加',
+          selected: true,
+          onTap: (): void => {
+            this.confirmBulkAdd();
+          }
+        })
+        EditorChip({
+          label: '取消',
+          onTap: (): void => {
+            this.bulkOpen = false;
+            this.bulkComponentIndex = -1;
+            this.rev++;
+          }
+        })
+      }
+    }
+    .width('100%')
+    .padding(8)
+    .backgroundColor(CARD_DARK)
+    .borderRadius(8)
+    .border({ width: 1, color: BORDER })
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: 6 })
+  }
+
+  @Builder
+  addComponentForm() {
+    Column({ space: 6 }) {
+      Text('添加 IO 组件')
+        .fontSize(12)
+        .fontWeight(600)
+        .fontColor(ACCENT)
+        .width('100%')
+      Text('组件类型')
+        .fontSize(11)
+        .fontColor(MUTED)
+        .width('100%')
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(FPGA_EDITOR_COMPONENT_TYPES, (type: string) => {
+          EditorChip({
+            label: type,
+            selected: this.newComponentType === type,
+            onTap: (): void => {
+              this.newComponentType = type;
+              this.rev++;
+            }
+          })
+        }, (type: string) => type)
+      }
+      .width('100%')
+      TextInput({ text: this.newComponentLabel, placeholder: '组件标签' })
+        .fontSize(13)
+        .fontColor(TEXT)
+        .placeholderColor('#64748b')
+        .backgroundColor(CARD_DARK)
+        .borderRadius(8)
+        .height(34)
+        .padding({ left: 10, right: 10 })
+        .onChange((value: string): void => {
+          this.newComponentLabel = value;
+        })
+      Row({ space: 6 }) {
+        EditorChip({
+          label: '添加组件',
+          selected: true,
+          onTap: (): void => {
+            this.confirmAddComponent();
+          }
+        })
+        EditorChip({
+          label: '取消',
+          onTap: (): void => {
+            this.addComponentOpen = false;
+            this.rev++;
+          }
+        })
+      }
+    }
+    .width('100%')
+    .padding(8)
+    .backgroundColor(CARD_DARK)
+    .borderRadius(8)
+    .border({ width: 1, color: BORDER })
+    .alignItems(HorizontalAlign.Start)
+    .margin({ bottom: 8 })
+  }
+
+  build() {
+    Column() {
+      Row({ space: 10 }) {
+        Text('← 返回')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .backgroundColor(CARD_BG)
+          .borderRadius(9)
+          .padding(8)
+          .onClick(() => {
+            this.onBack();
+          })
+        Column() {
+          Text('开发板编辑器')
+            .fontSize(17)
+            .fontWeight(700)
+            .fontColor(TEXT)
+          Text(this.boardId + ' · ' + this.rawfilePath)
+            .fontSize(11)
+            .fontColor(MUTED)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: 2 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 8 })
+
+      Scroll() {
+        Column({ space: 8 }) {
+          Text(this.status)
+            .fontSize(11)
+            .fontColor(this.statusError ? ERROR_TEXT : MUTED)
+            .width('100%')
+
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+            EditorChip({
+              label: '校验',
+              disabled: this.busy || this.draft === null,
+              onTap: (): void => {
+                this.validateDraft();
+              }
+            })
+            EditorChip({
+              label: '预览 XML',
+              disabled: this.busy || this.draft === null,
+              onTap: (): void => {
+                this.previewXml();
+              }
+            })
+            EditorChip({
+              label: '保存 XML',
+              disabled: this.busy || this.draft === null,
+              onTap: (): void => {
+                this.saveXml();
+              }
+            })
+            EditorChip({
+              label: '导出目录 JSON',
+              disabled: this.busy || this.draft === null,
+              onTap: (): void => {
+                this.saveCatalogJson();
+              }
+            })
+            EditorChip({
+              label: '添加组件',
+              disabled: this.busy || this.draft === null,
+              onTap: (): void => {
+                this.openAddComponent();
+              }
+            })
+            EditorChip({
+              label: '重置',
+              disabled: this.busy || this.draft === null,
+              onTap: (): void => {
+                this.resetDraft();
+              }
+            })
+          }
+          .width('100%')
+
+          if (this.addComponentOpen) {
+            this.addComponentForm()
+          }
+
+          if (this.draft !== null) {
+            Column({ space: 2 }) {
+              this.sectionTitle('板卡信息')
+              this.boardField('板卡 ID', this.boardText(FIELD_ID), FIELD_ID)
+              this.boardField('XML 根名称', this.boardText(FIELD_NAME), FIELD_NAME)
+              this.boardField('厂商 (Vendor)', this.boardText(FIELD_VENDOR), FIELD_VENDOR)
+              this.boardField('系列 (Family)', this.boardText(FIELD_FAMILY), FIELD_FAMILY)
+              this.boardField('型号 (Part)', this.boardText(FIELD_PART), FIELD_PART)
+              this.boardField('封装 (Package)', this.boardText(FIELD_PACKAGE), FIELD_PACKAGE)
+              this.boardField('速度等级 (Speedgrade)', this.boardText(FIELD_SPEED), FIELD_SPEED)
+              this.boardField('时钟引脚', this.boardText(FIELD_CLOCK_PIN), FIELD_CLOCK_PIN)
+              this.boardField('时钟频率 (Hz)', this.boardText(FIELD_CLOCK_FREQ), FIELD_CLOCK_FREQ)
+              this.boardField('温度等级 (Temperature)',
+                this.boardText(FIELD_TEMPERATURE), FIELD_TEMPERATURE)
+              this.boardField('Flash 名称', this.boardText(FIELD_FLASH), FIELD_FLASH)
+              EditorChip({
+                label: this.usbTmcLabel(),
+                selected: this.draft !== null && this.draft.usbTmc,
+                onTap: (): void => {
+                  this.toggleUsbTmc();
+                }
+              })
+              Text('时钟 IO 标准')
+                .fontSize(11)
+                .fontColor(MUTED)
+                .width('100%')
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(FPGA_EDITOR_IO_STANDARDS, (value: string) => {
+                  EditorChip({
+                    label: value,
+                    selected: this.isClockIo(value),
+                    onTap: (): void => {
+                      this.setClockIo(value);
+                    }
+                  })
+                }, (value: string) => value)
+              }
+              .width('100%')
+              Text('时钟上下拉')
+                .fontSize(11)
+                .fontColor(MUTED)
+                .width('100%')
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(FPGA_EDITOR_PULL_BEHAVIORS, (value: string) => {
+                  EditorChip({
+                    label: value,
+                    selected: this.isClockPull(value),
+                    onTap: (): void => {
+                      this.setClockPull(value);
+                    }
+                  })
+                }, (value: string) => value)
+              }
+              .width('100%')
+              Text('默认 IO 标准')
+                .fontSize(11)
+                .fontColor(MUTED)
+                .width('100%')
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(FPGA_EDITOR_IO_STANDARDS, (value: string) => {
+                  EditorChip({
+                    label: value,
+                    selected: this.isDefaultIo(value),
+                    onTap: (): void => {
+                      this.setDefaultIo(value);
+                    }
+                  })
+                }, (value: string) => value)
+              }
+              .width('100%')
+              Text('未使用引脚上下拉')
+                .fontSize(11)
+                .fontColor(MUTED)
+                .width('100%')
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(FPGA_EDITOR_PULL_BEHAVIORS, (value: string) => {
+                  EditorChip({
+                    label: value,
+                    selected: this.isUnusedPull(value),
+                    onTap: (): void => {
+                      this.setUnusedPull(value);
+                    }
+                  })
+                }, (value: string) => value)
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(10)
+            .backgroundColor(CARD_BG)
+            .borderRadius(10)
+            .border({ width: 1, color: BORDER })
+            .alignItems(HorizontalAlign.Start)
+
+            if (this.xmlOpen && this.xmlPreview.length > 0) {
+              Column({ space: 4 }) {
+                Text('XML 预览')
+                  .fontSize(12)
+                  .fontWeight(700)
+                  .fontColor(TEXT)
+                  .width('100%')
+                Text(this.xmlPreview)
+                  .fontSize(10)
+                  .fontColor('#cbd5e1')
+                  .fontFamily('monospace')
+                  .width('100%')
+                EditorChip({
+                  label: '收起预览',
+                  onTap: (): void => {
+                    this.xmlOpen = false;
+                    this.rev++;
+                  }
+                })
+              }
+              .width('100%')
+              .padding(10)
+              .backgroundColor(CARD_DARK)
+              .borderRadius(10)
+              .border({ width: 1, color: BORDER })
+              .alignItems(HorizontalAlign.Start)
+            }
+
+            Text('IO 组件与引脚（' + this.componentRows().length + ' 个组件）')
+              .fontSize(12)
+              .fontColor(MUTED)
+              .width('100%')
+
+            ForEach(this.componentRows(), (component: EditorComponentRow) => {
+              Column({ space: 4 }) {
+                Text(component.tag + ' · ' + component.label + ' · ' + component.direction)
+                  .fontSize(13)
+                  .fontWeight(600)
+                  .fontColor(ACCENT)
+                  .width('100%')
+                Flex({ wrap: FlexWrap.Wrap }) {
+                  EditorChip({
+                    label: '重命名',
+                    onTap: (): void => {
+                      this.startRenameComponent(component.index, component.label);
+                    }
+                  })
+                  EditorChip({
+                    label: '＋引脚',
+                    onTap: (): void => {
+                      this.openAddPin(component.index);
+                    }
+                  })
+                  EditorChip({
+                    label: '批量添加',
+                    onTap: (): void => {
+                      this.openBulkAdd(component.index);
+                    }
+                  })
+                  EditorChip({
+                    label: '删除',
+                    danger: true,
+                    onTap: (): void => {
+                      this.removeComponent(component.index);
+                    }
+                  })
+                }
+                .width('100%')
+
+                if (this.renameComponentIndex === component.index) {
+                  Row({ space: 6 }) {
+                    TextInput({ text: this.renameComponentLabel, placeholder: '组件标签' })
+                      .fontSize(13)
+                      .fontColor(TEXT)
+                      .placeholderColor('#64748b')
+                      .backgroundColor(CARD_DARK)
+                      .borderRadius(8)
+                      .height(34)
+                      .padding({ left: 10, right: 10 })
+                      .layoutWeight(1)
+                      .onChange((value: string): void => {
+                        this.renameComponentLabel = value;
+                      })
+                    Text('应用')
+                      .fontSize(12)
+                      .fontColor('#0b1220')
+                      .fontWeight(600)
+                      .backgroundColor(ACCENT)
+                      .borderRadius(8)
+                      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                      .onClick(() => {
+                        this.applyRenameComponent();
+                      })
+                    Text('取消')
+                      .fontSize(12)
+                      .fontColor('#cbd5e1')
+                      .backgroundColor(CARD_DARK)
+                      .borderRadius(8)
+                      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                      .onClick(() => {
+                        this.renameComponentIndex = -1;
+                        this.renameComponentLabel = '';
+                        this.rev++;
+                      })
+                  }
+                  .width('100%')
+                }
+
+                if (component.pins.length === 0) {
+                  Text('无引脚')
+                    .fontSize(11)
+                    .fontColor(MUTED)
+                    .width('100%')
+                } else {
+                  ForEach(component.pins, (pin: EditorPinRow) => {
+                    Column({ space: 4 }) {
+                      Text(pin.summary)
+                        .fontSize(11)
+                        .fontColor(TEXT)
+                        .width('100%')
+                      Flex({ wrap: FlexWrap.Wrap }) {
+                        EditorChip({
+                          label: '编辑',
+                          onTap: (): void => {
+                            this.openPinEdit(pin.componentIndex, pin.name);
+                          }
+                        })
+                        EditorChip({
+                          label: '设时钟',
+                          onTap: (): void => {
+                            this.setClockPin(pin.name);
+                          }
+                        })
+                        EditorChip({
+                          label: '移除',
+                          danger: true,
+                          onTap: (): void => {
+                            this.removePin(pin.componentIndex, pin.name);
+                          }
+                        })
+                      }
+                      .width('100%')
+                    }
+                    .width('100%')
+                    .padding({ left: 8, top: 4, bottom: 4 })
+                    .backgroundColor(CARD_DARK)
+                    .borderRadius(8)
+                    .alignItems(HorizontalAlign.Start)
+                  }, (pin: EditorPinRow) => pin.key)
+                }
+
+                if (this.editingComponentIndex === component.index &&
+                  this.editingPinName.length > 0) {
+                  this.pinEditForm()
+                }
+                if (this.addPinOpen && this.addPinComponentIndex === component.index) {
+                  this.addPinForm(component.index)
+                }
+                if (this.bulkOpen && this.bulkComponentIndex === component.index) {
+                  this.bulkAddForm(component.index)
+                }
+              }
+              .width('100%')
+              .padding(10)
+              .backgroundColor(CARD_BG)
+              .borderRadius(10)
+              .border({ width: 1, color: BORDER })
+              .alignItems(HorizontalAlign.Start)
+            }, (component: EditorComponentRow) => component.key)
+          }
+
+          if (this.diagnosticsText.length > 0) {
+            Column({ space: 4 }) {
+              Text('校验诊断')
+                .fontSize(12)
+                .fontColor(MUTED)
+                .width('100%')
+              Text(this.diagnosticsText)
+                .fontSize(11)
+                .fontColor(this.diagnosticsOk ? OK_TEXT : ERROR_TEXT)
+                .fontFamily('monospace')
+                .width('100%')
+            }
+            .width('100%')
+            .padding(10)
+            .backgroundColor(CARD_DARK)
+            .borderRadius(10)
+            .border({ width: 1, color: BORDER })
+            .alignItems(HorizontalAlign.Start)
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 4, bottom: 16 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(PANEL_BG)
+  }
+}

@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tcl_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas_bg"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/tcl_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="10dp"
+        android:text="@string/tcl_title"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_panel"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <Button
+                android:id="@+id/btn_tcl_run"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/tcl_btn_run" />
+
+            <Button
+                android:id="@+id/btn_tcl_sample"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/tcl_btn_sample" />
+
+            <Button
+                android:id="@+id/btn_tcl_clear_editor"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/tcl_btn_clear_editor" />
+
+            <Button
+                android:id="@+id/btn_tcl_clear_output"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/tcl_btn_clear_output" />
+
+            <Button
+                android:id="@+id/btn_tcl_save_script"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/tcl_btn_save_script" />
+
+            <Button
+                android:id="@+id/btn_tcl_save_output"
+                style="@style/Widget.LogisimMobile.Button"
+                android:text="@string/tcl_btn_save_output" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingLeft="14dp"
+        android:paddingTop="6dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="4dp"
+        android:text="@string/tcl_editor_hint"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
+    <EditText
+        android:id="@+id/tcl_editor"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1.2"
+        android:background="@color/panel"
+        android:fontFamily="monospace"
+        android:gravity="top|start"
+        android:hint="@string/tcl_editor_hint"
+        android:inputType="textMultiLine|textNoSuggestions"
+        android:padding="10dp"
+        android:scrollbars="vertical"
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_secondary"
+        android:textSize="12sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="6dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="4dp"
+        android:text="@string/tcl_output_label"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/panel"
+        android:fillViewport="true">
+
+        <TextView
+            android:id="@+id/tcl_output"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:gravity="top|start"
+            android:hint="@string/tcl_output_hint"
+            android:padding="10dp"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_secondary"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
+</LinearLayout>

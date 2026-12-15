@@ -45,6 +45,9 @@ import com.logisim.evolution.mobile.core.CircSimulationOptionsStore;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.CircXmlWriter;
+import com.logisim.evolution.mobile.core.CircuitTree;
+import com.logisim.evolution.mobile.core.ComponentFavoritesStore;
+import com.logisim.evolution.mobile.core.ProjectLibraryManager;
 import com.logisim.evolution.mobile.core.RecentProjectStore;
 import com.logisim.evolution.mobile.core.SimulationOptions;
 import com.logisim.evolution.mobile.core.Simulator;
@@ -194,6 +197,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private AutoSaveController autoSaveController;
     private RecentProjectRepository recentRepository;
     private CircDraftStore draftStore;
+    private ComponentFavoritesStore favoritesStore;
     private String sourceUri = "";
     private String sourceLabel = "";
     private boolean closingNormally;
@@ -223,6 +227,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
         store = new CircFileStore(this);
+        favoritesStore = new ComponentFavoritesStore(this);
         draftStore = new CircDraftStore(new File(getFilesDir(), "circ_drafts"));
         recentRepository = new RecentProjectRepository(this);
         canvas = findViewById(R.id.circ_canvas);
@@ -288,6 +293,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_batch).setOnClickListener(view -> chooseBatchExport());
         findViewById(R.id.btn_circ_share).setOnClickListener(view -> shareImage());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
+        findViewById(R.id.btn_circ_tree).setOnClickListener(view -> showCircuitTree());
+        findViewById(R.id.btn_circ_libs).setOnClickListener(view -> showLibraryManager());
         startButton.setOnClickListener(view -> toggleRun());
         findViewById(R.id.btn_circ_step).setOnClickListener(view -> stepSimulation(false));
         findViewById(R.id.btn_circ_half_cycle).setOnClickListener(view -> stepSimulation(true));
@@ -798,6 +805,193 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .setTitle(R.string.circ_select)
                 .setItems(names, (dialog, which) -> selectCircuit(names[which]))
                 .show();
+    }
+
+    private void showCircuitTree() {
+        if (project == null || project.circuits().isEmpty()) {
+            Toast.makeText(this, R.string.workflow_tree_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<CircuitTree.Node> nodes = CircuitTree.flatten(project,
+                circuit == null ? "" : circuit.name());
+        final List<String> labels = new ArrayList<>();
+        final List<CircuitTree.Node> selectable = new ArrayList<>();
+        for (final CircuitTree.Node node : nodes) {
+            if (node.cycle()) {
+                continue;
+            }
+            final StringBuilder line = new StringBuilder();
+            for (int i = 0; i < node.depth(); i++) {
+                line.append("    ");
+            }
+            if (node.depth() > 0) {
+                line.append("└ ");
+            }
+            line.append(node.name());
+            if (node.main()) {
+                line.append(' ').append(getString(R.string.workflow_tree_mark_main));
+            }
+            if (node.current()) {
+                line.append(' ').append(getString(R.string.workflow_tree_mark_current));
+            }
+            labels.add(line.toString());
+            selectable.add(node);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.workflow_tree_title)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    final CircuitTree.Node node = selectable.get(which);
+                    if (circuit == null || !node.name().equals(circuit.name())) {
+                        selectCircuit(node.name());
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void showLibraryManager() {
+        if (project == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<ProjectLibraryManager.LibraryInfo> libs =
+                ProjectLibraryManager.list(project);
+        final List<String> labels = new ArrayList<>();
+        for (final ProjectLibraryManager.LibraryInfo info : libs) {
+            labels.add(info.unused()
+                    ? getString(R.string.workflow_libs_item_unused, info.desc(), info.name())
+                    : getString(R.string.workflow_libs_item_format, info.desc(), info.name(),
+                            info.references()));
+        }
+        if (labels.isEmpty()) {
+            labels.add(getString(R.string.workflow_libs_empty));
+        }
+        final String mainName = project.mainCircuitName() == null
+                ? "-" : project.mainCircuitName();
+        status.setText(getString(R.string.workflow_libs_status_format, libs.size(), mainName));
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.workflow_libs_title)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    if (which < libs.size()) {
+                        showLibraryItemActions(libs.get(which));
+                    }
+                })
+                .setNeutralButton(R.string.workflow_libs_add,
+                        (dialog, which) -> showAddLibraryDialog())
+                .setPositiveButton(R.string.workflow_libs_set_main,
+                        (dialog, which) -> showSetMainCircuitDialog())
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void showLibraryItemActions(ProjectLibraryManager.LibraryInfo info) {
+        if (!info.unused()) {
+            final String blocked = getString(R.string.workflow_libs_remove_blocked,
+                    info.references());
+            Toast.makeText(this, blocked, Toast.LENGTH_LONG).show();
+            status.setText(blocked);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.workflow_libs_actions_title, info.desc(),
+                        info.name()))
+                .setMessage(getString(R.string.workflow_libs_remove_confirm, info.desc(),
+                        info.name()))
+                .setPositiveButton(R.string.workflow_libs_remove, (dialog, which) -> {
+                    try {
+                        final CircProject edited = ProjectLibraryManager.removeLibrary(
+                                project, info.name());
+                        if (applyEdit(edited)) {
+                            final String done = getString(R.string.workflow_libs_remove_done,
+                                    info.desc());
+                            status.setText(done);
+                            Toast.makeText(this, done, Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (RuntimeException error) {
+                        showWorkflowError(error);
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void showAddLibraryDialog() {
+        if (project == null) {
+            return;
+        }
+        final List<String> canonical = ProjectLibraryManager.canonicalLibraries();
+        final String[] labels = new String[canonical.size()];
+        for (int i = 0; i < canonical.size(); i++) {
+            final String name = canonical.get(i);
+            boolean exists = false;
+            for (final CircProject.Library library : project.libraries()) {
+                if (name.equals(CircProjectEditor.canonicalLibrary(library.desc()))
+                        || name.equals(CircProjectEditor.canonicalLibrary(library.name()))) {
+                    exists = true;
+                    break;
+                }
+            }
+            labels[i] = exists ? getString(R.string.workflow_libs_add_exists, name) : name;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.workflow_libs_add_title)
+                .setItems(labels, (dialog, which) -> {
+                    try {
+                        final String id = ProjectLibraryManager.nextLibraryId(project);
+                        final CircProject edited = ProjectLibraryManager.addLibrary(project,
+                                canonical.get(which));
+                        if (applyEdit(edited)) {
+                            final String done = getString(R.string.workflow_libs_add_done,
+                                    canonical.get(which), id);
+                            status.setText(done);
+                            Toast.makeText(this, done, Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (RuntimeException error) {
+                        showWorkflowError(error);
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void showSetMainCircuitDialog() {
+        if (project == null || project.circuits().isEmpty()) {
+            Toast.makeText(this, R.string.workflow_tree_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] names = new String[project.circuits().size()];
+        for (int i = 0; i < names.length; i++) {
+            final String name = project.circuits().get(i).name();
+            names[i] = name.equals(project.mainCircuitName())
+                    ? name + " " + getString(R.string.workflow_tree_mark_main) : name;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.workflow_libs_set_main_title)
+                .setItems(names, (dialog, which) -> {
+                    final String name = project.circuits().get(which).name();
+                    try {
+                        final CircProject edited = ProjectLibraryManager.setMainCircuit(
+                                project, name);
+                        if (applyEdit(edited)) {
+                            final String done = getString(R.string.workflow_libs_set_main_done,
+                                    name);
+                            status.setText(done);
+                            Toast.makeText(this, done, Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (RuntimeException error) {
+                        showWorkflowError(error);
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void showWorkflowError(Throwable error) {
+        final String message = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        final String text = getString(R.string.workflow_libs_error, message);
+        status.setText(text);
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
     private void selectCircuit(String name) {
@@ -1753,29 +1947,63 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         final EditText search = new EditText(this);
         search.setHint(R.string.circ_catalog_search_hint);
         root.addView(search);
+        final CheckBox favoritesOnly = new CheckBox(this);
+        favoritesOnly.setText(R.string.workflow_fav_filter);
+        root.addView(favoritesOnly);
+        final TextView favHint = new TextView(this);
+        favHint.setText(R.string.workflow_fav_hint);
+        favHint.setTextSize(11f);
+        favHint.setTextColor(0xff94a3b8);
+        root.addView(favHint);
         final ListView list = new ListView(this);
         root.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_list_item_1, new ArrayList<>());
         list.setAdapter(adapter);
         final var filtered = new ArrayList<CatalogItem>();
         final Runnable refresh = () -> {
             final String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            final boolean onlyFav = favoritesOnly.isChecked();
             filtered.clear();
             adapter.clear();
-            for (final CatalogItem item : catalog) {
-                if (query.isEmpty()
-                        || item.name().toLowerCase(Locale.ROOT).contains(query)
-                        || item.library().toLowerCase(Locale.ROOT).contains(query)) {
-                    filtered.add(item);
-                    adapter.add(item.name() + " · " + item.library());
+            for (int pass = 0; pass < 2; pass++) {
+                for (final CatalogItem item : catalog) {
+                    final boolean favorite = favoritesStore.isFavorite(item.library(),
+                            item.name());
+                    if ((pass == 0) != favorite) {
+                        continue;
+                    }
+                    if (onlyFav && !favorite) {
+                        continue;
+                    }
+                    if (query.isEmpty()
+                            || item.name().toLowerCase(Locale.ROOT).contains(query)
+                            || item.library().toLowerCase(Locale.ROOT).contains(query)) {
+                        filtered.add(item);
+                        adapter.add((favorite ? getString(R.string.workflow_fav_star) : "")
+                                + item.name() + " · " + item.library());
+                    }
                 }
             }
             if (filtered.isEmpty()) {
-                adapter.add(getString(R.string.circ_catalog_empty));
+                adapter.add(getString(onlyFav && query.isEmpty()
+                        ? R.string.workflow_fav_empty : R.string.circ_catalog_empty));
             }
         };
+        favoritesOnly.setOnCheckedChangeListener((button, checked) -> refresh.run());
+        list.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= filtered.size()) {
+                return false;
+            }
+            final CatalogItem item = filtered.get(position);
+            final boolean added = favoritesStore.toggle(item.library(), item.name());
+            final String message = getString(added
+                    ? R.string.workflow_fav_added : R.string.workflow_fav_removed, item.name());
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+            refresh.run();
+            return true;
+        });
         search.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {

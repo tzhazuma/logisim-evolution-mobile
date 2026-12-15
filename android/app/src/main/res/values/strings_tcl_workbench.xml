@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tcl_entry">Tcl 控制台</string>
+    <string name="tcl_title">Tcl 控制台</string>
+    <string name="tcl_editor_hint">在此输入 Tcl 脚本</string>
+    <string name="tcl_output_hint">运行结果与 puts 输出显示在此处</string>
+    <string name="tcl_output_label">输出</string>
+    <string name="tcl_btn_run">运行</string>
+    <string name="tcl_btn_sample">插入示例</string>
+    <string name="tcl_btn_clear_output">清空输出</string>
+    <string name="tcl_btn_clear_editor">清空编辑器</string>
+    <string name="tcl_btn_save_output">保存输出</string>
+    <string name="tcl_btn_save_script">保存脚本</string>
+    <string name="tcl_status_ready">就绪 · 步数上限 %1$d</string>
+    <string name="tcl_status_ok">运行成功 · 执行 %1$d 条命令 · 步数上限 %2$d</string>
+    <string name="tcl_status_error">运行失败 · 执行 %1$d 条命令 · %2$s</string>
+    <string name="tcl_section_result">结果：</string>
+    <string name="tcl_section_result_empty">（无返回值）</string>
+    <string name="tcl_section_output">puts 输出：</string>
+    <string name="tcl_section_output_empty">（无输出）</string>
+    <string name="tcl_section_error">错误：</string>
+    <string name="tcl_export_empty">没有可保存的内容</string>
+    <string name="tcl_export_saved">已保存：%1$s</string>
+    <string name="tcl_export_failed">保存失败：%1$s</string>
+    <string name="tcl_save_output_name">tcl_output.txt</string>
+    <string name="tcl_save_script_name">script.tcl</string>
+</resources>

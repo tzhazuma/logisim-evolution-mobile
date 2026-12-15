@@ -21,7 +21,8 @@
 - 画布多选/框选/对齐/分布、批量属性编辑、导线绘制/拆分/合并/端点移动与网络诊断。
 - BLIF `.latch`/`.subckt`/`.clock` 层次展开与顺序仿真，VHDL 子集解析/生成/仿真核心，RV32IM SoC 汇编器/反汇编器/参考 CPU 核心。
 - 系统打印与打印选项（纸张/方向/缩放/灰度）、VHDL 工作台与 SoC RV32IM 汇编工作台。
-- 受限 Tcl 解释器核心、自定义 FPGA 板卡编辑/保存核心，扩展的项目仿真选项与偏好存储。
+- 受限 Tcl 解释器与控制台、自定义 FPGA 板卡编辑器，Verilog 可综合子集解析/仿真核心。
+- 器件收藏、电路依赖树、主电路与工程库管理，扩展的项目仿真选项与偏好存储。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
 共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准；Java 核心器件验收记录见 [`docs/device-acceptance-java.md`](docs/device-acceptance-java.md)。
