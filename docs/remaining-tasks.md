@@ -65,7 +65,7 @@ flowchart TD
   class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O2,O3 done;
 ```
 
-图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：110 项完成，6 项未完成，共 116 个工作包。
+图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：111 项完成，5 项未完成，共 116 个工作包。
 
 ### 当前完成度表
 
@@ -78,8 +78,8 @@ flowchart TD
 | 完整器件库验收 | 4 | 0 | — |
 | 分析、Chronogram 与导出 | 18 | 0 | — |
 | 外部语言、FPGA 与板卡 | 20 | 4 | 外部执行服务、SoC 硬件下载等 |
-| 验证与发布 | 8 | 2 | HarmonyOS 真机交互、GitHub Release 发布 |
-| **合计** | **110** | **6** | 共 **116** 个工作包 |
+| 验证与发布 | 9 | 1 | HarmonyOS 真机安装交互（无设备） |
+| **合计** | **111** | **5** | 共 **116** 个工作包 |
 
 另有只读上游功能审计已完成，新增或拆分 15 个独立工作包；项目合并、外观编辑、测试向量、HEX 编辑、PLA 编辑、SoC 调试和导出格式等已纳入清单。
 
@@ -211,6 +211,7 @@ flowchart TD
 - 主要器件族图形/端口/朝向渲染、主题对话框与双语文案收尾完成（对应拆分出两项细节收尾任务）。
 - TTL/FP/SoC/HDL/TCL/高级 IO/BFH 扩展图形与端口几何完成；工作台主要状态/验证/报告双语与内嵌组件调色板覆盖扩展。
 - 工作台/分析面板剩余状态、报告、验证文本与动态行主题收尾完成（核心算法原始错误详情保留并以前缀标注）。
+- GitHub Release `v1.0.0` 已发布：Android debug/release APK、HarmonyOS 签名 HAP、lint 报告与 `SHA256SUMS`。
 - 全部器件映射后，仍需完成 8/16 位浮点格式、全器件行为验收、平台服务接入、FPGA UI 与完整编辑器，才能视为全功能版本。
 
 ## 6. 分析、Chronogram 与导出
@@ -272,7 +273,7 @@ flowchart TD
 - [x] Android lint、APK 签名与发布包（lint 0 error；`assembleRelease` 产出已签名 APK，未配置发布密钥时回退 debug 签名；`dist/` 与 `SHA256SUMS` 已生成）
 - [ ] HarmonyOS ArkTS 检查、签名 HAP 与安装验证（ArkTS 编译与签名 HAP 构建通过，HAP ZIP 完整性校验通过；HarmonyOS 真机安装交互未验证）
 - [x] 功能/限制/发布说明与打包脚本（`docs/release-notes.md`、`docs/limitations.md`、`docs/release-guide.md`、`scripts/build-release.sh`）
-- [ ] GitHub Release 资产上传与正式版本发布
+- [x] GitHub Release 资产上传与正式版本发布（`v1.0.0`，上传 Android debug/release APK、HarmonyOS 签名 HAP、lint 报告与 SHA256SUMS）
 
 ## 并行分工规则
 
