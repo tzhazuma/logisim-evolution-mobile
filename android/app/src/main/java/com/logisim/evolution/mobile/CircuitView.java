@@ -55,6 +55,11 @@ public class CircuitView extends View {
     private static final int COLOR_SIGNAL_ZERO = 0xFF64748B;
     private static final int COLOR_SIGNAL_X = 0xFFF59E0B;
     private static final int COLOR_SIGNAL_E = 0xFFEF4444;
+    private static final int COLOR_LIGHT_BG = 0xFFF1F5F9;
+    private static final int COLOR_LIGHT_GRID = 0xFFCBD5E1;
+    private static final int COLOR_LIGHT_SURFACE = 0xFFFFFFFF;
+    private static final int COLOR_LIGHT_TEXT = 0xFF0F172A;
+    private static final int COLOR_LIGHT_TEXT_DIM = 0xFF475569;
 
     private static final float MIN_SCALE = 0.3f;
     private static final float MAX_SCALE = 3.0f;
@@ -104,6 +109,25 @@ public class CircuitView extends View {
     private boolean multiTouch;
     private float previewX;
     private float previewY;
+    private boolean lightTheme;
+    private boolean showPinValues = true;
+    private boolean showWireValues = true;
+
+    /**
+     * Applies preference-driven rendering options. CircuitView has no wire voltage
+     * labels; the wire flag is kept for parity with other renderers.
+     */
+    public void setRenderPreferences(boolean light, boolean showPinValues,
+            boolean showWireValues) {
+        this.lightTheme = light;
+        this.showPinValues = showPinValues;
+        this.showWireValues = showWireValues;
+        setBackgroundColor(light ? COLOR_LIGHT_BG : COLOR_BG);
+        gridPaint.setColor(light ? COLOR_LIGHT_GRID : COLOR_GRID);
+        textPaint.setColor(light ? COLOR_LIGHT_TEXT : COLOR_TEXT);
+        valuePaint.setColor(light ? COLOR_LIGHT_TEXT : COLOR_TEXT);
+        invalidate();
+    }
 
     public CircuitView(Context context) {
         this(context, null);
@@ -504,7 +528,7 @@ public class CircuitView extends View {
         if (circuit == null) {
             return;
         }
-        canvas.drawColor(COLOR_BG);
+        canvas.drawColor(lightTheme ? COLOR_LIGHT_BG : COLOR_BG);
         drawGrid(canvas);
 
         canvas.save();
@@ -613,7 +637,7 @@ public class CircuitView extends View {
         float bodyWidth = bubble ? width - 16f : width;
 
         Path body = gateBody(component.type, x, y, bodyWidth, height);
-        fillPaint.setColor(COLOR_GATE_FILL);
+        fillPaint.setColor(lightTheme ? COLOR_LIGHT_SURFACE : COLOR_GATE_FILL);
         canvas.drawPath(body, fillPaint);
         strokePaint.setColor(outline);
         strokePaint.setStrokeWidth(highlighted ? 3f : 2f);
@@ -630,14 +654,14 @@ public class CircuitView extends View {
             float radius = component.type == ComponentType.NOT ? 7f : 6.5f;
             float cx = x + width - radius - 1f;
             float cy = y + height / 2f;
-            fillPaint.setColor(COLOR_BG);
+            fillPaint.setColor(lightTheme ? COLOR_LIGHT_BG : COLOR_BG);
             canvas.drawCircle(cx, cy, radius, fillPaint);
             canvas.drawCircle(cx, cy, radius, strokePaint);
         }
 
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTextSize(14f);
-        textPaint.setColor(COLOR_TEXT);
+        textPaint.setColor(lightTheme ? COLOR_LIGHT_TEXT : COLOR_TEXT);
         textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
         float textCx = x + bodyWidth / 2f - (bubble ? 2f : 0f);
         canvas.drawText(component.type.displayName(), textCx,
@@ -645,11 +669,11 @@ public class CircuitView extends View {
 
         if (component.label != null && !component.label.isEmpty()) {
             textPaint.setTextSize(12f);
-            textPaint.setColor(COLOR_TEXT_DIM);
+            textPaint.setColor(lightTheme ? COLOR_LIGHT_TEXT_DIM : COLOR_TEXT_DIM);
             canvas.drawText(component.label, x + width / 2f, y - 8f, textPaint);
         }
 
-        dotPaint.setColor(COLOR_TEXT_DIM);
+        dotPaint.setColor(lightTheme ? COLOR_LIGHT_TEXT_DIM : COLOR_TEXT_DIM);
         for (int i = 0; i < component.type.inputCount(); i++) {
             canvas.drawCircle(component.inputPortX(), component.inputPortY(i), 3.5f, dotPaint);
         }
@@ -687,7 +711,8 @@ public class CircuitView extends View {
     private void drawInput(Canvas canvas, CircuitComponent component, float x, float y,
                            float width, float height, boolean highlighted) {
         boolean on = component.value;
-        fillPaint.setColor(on ? COLOR_INPUT_ON_FILL : COLOR_INPUT_OFF_FILL);
+        fillPaint.setColor(on ? COLOR_INPUT_ON_FILL
+                : (lightTheme ? COLOR_LIGHT_SURFACE : COLOR_INPUT_OFF_FILL));
         strokePaint.setColor(highlighted ? COLOR_ACCENT
                 : (on ? COLOR_INPUT_ON_STROKE : COLOR_INPUT_OFF_STROKE));
         strokePaint.setStrokeWidth(highlighted ? 3f : 2f);
@@ -698,14 +723,17 @@ public class CircuitView extends View {
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
         textPaint.setTextSize(14f);
-        textPaint.setColor(on ? 0xFFDCFCE7 : COLOR_TEXT);
+        textPaint.setColor(on ? (lightTheme ? 0xFF166534 : 0xFFDCFCE7)
+                : (lightTheme ? COLOR_LIGHT_TEXT : COLOR_TEXT));
         String label = component.displayName();
         canvas.drawText(label, x + 10f, y + height / 2f + 5f, textPaint);
 
-        valuePaint.setTextAlign(Paint.Align.RIGHT);
-        valuePaint.setTextSize(20f);
-        valuePaint.setColor(on ? COLOR_SIGNAL_ONE : COLOR_SIGNAL_ZERO);
-        canvas.drawText(on ? "1" : "0", x + width - 10f, y + height / 2f + 7f, valuePaint);
+        if (showPinValues) {
+            valuePaint.setTextAlign(Paint.Align.RIGHT);
+            valuePaint.setTextSize(20f);
+            valuePaint.setColor(on ? COLOR_SIGNAL_ONE : COLOR_SIGNAL_ZERO);
+            canvas.drawText(on ? "1" : "0", x + width - 10f, y + height / 2f + 7f, valuePaint);
+        }
 
         dotPaint.setColor(on ? COLOR_SIGNAL_ONE : COLOR_SIGNAL_ZERO);
         canvas.drawCircle(component.outputPortX(), component.outputPortY(), 3.5f, dotPaint);
@@ -715,22 +743,24 @@ public class CircuitView extends View {
                             float width, float height, boolean highlighted) {
         LogicValue value = simulation == null
                 ? LogicValue.UNKNOWN : simulation.valueOf(component.id);
-        fillPaint.setColor(COLOR_GATE_FILL);
+        fillPaint.setColor(lightTheme ? COLOR_LIGHT_SURFACE : COLOR_GATE_FILL);
         strokePaint.setColor(highlighted ? COLOR_ACCENT : COLOR_INPUT_OFF_STROKE);
         strokePaint.setStrokeWidth(highlighted ? 3f : 2f);
         RectF bounds = new RectF(x, y, x + width, y + height);
         canvas.drawRoundRect(bounds, 9f, 9f, fillPaint);
         canvas.drawRoundRect(bounds, 9f, 9f, strokePaint);
 
-        valuePaint.setTextAlign(Paint.Align.CENTER);
-        valuePaint.setTextSize(20f);
-        valuePaint.setColor(colorFor(value));
-        canvas.drawText(value.symbol(), x + width / 2f, y + height / 2f + 7f, valuePaint);
+        if (showPinValues) {
+            valuePaint.setTextAlign(Paint.Align.CENTER);
+            valuePaint.setTextSize(20f);
+            valuePaint.setColor(colorFor(value));
+            canvas.drawText(value.symbol(), x + width / 2f, y + height / 2f + 7f, valuePaint);
+        }
 
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
         textPaint.setTextSize(12f);
-        textPaint.setColor(COLOR_TEXT_DIM);
+        textPaint.setColor(lightTheme ? COLOR_LIGHT_TEXT_DIM : COLOR_TEXT_DIM);
         canvas.drawText(component.displayName(), x + width / 2f, y + height + 16f, textPaint);
 
         dotPaint.setColor(colorFor(value));

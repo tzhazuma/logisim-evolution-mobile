@@ -1023,7 +1023,7 @@ public final class TtlCombinationalComponents {
         final var pins = List.of(
                 in(1, "B0"), in(2, "A0"), in(3, "S3"), in(4, "S2"), in(5, "S1"),
                 in(6, "S0"), in(7, "nCi"), in(8, "M"), out(9, "F0"), out(10, "F1"),
-                out(11, "F2"), out(13, "F3"), io(14, "A=B"), out(15, "Pn"),
+                out(11, "F2"), out(13, "F3"), out(14, "A=B"), out(15, "Pn"),
                 out(16, "Co"), out(17, "Gn"), in(18, "B3"), in(19, "A3"),
                 in(20, "B2"), in(21, "A2"), in(22, "B1"), in(23, "A1"));
         return build(id, 24, 60, 12, 24, pins, vccGnd, inputs -> {

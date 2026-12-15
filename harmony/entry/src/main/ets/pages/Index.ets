@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { CompType, parseCircuitJson } from '../model/CircuitEngine';
 import type { Circuit } from '../model/CircuitEngine';
 import { LegacyCircMigrator } from '../core/LegacyCircMigrator';
@@ -11,6 +12,14 @@ import { DEFAULT_RECENT_LIMIT, RECENT_KIND_LEGACY, RecentProjects } from '../sto
 import type { RecentProject } from '../store/RecentProjects';
 import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/CircuitCanvas';
 import { PreferencesPanel } from '../view/PreferencesPanel';
+import { PreferencesStore } from '../store/PreferencesStore';
+import type { PreferencePalette } from '../view/PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from '../view/PreferenceApplier';
 import { SocWorkbenchPanel } from '../view/SocWorkbenchPanel';
 import { VhdlEditorPanel } from '../view/VhdlEditorPanel';
 import { VerilogWorkbenchPanel } from '../view/VerilogWorkbenchPanel';
@@ -27,6 +36,9 @@ interface PaletteItem {
 struct Index {
   private canvas: CircuitCanvas = new CircuitCanvas();
   private store: CircuitStore = new CircuitStore();
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
   private palette: PaletteItem[] = [
     { type: 'input', label: '输入' },
     { type: 'output', label: '输出' },
@@ -68,6 +80,7 @@ struct Index {
   private recoveryChecked: boolean = false;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     this.canvas.onStatus = (text: string): void => {
       this.status = text;
     };
@@ -97,6 +110,7 @@ struct Index {
   }
 
   onPageShow(): void {
+    this.refreshPreferences();
     if (this.recoveryChecked) {
       return;
     }
@@ -112,6 +126,54 @@ struct Index {
 
   aboutToDisappear(): void {
     this.flushForLifecycle('hide');
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+    this.canvas.setRenderPreferences(
+      this.lightMode,
+      this.preferencesStore.getShowPinValues(),
+      this.preferencesStore.getShowWireValues()
+    );
+  }
+
+  private uiPalette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private bgColor(): string {
+    return this.uiPalette().bg;
+  }
+
+  private panelColor(): string {
+    return this.uiPalette().panel;
+  }
+
+  private cardColor(): string {
+    return this.uiPalette().card;
+  }
+
+  private resolveBorderColor(): string {
+    return this.uiPalette().border;
+  }
+
+  private textColor(): string {
+    return this.uiPalette().text;
+  }
+
+  private mutedColor(): string {
+    return this.uiPalette().muted;
+  }
+
+  private accentColor(): string {
+    return this.lightMode ? '#0369a1' : '#7dd3fc';
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
   }
 
   private ensureStore(): void {
@@ -613,8 +675,8 @@ struct Index {
     Text(label)
       .fontSize(13)
       .fontWeight(this.modeNum === value ? 600 : 400)
-      .fontColor(this.modeNum === value ? '#04121f' : '#cbd5e1')
-      .backgroundColor(this.modeNum === value ? '#38bdf8' : '#152238')
+      .fontColor(this.modeNum === value ? '#04121f' : this.textColor())
+      .backgroundColor(this.modeNum === value ? '#38bdf8' : this.cardColor())
       .borderRadius(16)
       .padding({ left: 16, right: 16, top: 7, bottom: 7 })
       .onClick(() => {
@@ -626,8 +688,8 @@ struct Index {
   paletteButton(item: PaletteItem) {
     Text(item.label)
       .fontSize(13)
-      .fontColor('#dbeafe')
-      .backgroundColor('#152238')
+      .fontColor(this.textColor())
+      .backgroundColor(this.cardColor())
       .border({ width: 1, color: '#23334d' })
       .borderRadius(10)
       .padding({ left: 12, right: 12, top: 9, bottom: 9 })
@@ -653,12 +715,12 @@ struct Index {
   opButton(label: string, actionId: number, enabled: boolean) {
     Text(label)
       .fontSize(12)
-      .fontColor(enabled ? '#dbeafe' : '#475569')
+      .fontColor(enabled ? this.textColor() : this.mutedColor())
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
       .padding({ top: 8, bottom: 8 })
-      .backgroundColor(enabled ? '#152238' : '#0a1322')
-      .border({ width: 1, color: enabled ? '#23334d' : '#101a2b' })
+      .backgroundColor(enabled ? this.cardColor() : this.panelColor())
+      .border({ width: 1, color: this.resolveBorderColor() })
       .borderRadius(9)
       .onClick(() => {
         if (enabled) {
@@ -671,11 +733,11 @@ struct Index {
   fileButton(label: string, actionId: number, enabled: boolean) {
     Text(label)
       .fontSize(12)
-      .fontColor(enabled ? '#cbd5e1' : '#475569')
+      .fontColor(enabled ? this.textColor() : this.mutedColor())
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
       .padding({ top: 9, bottom: 9 })
-      .backgroundColor(enabled ? '#111c2e' : '#0a1322')
+      .backgroundColor(enabled ? this.cardColor() : this.panelColor())
       .borderRadius(9)
       .onClick(() => {
         if (enabled) {
@@ -719,6 +781,7 @@ struct Index {
       PreferencesPanel({
         onBack: (): void => {
           this.showPreferences = false;
+          this.refreshPreferences();
         }
       })
     } else if (this.showCirc) {
@@ -736,11 +799,11 @@ struct Index {
             Text('Logisim Mobile')
               .fontSize(19)
               .fontWeight(700)
-              .fontColor('#e2e8f0')
-            Text('SoC 汇编')
+              .fontColor(this.textColor())
+            Text(this.t('SoC 汇编', 'SoC ASM'))
               .fontSize(11)
-              .fontColor('#7dd3fc')
-              .backgroundColor('#152238')
+              .fontColor(this.accentColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
@@ -748,8 +811,8 @@ struct Index {
               })
             Text('VHDL')
               .fontSize(11)
-              .fontColor('#7dd3fc')
-              .backgroundColor('#152238')
+              .fontColor(this.accentColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
@@ -757,8 +820,8 @@ struct Index {
               })
             Text('Verilog')
               .fontSize(11)
-              .fontColor('#7dd3fc')
-              .backgroundColor('#152238')
+              .fontColor(this.accentColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
@@ -766,26 +829,26 @@ struct Index {
               })
             Text('Tcl')
               .fontSize(11)
-              .fontColor('#7dd3fc')
-              .backgroundColor('#152238')
+              .fontColor(this.accentColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
                 this.openTclConsole();
               })
-            Text('外部工具')
+            Text(this.t('外部工具', 'Tools'))
               .fontSize(11)
-              .fontColor('#7dd3fc')
-              .backgroundColor('#152238')
+              .fontColor(this.accentColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
                 this.openExternalTools();
               })
-            Text('设置')
+            Text(this.t('设置', 'Settings'))
               .fontSize(11)
-              .fontColor('#7dd3fc')
-              .backgroundColor('#152238')
+              .fontColor(this.accentColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
@@ -802,7 +865,7 @@ struct Index {
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             Text(this.status)
               .fontSize(11)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
@@ -820,9 +883,10 @@ struct Index {
             .backgroundColor(this.simText === '已稳定' ? '#10281c' : '#2b1215')
             .borderRadius(9)
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-          Text(this.compCount + ' 元件 · ' + this.connCount + ' 连线')
+          Text(this.compCount + this.t(' 元件 · ', ' components · ') + this.connCount +
+            this.t(' 连线', ' wires'))
             .fontSize(10)
-            .fontColor('#64748b')
+            .fontColor(this.mutedColor())
             .margin({ top: 4 })
         }
         .alignItems(HorizontalAlign.End)
@@ -833,7 +897,7 @@ struct Index {
       if (this.outputText.length > 0) {
         Text(this.outputText)
           .fontSize(12)
-          .fontColor('#7dd3fc')
+          .fontColor(this.accentColor())
           .width('100%')
           .padding({ left: 16, right: 16, bottom: 6 })
       }
@@ -844,11 +908,11 @@ struct Index {
             Text('最近项目')
               .fontSize(13)
               .fontWeight(600)
-              .fontColor('#e2e8f0')
+              .fontColor(this.textColor())
               .layoutWeight(1)
             Text('关闭')
               .fontSize(12)
-              .fontColor('#94a3b8')
+              .fontColor(this.mutedColor())
               .padding({ left: 8, right: 4, top: 2, bottom: 2 })
               .onClick(() => {
                 this.showRecent = false;
@@ -860,7 +924,7 @@ struct Index {
           if (this.recentItems.length === 0) {
             Text('暂无最近项目，保存或编辑后会自动记录')
               .fontSize(12)
-              .fontColor('#64748b')
+              .fontColor(this.mutedColor())
               .padding({ top: 8, bottom: 8 })
           } else {
             List({ space: 4 }) {
@@ -870,7 +934,7 @@ struct Index {
                     Column() {
                       Text(item.name)
                         .fontSize(12)
-                        .fontColor('#e2e8f0')
+                        .fontColor(this.textColor())
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                       Text(this.recentSubtitle(item))
@@ -885,8 +949,8 @@ struct Index {
 
                     Text('打开')
                       .fontSize(11)
-                      .fontColor('#7dd3fc')
-                      .backgroundColor('#152238')
+                      .fontColor(this.accentColor())
+                      .backgroundColor(this.cardColor())
                       .borderRadius(8)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                       .onClick(() => {
@@ -894,8 +958,8 @@ struct Index {
                       })
                     Text('删除')
                       .fontSize(11)
-                      .fontColor('#fca5a5')
-                      .backgroundColor('#2a1518')
+                      .fontColor(this.mutedColor())
+                      .backgroundColor(this.panelColor())
                       .borderRadius(8)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                       .onClick(() => {
@@ -904,7 +968,7 @@ struct Index {
                   }
                   .width('100%')
                   .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .backgroundColor('#111c2e')
+                  .backgroundColor(this.cardColor())
                   .borderRadius(8)
                 }
               }, (item: RecentProject) => item.id + ':' + item.updatedAt + ':' + item.payload.length)
@@ -915,7 +979,7 @@ struct Index {
         }
         .width('100%')
         .padding({ left: 12, right: 12, bottom: 6 })
-        .backgroundColor('#0a1322')
+        .backgroundColor(this.panelColor())
       }
 
       Stack({ alignContent: Alignment.BottomEnd }) {
@@ -935,7 +999,7 @@ struct Index {
         Row() {
           Text('−')
             .fontSize(20)
-            .fontColor('#cbd5e1')
+            .fontColor(this.textColor())
             .width(34)
             .height(34)
             .textAlign(TextAlign.Center)
@@ -944,7 +1008,7 @@ struct Index {
             })
           Text('适应')
             .fontSize(12)
-            .fontColor('#cbd5e1')
+            .fontColor(this.textColor())
             .width(44)
             .height(34)
             .textAlign(TextAlign.Center)
@@ -953,7 +1017,7 @@ struct Index {
             })
           Text('+')
             .fontSize(20)
-            .fontColor('#cbd5e1')
+            .fontColor(this.textColor())
             .width(34)
             .height(34)
             .textAlign(TextAlign.Center)
@@ -962,12 +1026,12 @@ struct Index {
             })
           Text(this.zoomText)
             .fontSize(10)
-            .fontColor('#7c8ba1')
+            .fontColor(this.mutedColor())
             .width(40)
             .height(34)
             .textAlign(TextAlign.Center)
         }
-        .backgroundColor('#0d1729e6')
+        .backgroundColor(this.cardColor())
         .borderRadius(10)
         .margin({ right: 12, bottom: 12 })
       }
@@ -977,9 +1041,9 @@ struct Index {
       Row({ space: 6 }) {
         TextInput({ text: this.editLabel, placeholder: this.selectedId.length > 0 ? '元件标签' : '先选择元件再编辑标签' })
           .fontSize(13)
-          .fontColor('#e2e8f0')
-          .placeholderColor('#64748b')
-          .backgroundColor('#111c2e')
+          .fontColor(this.textColor())
+          .placeholderColor(this.mutedColor())
+          .backgroundColor(this.cardColor())
           .borderRadius(9)
           .height(36)
           .layoutWeight(1)
@@ -1040,7 +1104,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#050a12')
+    .backgroundColor(this.bgColor())
     }
   }
 }

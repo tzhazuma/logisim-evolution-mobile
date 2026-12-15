@@ -60,6 +60,11 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     private Button duplicateButton;
     private Button[] addButtons;
     private boolean recoveryPromptActive;
+    private PreferencesStore preferences;
+    private CircuitView.Mode currentMode = CircuitView.Mode.SELECT;
+    private ComponentType currentAddType;
+    private Circuit lastRenderedCircuit;
+    private CircuitSimulator.Result lastRenderedResult;
     private final ComponentType[] addTypes = {
             ComponentType.INPUT,
             ComponentType.OUTPUT,
@@ -84,6 +89,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
             return insets;
         });
 
+        preferences = new PreferencesStore(this);
         store = new CircuitStore(this);
         recoveryRepository = new RecoveryRepository(this);
         recentRepository = new RecentProjectRepository(this);
@@ -107,6 +113,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         hintText.setText(R.string.hint_select);
         rememberLegacy(circuit);
         maybeOfferRecovery();
+        applyPreferencesUi();
     }
 
     private void setupAutoSave() {
@@ -562,30 +569,102 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     @Override
     protected void onResume() {
         super.onResume();
-        applyThemeBackground();
+        applyPreferencesUi();
     }
 
-    private void applyThemeBackground() {
-        View root = findViewById(R.id.main_root);
-        if (root == null) {
-            return;
+    private void applyPreferencesUi() {
+        if (preferences == null) {
+            preferences = new PreferencesStore(this);
         }
-        String effectiveTheme = new PreferencesStore(this).resolveEffectiveTheme(this);
-        root.setBackgroundColor(PreferencesStore.THEME_LIGHT.equals(effectiveTheme)
-                ? 0xFFF1F5F9 : 0xFF0F172A);
+        final PreferenceApplier.Palette palette =
+                PreferenceApplier.resolvePalette(this, preferences);
+        View root = findViewById(R.id.main_root);
+        if (root != null) {
+            root.setBackgroundColor(palette.background);
+        }
+        PreferenceApplier.tintPanel(statusText, palette, true);
+        PreferenceApplier.tintPanel(saveStatusText, palette, false);
+        PreferenceApplier.tintPanel(selectedText, palette, true);
+        PreferenceApplier.tintPanel(hintText, palette, false);
+        if (circuitView != null) {
+            circuitView.setRenderPreferences(palette.light, preferences.getShowPinValues(),
+                    preferences.getShowWireValues());
+        }
+        if (lastRenderedCircuit != null && lastRenderedResult != null) {
+            showCircuitStatus(lastRenderedCircuit, lastRenderedResult);
+        }
+        if (hintText != null) {
+            hintText.setText(hintFor(currentMode, currentAddType));
+        }
+        if (selectedText != null && circuitView != null) {
+            selectedText.setText(selectionText(circuitView.getSelectedComponent()));
+        }
+    }
+
+    private String hintFor(CircuitView.Mode mode, ComponentType addType) {
+        if (!PreferenceApplier.isEnglish(preferences)) {
+            if (addType != null) {
+                return getString(R.string.hint_add, addType.displayName());
+            }
+            if (mode == CircuitView.Mode.WIRE) {
+                return getString(R.string.hint_wire);
+            }
+            if (mode == CircuitView.Mode.DELETE) {
+                return getString(R.string.hint_delete);
+            }
+            return getString(R.string.hint_select);
+        }
+        if (addType != null) {
+            return "Tap the canvas to place " + addType.displayName();
+        }
+        if (mode == CircuitView.Mode.WIRE) {
+            return "Wire mode: tap an output port then an input port";
+        }
+        if (mode == CircuitView.Mode.DELETE) {
+            return "Delete mode: tap a component or wire to remove it";
+        }
+        return "Tap a component to select it, drag to move";
+    }
+
+    private String selectionText(CircuitComponent selected) {
+        if (!PreferenceApplier.isEnglish(preferences)) {
+            return selected == null
+                    ? getString(R.string.selected_none)
+                    : getString(R.string.selected_format,
+                            selected.displayName(), selected.type.displayName());
+        }
+        return selected == null
+                ? "No selection"
+                : selected.displayName() + " (" + selected.type.displayName() + ")";
+    }
+
+    private void showCircuitStatus(Circuit circuit, CircuitSimulator.Result result) {
+        String text;
+        if (PreferenceApplier.isEnglish(preferences)) {
+            text = circuit.name + " | " + circuit.components.size() + " components | "
+                    + circuit.connections.size() + " wires | " + result.iterations
+                    + " iterations";
+            if (result.oscillating) {
+                text += " | oscillating";
+            }
+        } else {
+            text = getString(R.string.status_format,
+                    circuit.name,
+                    circuit.components.size(),
+                    circuit.connections.size(),
+                    result.iterations);
+            if (result.oscillating) {
+                text += getString(R.string.status_oscillating);
+            }
+        }
+        statusText.setText(text);
     }
 
     @Override
     public void onCircuitUpdated(Circuit circuit, CircuitSimulator.Result result) {
-        String text = getString(R.string.status_format,
-                circuit.name,
-                circuit.components.size(),
-                circuit.connections.size(),
-                result.iterations);
-        if (result.oscillating) {
-            text += getString(R.string.status_oscillating);
-        }
-        statusText.setText(text);
+        lastRenderedCircuit = circuit;
+        lastRenderedResult = result;
+        showCircuitStatus(circuit, result);
     }
 
     @Override
@@ -706,12 +785,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         if (selectedText == null) {
             return;
         }
-        if (selected == null) {
-            selectedText.setText(R.string.selected_none);
-        } else {
-            selectedText.setText(getString(R.string.selected_format,
-                    selected.displayName(), selected.type.displayName()));
-        }
+        selectedText.setText(selectionText(selected));
         boolean hasSelection = selected != null;
         setActionEnabled(editLabelButton, hasSelection);
         setActionEnabled(copyButton, hasSelection);
@@ -736,16 +810,10 @@ public class MainActivity extends Activity implements CircuitView.Listener {
 
     @Override
     public void onEditingStateChanged(CircuitView.Mode mode, ComponentType addType) {
+        currentMode = mode;
+        currentAddType = addType;
         updateModeButtons(mode, addType);
-        if (addType != null) {
-            hintText.setText(getString(R.string.hint_add, addType.displayName()));
-        } else if (mode == CircuitView.Mode.WIRE) {
-            hintText.setText(R.string.hint_wire);
-        } else if (mode == CircuitView.Mode.DELETE) {
-            hintText.setText(R.string.hint_delete);
-        } else {
-            hintText.setText(R.string.hint_select);
-        }
+        hintText.setText(hintFor(mode, addType));
     }
 
     private void updateModeButtons(CircuitView.Mode mode, ComponentType addType) {

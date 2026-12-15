@@ -236,6 +236,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private CircExportHelper.BatchOutputFormat batchDirectoryFormat =
             CircExportHelper.BatchOutputFormat.JPEG;
     private File pendingPrintPdfFile;
+    private PreferencesStore preferences;
+    private boolean userChangedSpeed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -251,6 +253,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
+        preferences = new PreferencesStore(this);
         store = new CircFileStore(this);
         favoritesStore = new ComponentFavoritesStore(this);
         draftStore = new CircDraftStore(new File(getFilesDir(), "circ_drafts"));
@@ -391,9 +394,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         } else {
             loadUri(getIntent().getData());
         }
+        applyPreferenceSpeed();
         updateRunControls();
         updateEditUi();
         updateSaveStatusUi();
+        applyPreferencesUi();
     }
 
     private void setupAutoSave() {
@@ -1093,6 +1098,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 CircSimulationOptionsStore.optionsFor(loaded, selected.name());
         timedSimulation = new TimedSimulation(mapped, simOptions);
         controller.attach(mapped, timedSimulation);
+        if (!userChangedSpeed) {
+            applyPreferenceSpeed();
+        }
         history = new CircEditHistory(loaded);
         historyLog.clear();
         selectedIndices = new int[0];
@@ -4277,20 +4285,81 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         } catch (RuntimeException error) {
             showError(error);
         }
+        userChangedSpeed = false;
+        applyPreferenceSpeed();
         updateRunControls();
     }
 
     private void cycleSpeed() {
+        userChangedSpeed = true;
         controller.cycleSpeed();
         updateRunControls();
     }
 
+    /** Applies the stored default simulation speed unless the user changed it this session. */
+    private void applyPreferenceSpeed() {
+        if (preferences == null) {
+            return;
+        }
+        final int index = PreferencesStore.clampSpeedIndex(preferences.getSimSpeedIndex());
+        final double target = PreferencesStore.SPEED_VALUES[index];
+        int guard = 0;
+        while (Math.abs(controller.speed() - target) > 1e-6 && guard < 8) {
+            controller.cycleSpeed();
+            guard++;
+        }
+    }
+
+    private void applyPreferencesUi() {
+        if (preferences == null) {
+            preferences = new PreferencesStore(this);
+        }
+        final PreferenceApplier.Palette palette =
+                PreferenceApplier.resolvePalette(this, preferences);
+        View root = findViewById(R.id.circ_root);
+        if (root != null) {
+            root.setBackgroundColor(palette.background);
+        }
+        PreferenceApplier.tintPanel(status, palette, true);
+        PreferenceApplier.tintPanel(simStatus, palette, false);
+        PreferenceApplier.tintPanel(saveStatus, palette, false);
+        PreferenceApplier.tintPanel(outputs, palette, false);
+        PreferenceApplier.tintPanel(editStatus, palette, false);
+        if (hierarchyPanel != null) {
+            hierarchyPanel.setBackgroundColor(palette.panel);
+        }
+        TextView hierarchyTitle = findViewById(R.id.hierarchy_title);
+        if (hierarchyTitle != null) {
+            hierarchyTitle.setTextColor(palette.textPrimary);
+        }
+        if (hierarchyBreadcrumb != null) {
+            hierarchyBreadcrumb.setTextColor(palette.light
+                    ? 0xFF0284C7 : getColor(R.color.accent));
+        }
+        if (canvas != null) {
+            canvas.setRenderPreferences(palette.light, preferences.getShowPinValues(),
+                    preferences.getShowWireValues());
+        }
+        updateRunControls();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyPreferencesUi();
+    }
+
     private void updateRunControls() {
+        final boolean english = PreferenceApplier.isEnglish(preferences);
         if (startButton != null) {
-            startButton.setText(controller.isRunning() ? R.string.circ_pause : R.string.circ_start);
+            startButton.setText(controller.isRunning()
+                    ? PreferenceApplier.pick(preferences, getString(R.string.circ_pause), "Pause")
+                    : PreferenceApplier.pick(preferences, getString(R.string.circ_start), "Start"));
         }
         if (speedButton != null) {
-            speedButton.setText(getString(R.string.circ_speed, controller.speedLabel()));
+            speedButton.setText(english
+                    ? "Speed " + controller.speedLabel()
+                    : getString(R.string.circ_speed, controller.speedLabel()));
         }
         updateSimStatus();
     }
@@ -4299,14 +4368,22 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         if (simStatus == null) {
             return;
         }
+        final boolean english = PreferenceApplier.isEnglish(preferences);
         if (timedSimulation == null || circuit == null) {
-            simStatus.setText(R.string.circ_sim_idle);
+            simStatus.setText(PreferenceApplier.pick(preferences,
+                    getString(R.string.circ_sim_idle), "Idle"));
             return;
         }
-        final String state = getString(controller.isRunning()
-                ? R.string.circ_running : R.string.circ_paused);
-        simStatus.setText(getString(R.string.circ_sim_status, state,
-                timedSimulation.ticks(), timedSimulation.millis(), controller.speedLabel()));
+        final String state = controller.isRunning()
+                ? PreferenceApplier.pick(preferences, getString(R.string.circ_running), "Running")
+                : PreferenceApplier.pick(preferences, getString(R.string.circ_paused), "Paused");
+        if (english) {
+            simStatus.setText(state + " | " + timedSimulation.ticks() + " ticks, "
+                    + timedSimulation.millis() + " ms | " + controller.speedLabel());
+        } else {
+            simStatus.setText(getString(R.string.circ_sim_status, state,
+                    timedSimulation.ticks(), timedSimulation.millis(), controller.speedLabel()));
+        }
     }
 
     private void applyResult(Simulator.Result result) {

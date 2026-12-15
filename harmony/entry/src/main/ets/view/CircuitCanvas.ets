@@ -68,6 +68,9 @@ export class CircuitCanvas {
 
   selectedId: string = '';
   pendingSource: string = '';
+  private lightMode: boolean = false;
+  private showPinValues: boolean = true;
+  private showWireValues: boolean = true;
 
   onStatus: (text: string) => void = (text: string) => {
   };
@@ -77,6 +80,42 @@ export class CircuitCanvas {
   };
   onZoom: (value: number) => void = (value: number) => {
   };
+
+  /** Applies preference-driven theme and value-text visibility, then redraws. */
+  setRenderPreferences(light: boolean, showPinValues: boolean, showWireValues: boolean): void {
+    this.lightMode = light;
+    this.showPinValues = showPinValues;
+    this.showWireValues = showWireValues;
+    this.redraw();
+  }
+
+  private bgColor(): string {
+    return this.lightMode ? '#f1f5f9' : '#070d17';
+  }
+
+  private surfaceColor(): string {
+    return this.lightMode ? '#ffffff' : '#111c2e';
+  }
+
+  private gateFillColor(): string {
+    return this.lightMode ? '#ffffff' : '#16233a';
+  }
+
+  private gateOnFillColor(): string {
+    return this.lightMode ? '#dcfce7' : '#122a20';
+  }
+
+  private inputOnFillColor(): string {
+    return this.lightMode ? '#dcfce7' : '#123a25';
+  }
+
+  private labelColor(): string {
+    return this.lightMode ? '#0f172a' : '#cbd5e1';
+  }
+
+  private mutedColor(): string {
+    return this.lightMode ? '#475569' : '#7c8ba1';
+  }
 
   private ready: boolean = false;
 
@@ -671,7 +710,7 @@ export class CircuitCanvas {
       return;
     }
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#070d17';
+    ctx.fillStyle = this.bgColor();
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
@@ -689,7 +728,7 @@ export class CircuitCanvas {
     const top: number = Math.floor((-this.panY) / this.zoom / GRID) * GRID;
     const right: number = (-this.panX + w) / this.zoom;
     const bottom: number = (-this.panY + h) / this.zoom;
-    ctx.strokeStyle = '#101a2b';
+    ctx.strokeStyle = this.lightMode ? '#cbd5e1' : '#101a2b';
     ctx.lineWidth = 1 / this.zoom;
     ctx.beginPath();
     for (let x = left; x <= right; x += GRID) {
@@ -760,7 +799,7 @@ export class CircuitCanvas {
     const x0: number = comp.x - HALF_W;
     const y0: number = comp.y - HALF_H;
     this.roundRect(x0, y0, COMP_W, COMP_H, 12);
-    ctx.fillStyle = value === Sig.ONE ? '#123a25' : '#111c2e';
+    ctx.fillStyle = value === Sig.ONE ? this.inputOnFillColor() : this.surfaceColor();
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = value === Sig.ONE ? '#22c55e' : '#475569';
@@ -768,11 +807,13 @@ export class CircuitCanvas {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillStyle = signalColor(value);
-    ctx.fillText(sigText(value), comp.x - 8, comp.y - 6);
+    if (this.showPinValues) {
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillStyle = signalColor(value);
+      ctx.fillText(sigText(value), comp.x - 8, comp.y - 6);
+    }
     ctx.font = '11px sans-serif';
-    ctx.fillStyle = '#7c8ba1';
+    ctx.fillStyle = this.mutedColor();
     ctx.fillText('输入', comp.x + 22, comp.y + 12);
 
     this.drawPort(outputPortPos(comp), value);
@@ -783,7 +824,7 @@ export class CircuitCanvas {
     const x0: number = comp.x - HALF_W;
     const y0: number = comp.y - HALF_H;
     this.roundRect(x0, y0, COMP_W, COMP_H, 12);
-    ctx.fillStyle = '#111c2e';
+    ctx.fillStyle = this.surfaceColor();
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = value === Sig.ONE ? '#22c55e' : (value === Sig.ERROR ? '#ef4444' : '#475569');
@@ -791,11 +832,13 @@ export class CircuitCanvas {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillStyle = signalColor(value);
-    ctx.fillText(sigText(value), comp.x + 8, comp.y - 6);
+    if (this.showPinValues) {
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillStyle = signalColor(value);
+      ctx.fillText(sigText(value), comp.x + 8, comp.y - 6);
+    }
     ctx.font = '11px sans-serif';
-    ctx.fillStyle = '#7c8ba1';
+    ctx.fillStyle = this.mutedColor();
     ctx.fillText('输出', comp.x - 20, comp.y + 12);
 
     this.drawPort(inputPortPos(comp, 0), this.engine.sim.portOf(comp.id, 0));
@@ -836,7 +879,7 @@ export class CircuitCanvas {
       ctx.quadraticCurveTo(x0 + inset * 0.9, comp.y, x0, y0);
       ctx.closePath();
     }
-    ctx.fillStyle = value === Sig.ONE ? '#122a20' : '#16233a';
+    ctx.fillStyle = value === Sig.ONE ? this.gateOnFillColor() : this.gateFillColor();
     ctx.fill();
     ctx.lineWidth = 3;
     ctx.strokeStyle = stroke;
@@ -852,7 +895,7 @@ export class CircuitCanvas {
     if (negated) {
       ctx.beginPath();
       ctx.arc(xb + 5, comp.y, 5, 0, Math.PI * 2);
-      ctx.fillStyle = '#070d17';
+      ctx.fillStyle = this.bgColor();
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = stroke;
@@ -863,7 +906,7 @@ export class CircuitCanvas {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.font = '10px sans-serif';
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = this.mutedColor();
       ctx.fillText(comp.type.toUpperCase(), x0 + 9, y0 + 13);
     }
 
@@ -886,7 +929,7 @@ export class CircuitCanvas {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '14px sans-serif';
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = this.labelColor();
     ctx.fillText(comp.label, comp.x, comp.y + HALF_H + 16);
     if (this.engine.sim.oscillating.has(comp.id)) {
       ctx.fillStyle = '#f87171';

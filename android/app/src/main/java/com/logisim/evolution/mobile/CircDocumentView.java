@@ -119,6 +119,9 @@ public final class CircDocumentView extends View {
     private int dragWirePreviewX;
     private int dragWirePreviewY;
     private boolean wireEndpointDragging;
+    private boolean lightTheme;
+    private boolean showPinValues = true;
+    private boolean showWireValues = true;
 
     public CircDocumentView(Context context) {
         this(context, null);
@@ -163,6 +166,19 @@ public final class CircDocumentView extends View {
         if (getWidth() > 0 && getHeight() > 0) {
             fitToContent();
         }
+        invalidate();
+    }
+
+    /**
+     * Applies preference-driven rendering options: effective theme and whether pin
+     * voltage/value text is shown. Wire voltage labels are not drawn by this view.
+     */
+    public void setRenderPreferences(boolean light, boolean showPinValues,
+            boolean showWireValues) {
+        this.lightTheme = light;
+        this.showPinValues = showPinValues;
+        this.showWireValues = showWireValues;
+        text.setColor(light ? 0xff0f172a : 0xffe2e8f0);
         invalidate();
     }
 
@@ -322,7 +338,7 @@ public final class CircDocumentView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawColor(0xff0f172a);
+        canvas.drawColor(lightTheme ? 0xfff8fafc : 0xff0f172a);
         if (circuit == null) {
             return;
         }
@@ -357,6 +373,9 @@ public final class CircDocumentView extends View {
             state.pendingWireStartX = pendingWireStartX;
             state.pendingWireStartY = pendingWireStartY;
         }
+        state.lightTheme = lightTheme;
+        state.showPinValues = showPinValues;
+        state.showWireValues = showWireValues;
         return state;
     }
 
@@ -367,14 +386,21 @@ public final class CircDocumentView extends View {
         private final RectF bounds;
         private final int width;
         private final int height;
+        private final boolean lightTheme;
+        private final boolean showPinValues;
+        private final boolean showWireValues;
 
         private ExportSnapshot(CircProject.Circuit circuit, Map<Integer, Value> values,
-                RectF bounds, int width, int height) {
+                RectF bounds, int width, int height, boolean lightTheme,
+                boolean showPinValues, boolean showWireValues) {
             this.circuit = circuit;
             this.values = values;
             this.bounds = bounds;
             this.width = width;
             this.height = height;
+            this.lightTheme = lightTheme;
+            this.showPinValues = showPinValues;
+            this.showWireValues = showWireValues;
         }
 
         public int width() {
@@ -389,7 +415,7 @@ public final class CircDocumentView extends View {
             Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             try {
                 Canvas target = new Canvas(bitmap);
-                target.drawColor(0xff0f172a);
+                target.drawColor(lightTheme ? 0xfff8fafc : 0xff0f172a);
                 float renderScale = Math.min(width / bounds.width(), height / bounds.height());
                 float offsetX = (width - bounds.width() * renderScale) / 2f
                         - bounds.left * renderScale;
@@ -397,10 +423,14 @@ public final class CircDocumentView extends View {
                         - bounds.top * renderScale;
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-                text.setColor(0xffe2e8f0);
+                text.setColor(lightTheme ? 0xff0f172a : 0xffe2e8f0);
                 text.setTextAlign(Paint.Align.CENTER);
+                RenderState state = new RenderState();
+                state.lightTheme = lightTheme;
+                state.showPinValues = showPinValues;
+                state.showWireValues = showWireValues;
                 drawScene(target, circuit, values, renderScale, offsetX, offsetY, paint, text,
-                        new RenderState());
+                        state);
                 return bitmap;
             } catch (RuntimeException | OutOfMemoryError error) {
                 bitmap.recycle();
@@ -438,7 +468,7 @@ public final class CircDocumentView extends View {
             pixelHeight = Math.max(1, Math.round(pixelHeight * factor));
         }
         return new ExportSnapshot(circuit, new HashMap<>(componentValues), bounds,
-                pixelWidth, pixelHeight);
+                pixelWidth, pixelHeight, lightTheme, showPinValues, showWireValues);
     }
 
     private static RectF contentBounds(CircProject.Circuit circuit, float padding) {
@@ -477,6 +507,9 @@ public final class CircDocumentView extends View {
         boolean hasPendingWireStart;
         int pendingWireStartX;
         int pendingWireStartY;
+        boolean lightTheme;
+        boolean showPinValues = true;
+        boolean showWireValues = true;
     }
 
     private static void drawScene(Canvas canvas, CircProject.Circuit circuit,
@@ -498,7 +531,8 @@ public final class CircDocumentView extends View {
             final boolean selected = i == state.selectedWire;
             final boolean issue = contains(state.diagnosticWires, i);
             paint.setStrokeWidth(selected || issue ? 3f : 2f);
-            paint.setColor(selected ? 0xff38bdf8 : issue ? 0xfff59e0b : 0xff64748b);
+            final int baseWire = state.lightTheme ? 0xff94a3b8 : 0xff64748b;
+            paint.setColor(selected ? 0xff38bdf8 : issue ? 0xfff59e0b : baseWire);
             canvas.drawLine(wire.from().x(), wire.from().y(),
                     wire.to().x(), wire.to().y(), paint);
         }
@@ -519,7 +553,8 @@ public final class CircDocumentView extends View {
             final CircuitAppearance.PinEntry pinEntry = appearance.pin(i);
             final String labelOverride = pinEntry == null ? "" : pinEntry.labelOverride;
             drawComponent(canvas, component, x, y, values.get(i),
-                    contains(state.selection, i), paint, text, labelOverride, evolution);
+                    contains(state.selection, i), paint, text, labelOverride, evolution,
+                    state.showPinValues, state.lightTheme);
         }
         if (state.hasPendingWireStart) {
             paint.setStyle(Paint.Style.STROKE);
@@ -582,17 +617,25 @@ public final class CircDocumentView extends View {
 
     private static void drawComponent(Canvas canvas, CircProject.Component component,
             int pointX, int pointY, Value value, boolean selected, Paint paint, Paint text,
-            String labelOverride, boolean evolution) {
+            String labelOverride, boolean evolution, boolean showPinValues,
+            boolean lightTheme) {
         boolean pin = "Pin".equals(component.name());
         boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
         RectF bounds = componentBounds(component, pointX, pointY);
+        int fill;
+        if (lightTheme) {
+            fill = outputPin ? 0xffdbeafe : pin ? 0xffdcfce7 : 0xffffffff;
+        } else {
+            fill = outputPin ? 0xff172554 : pin ? 0xff14532d : 0xff1e293b;
+        }
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(outputPin ? 0xff172554 : pin ? 0xff14532d : 0xff1e293b);
+        paint.setColor(fill);
         final float corner = evolution ? 7f : 2f;
         canvas.drawRoundRect(bounds, corner, corner, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(selected ? 3f : 2f);
-        paint.setColor(selected ? 0xff38bdf8 : (evolution ? 0xff38bdf8 : 0xff94a3b8));
+        final int stroke = lightTheme ? 0xff64748b : 0xff94a3b8;
+        paint.setColor(selected ? 0xff38bdf8 : (evolution ? 0xff38bdf8 : stroke));
         canvas.drawRoundRect(bounds, corner, corner, paint);
         paint.setStrokeWidth(2f);
         String label = labelOverride;
@@ -602,7 +645,7 @@ public final class CircDocumentView extends View {
         if (label == null || label.isEmpty()) {
             label = component.name().replace(" Gate", "");
         }
-        if (value != null) {
+        if (value != null && (!pin || showPinValues)) {
             label += "=" + value.toHexString();
         }
         text.setTextSize(pin ? 12f : 10f);

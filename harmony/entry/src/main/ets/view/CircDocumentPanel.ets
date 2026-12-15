@@ -135,6 +135,14 @@ import {
 import { SvgCircuitExporter } from './SvgCircuitExporter';
 import { TikzCircuitExporter } from './TikzCircuitExporter';
 import { SIM_SPEEDS, SimulationController } from './SimulationController';
+import { PreferencesStore } from '../store/PreferencesStore';
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
 import { TruthTablePanel } from './TruthTablePanel';
 import { TestVectorPanel } from './TestVectorPanel';
 import { HexEditorPanel } from './HexEditorPanel';
@@ -254,6 +262,10 @@ export struct CircDocumentPanel {
   @State tickCount: number = 0;
   @State elapsedMs: number = 0;
   @State speedIndex: number = 1;
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  @State showPinValues: boolean = true;
+  @State showWireValues: boolean = true;
   @State editMode: boolean = false;
   @State catalogOpen: boolean = false;
   @State catalogEntries: CatalogEntry[] = [];
@@ -338,6 +350,8 @@ export struct CircDocumentPanel {
   private hierarchyScope: HierarchyNode | null = null;
   private hierarchyRootCircuit: string = '';
   private controller: SimulationController = new SimulationController();
+  private preferencesStore: PreferencesStore = new PreferencesStore();
+  private userChangedSpeed: boolean = false;
   private editor: CircProjectEditor | null = null;
   private merger: CircProjectMerger | null = null;
   private pendingMergeProject: CircProject | null = null;
@@ -401,6 +415,7 @@ export struct CircDocumentPanel {
   private pinchAnchorY: number = 0;
 
   aboutToAppear(): void {
+    this.refreshPreferences();
     this.openFavoritesStore();
     this.loadCatalog();
     this.ensureAutoSave();
@@ -427,6 +442,70 @@ export struct CircDocumentPanel {
       await this.loadExample();
     }
     this.checkRecoveryIfNeeded();
+  }
+
+  private refreshPreferences(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
+    this.showPinValues = this.preferencesStore.getShowPinValues();
+    this.showWireValues = this.preferencesStore.getShowWireValues();
+    if (!this.userChangedSpeed) {
+      this.applyPreferenceSpeed();
+    }
+    if (this.ready) {
+      this.redraw();
+    }
+  }
+
+  private applyPreferenceSpeed(): void {
+    this.controller.setSpeedIndex(this.preferencesStore.getSimSpeedIndex());
+    this.speedIndex = this.controller.speedIndex();
+  }
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private screenBgColor(): string {
+    return this.lightMode ? '#f1f5f9' : '#0b1220';
+  }
+
+  private cardColor(): string {
+    return this.palette().card;
+  }
+
+  private textColor(): string {
+    return this.palette().text;
+  }
+
+  private mutedColor(): string {
+    return this.palette().muted;
+  }
+
+  private accentColor(): string {
+    return this.lightMode ? '#0369a1' : '#7dd3fc';
+  }
+
+  private canvasBgColor(): string {
+    return this.lightMode ? '#f8fafc' : BACKGROUND_COLOR;
+  }
+
+  private componentFillColor(): string {
+    return this.palette().componentFill;
+  }
+
+  private labelColor(): string {
+    return this.palette().label;
+  }
+
+  private wireFallbackColor(): string {
+    return this.lightMode ? '#94a3b8' : '#475569';
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
   }
 
   private ensureAutoSave(): boolean {
@@ -2755,7 +2834,7 @@ export struct CircDocumentPanel {
     if (ctx === undefined) {
       throw new Error('无法创建离屏画布');
     }
-    ctx.fillStyle = BACKGROUND_COLOR;
+    ctx.fillStyle = this.canvasBgColor();
     ctx.fillRect(0, 0, pxW, pxH);
     ctx.save();
     ctx.scale(scale, scale);
@@ -3765,11 +3844,13 @@ export struct CircDocumentPanel {
     try {
       const snapshot: TimedSnapshot | null = this.controller.resetTime();
       this.running = false;
+      this.userChangedSpeed = false;
+      this.applyPreferenceSpeed();
       if (snapshot === null) {
         return;
       }
       this.applySnapshot(snapshot);
-      this.status = '已重置时间 @ tick 0 · 0 ms';
+      this.status = this.t('已重置时间 @ tick 0 · 0 ms', 'Time reset @ tick 0 · 0 ms');
     } catch (err) {
       this.status = '重置失败：' + CircDocumentPanel.describe(err);
     }
@@ -3777,6 +3858,7 @@ export struct CircDocumentPanel {
   }
 
   selectSpeed(index: number): void {
+    this.userChangedSpeed = true;
     this.controller.setSpeedIndex(index);
     this.speedIndex = this.controller.speedIndex();
     if (this.running) {
@@ -3811,7 +3893,7 @@ export struct CircDocumentPanel {
       return;
     }
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = BACKGROUND_COLOR;
+    ctx.fillStyle = this.canvasBgColor();
     ctx.fillRect(0, 0, w, h);
 
     const circuit: CircCircuit | null = this.circuit;
@@ -4014,6 +4096,9 @@ export struct CircDocumentPanel {
       this.timedSimulation = new TimedSimulation(mapping, simOptions);
       this.timedSimulation.resetTime();
       this.controller.bind(this.timedSimulation, CircDocumentPanel.clockHalfStepTicks(mapping));
+      if (!this.userChangedSpeed) {
+        this.applyPreferenceSpeed();
+      }
       this.computeWireNets();
       this.simulation = null;
       this.tickCount = 0;
@@ -4298,11 +4383,12 @@ export struct CircDocumentPanel {
     const wires: CircWire[] = circuit.wires;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    const fallback: string = this.wireFallbackColor();
     for (let i: number = 0; i < wires.length; i++) {
       const wire: CircWire = wires[i];
-      let color: string = '#475569';
+      let color: string = fallback;
       if (i < this.wireNetIds.length) {
-        color = this.netColor(this.wireNetIds[i], '#475569');
+        color = this.netColor(this.wireNetIds[i], fallback);
       }
       ctx.strokeStyle = color;
       ctx.lineWidth = 4;
@@ -4397,17 +4483,23 @@ export struct CircDocumentPanel {
   private drawPin(ctx: CanvasRenderer, component: CircComponent, index: number,
     loc: CircPoint): void {
     const box: Box = this.pinBoxAt(component, loc);
-    const text: string = this.componentValueText(index);
+    const text: string = this.showPinValues ? this.componentValueText(index) : '';
     const isInput: boolean = CircDocumentPanel.attr(component, 'output', 'false') !== 'true' &&
       CircDocumentPanel.attr(component, 'type', 'input') !== 'output';
-    const color: string = CircDocumentPanel.valueColor(text);
+    const color: string = this.showPinValues ? CircDocumentPanel.valueColor(text)
+      : (this.lightMode ? '#64748b' : '#94a3b8');
     const override: string = this.circuit !== null ? pinLabelOverride(this.circuit, index) : '';
     const label: string = override.length > 0 ? override :
       CircDocumentPanel.attr(component, 'label', '');
     const radius: number = this.circuit !== null &&
       effectiveAppearanceMode(this.circuit) === APPEARANCE_EVOLUTION ? 8 : 3;
     this.roundRect(ctx, box.x, box.y, box.w, box.h, radius);
-    ctx.fillStyle = text.indexOf('1') >= 0 ? '#123a25' : '#111c2e';
+    if (!this.showPinValues) {
+      ctx.fillStyle = this.componentFillColor();
+    } else {
+      ctx.fillStyle = text.indexOf('1') >= 0 ? (this.lightMode ? '#dcfce7' : '#123a25')
+        : this.componentFillColor();
+    }
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = isInput ? '#38bdf8' : color;
@@ -4415,11 +4507,13 @@ export struct CircDocumentPanel {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillStyle = color;
-    ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2 - 4);
+    if (this.showPinValues) {
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillStyle = color;
+      ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2 - 4);
+    }
     ctx.font = '11px sans-serif';
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = this.labelColor();
     ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 12);
 
     ctx.beginPath();
@@ -4434,7 +4528,7 @@ export struct CircDocumentPanel {
     const color: string = CircDocumentPanel.valueColor(text);
     ctx.beginPath();
     ctx.arc(loc.x + 26, loc.y, 16, 0, Math.PI * 2);
-    ctx.fillStyle = '#111c2e';
+    ctx.fillStyle = this.componentFillColor();
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = color;
@@ -4445,7 +4539,7 @@ export struct CircDocumentPanel {
     ctx.fillStyle = color;
     ctx.fillText(text, loc.x + 26, loc.y);
     ctx.font = '12px sans-serif';
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = this.labelColor();
     ctx.fillText(CircDocumentPanel.attr(component, 'label', ''), loc.x + 26, loc.y + 26);
   }
 
@@ -4463,7 +4557,7 @@ export struct CircDocumentPanel {
 
     ctx.lineWidth = 3;
     ctx.strokeStyle = color;
-    ctx.fillStyle = '#16233a';
+    ctx.fillStyle = this.componentFillColor();
     ctx.beginPath();
     if (name === 'AND Gate' || name === 'NAND Gate') {
       ctx.moveTo(x0, loc.y - halfH);
@@ -4496,7 +4590,7 @@ export struct CircDocumentPanel {
     if (name === 'NAND Gate' || name === 'NOR Gate' || name === 'NOT Gate') {
       ctx.beginPath();
       ctx.arc(x1 + 5, loc.y, 5, 0, Math.PI * 2);
-      ctx.fillStyle = BACKGROUND_COLOR;
+      ctx.fillStyle = this.canvasBgColor();
       ctx.fill();
       ctx.stroke();
     }
@@ -4509,7 +4603,7 @@ export struct CircDocumentPanel {
 
     ctx.textAlign = 'left';
     ctx.font = '11px sans-serif';
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = this.mutedColor();
     ctx.fillText(name, x0, loc.y + halfH + 14);
   }
 
@@ -4559,8 +4653,8 @@ export struct CircDocumentPanel {
         Row({ space: 10 }) {
           Text('← 返回')
             .fontSize(13)
-            .fontColor('#cbd5e1')
-            .backgroundColor('#111c2e')
+            .fontColor(this.textColor())
+            .backgroundColor(this.cardColor())
             .borderRadius(9)
             .padding(8)
             .onClick(() => {
@@ -4569,19 +4663,19 @@ export struct CircDocumentPanel {
             })
           Text('存储器 HEX 编辑')
             .fontSize(17)
-            .fontColor('#e2e8f0')
+            .fontColor(this.textColor())
         }
         .width('100%')
         .padding(10)
         if (this.hexMemory === null) {
           Text('选择要编辑的 RAM / ROM')
             .fontSize(14)
-            .fontColor('#cbd5e1')
+            .fontColor(this.textColor())
             .padding(12)
           ForEach(this.hexChoiceIds, (id: string) => {
             Text(id)
               .fontSize(14)
-              .fontColor('#7dd3fc')
+              .fontColor(this.accentColor())
               .width('100%')
               .padding(12)
               .onClick(() => {
@@ -4595,7 +4689,7 @@ export struct CircDocumentPanel {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor('#0b1220')
+      .backgroundColor(this.screenBgColor())
     } else if (this.analysisMode === 'fpga' && this.project !== null) {
       FpgaCommanderPanel({
         project: this.project,
@@ -4625,8 +4719,8 @@ export struct CircDocumentPanel {
           Row({ space: 10 }) {
             Text('← 返回')
               .fontSize(13)
-              .fontColor('#cbd5e1')
-              .backgroundColor('#111c2e')
+              .fontColor(this.textColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(9)
               .padding(8)
               .onClick(() => {
@@ -4638,18 +4732,18 @@ export struct CircDocumentPanel {
               })
             Text('PLA 表格编辑')
               .fontSize(17)
-              .fontColor('#e2e8f0')
+              .fontColor(this.textColor())
           }
           .width('100%')
           .padding(10)
           Text('选择要编辑的 PLA 器件')
             .fontSize(14)
-            .fontColor('#cbd5e1')
+            .fontColor(this.textColor())
             .padding(12)
           ForEach(this.plaLabels, (label: string, index: number) => {
             Text(label)
               .fontSize(14)
-              .fontColor('#7dd3fc')
+              .fontColor(this.accentColor())
               .width('100%')
               .padding(12)
               .onClick(() => {
@@ -4659,16 +4753,16 @@ export struct CircDocumentPanel {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor('#0b1220')
+        .backgroundColor(this.screenBgColor())
       }
     } else {
     Column() {
       Row() {
         Column() {
-          Text(this.circuit !== null ? this.circuit.name + ' (.circ)' : 'Logisim 电路 (.circ)')
+          Text(this.circuit !== null ? this.circuit.name + ' (.circ)' : this.t('Logisim 电路 (.circ)', 'Logisim circuit (.circ)'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor('#e2e8f0')
+            .fontColor(this.textColor())
           Row({ space: 6 }) {
             Text(this.saveStateText)
               .fontSize(10)
@@ -4680,7 +4774,7 @@ export struct CircDocumentPanel {
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             Text(this.status)
               .fontSize(11)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
@@ -4705,12 +4799,12 @@ export struct CircDocumentPanel {
       Text(this.outputText)
         .fontSize(15)
         .fontWeight(600)
-        .fontColor('#7dd3fc')
+        .fontColor(this.accentColor())
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 4 })
 
       Row({ space: 8 }) {
-        Text(this.running ? '运行中' : '已暂停')
+        Text(this.running ? this.t('运行中', 'Running') : this.t('已暂停', 'Paused'))
           .fontSize(11)
           .fontWeight(600)
           .fontColor(this.running ? '#4ade80' : '#fbbf24')
@@ -4719,13 +4813,13 @@ export struct CircDocumentPanel {
           .padding({ left: 8, right: 8, top: 2, bottom: 2 })
         Text('tick ' + this.tickCount + ' · ' + this.elapsedMs + ' ms')
           .fontSize(11)
-          .fontColor('#9fb3c8')
+          .fontColor(this.mutedColor())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Text('速度 ' + this.speedText())
+        Text(this.t('速度 ', 'Speed ') + this.speedText())
           .fontSize(11)
-          .fontColor('#9fb3c8')
+          .fontColor(this.mutedColor())
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -4737,11 +4831,11 @@ export struct CircDocumentPanel {
             Text('层次与状态')
               .fontSize(14)
               .fontWeight(600)
-              .fontColor('#e2e8f0')
+              .fontColor(this.textColor())
               .layoutWeight(1)
             Text('关闭')
               .fontSize(12)
-              .fontColor('#94a3b8')
+              .fontColor(this.mutedColor())
               .padding(8)
               .onClick(() => {
                 this.toggleHierarchyPanel();
@@ -4753,7 +4847,7 @@ export struct CircDocumentPanel {
 
           Text(this.hierarchyBreadcrumb)
             .fontSize(11)
-            .fontColor('#7dd3fc')
+            .fontColor(this.accentColor())
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
@@ -4762,8 +4856,8 @@ export struct CircDocumentPanel {
           Row({ space: 8 }) {
             Text('返回上级')
               .fontSize(11)
-              .fontColor('#cbd5e1')
-              .backgroundColor('#152238')
+              .fontColor(this.textColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 9, right: 9, top: 5, bottom: 5 })
               .onClick(() => {
@@ -4771,8 +4865,8 @@ export struct CircDocumentPanel {
               })
             Text('顶层')
               .fontSize(11)
-              .fontColor('#cbd5e1')
-              .backgroundColor('#152238')
+              .fontColor(this.textColor())
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .padding({ left: 9, right: 9, top: 5, bottom: 5 })
               .onClick(() => {
@@ -4796,7 +4890,7 @@ export struct CircDocumentPanel {
               if (this.hierarchyRows.length === 0) {
                 Text('当前没有可显示的电路层级')
                   .fontSize(12)
-                  .fontColor('#64748b')
+                  .fontColor(this.mutedColor())
                   .width('100%')
                   .padding(12)
               }
@@ -4821,13 +4915,13 @@ export struct CircDocumentPanel {
 
               Text('—— 当前范围检查（只读） ——')
                 .fontSize(11)
-                .fontColor('#7dd3fc')
+                .fontColor(this.accentColor())
                 .width('100%')
                 .padding({ left: 12, right: 12, top: 12, bottom: 4 })
               ForEach(this.hierarchyDetailLines, (line: string, index: number) => {
                 Text(line)
                   .fontSize(11)
-                  .fontColor('#9fb3c8')
+                  .fontColor(this.mutedColor())
                   .width('100%')
                   .padding({ left: 12, right: 12, top: 2, bottom: 2 })
               }, (line: string, index: number) => index + ':' + line)
@@ -4847,7 +4941,7 @@ export struct CircDocumentPanel {
             Text('撤销/重做历史')
               .fontSize(14)
               .fontWeight(600)
-              .fontColor('#e2e8f0')
+              .fontColor(this.textColor())
               .layoutWeight(1)
             Text('清空历史')
               .fontSize(12)
@@ -4860,7 +4954,7 @@ export struct CircDocumentPanel {
               })
             Text('关闭')
               .fontSize(12)
-              .fontColor('#94a3b8')
+              .fontColor(this.mutedColor())
               .padding(8)
               .onClick(() => {
                 this.historyPanelOpen = false;
@@ -4875,20 +4969,20 @@ export struct CircDocumentPanel {
               if (this.historyUndoLabels.length === 0 && this.historyRedoLabels.length === 0) {
                 Text('暂无编辑历史')
                   .fontSize(12)
-                  .fontColor('#64748b')
+                  .fontColor(this.mutedColor())
                   .width('100%')
                   .padding(12)
               }
               if (this.historyUndoLabels.length > 0) {
                 Text('可撤销（点击跳转到该步）')
                   .fontSize(11)
-                  .fontColor('#7dd3fc')
+                  .fontColor(this.accentColor())
                   .width('100%')
                   .padding({ left: 12, right: 12, top: 6, bottom: 4 })
                 ForEach(this.historyUndoLabels, (label: string, index: number) => {
                   Text('撤销 ' + (index + 1) + '：' + label)
                     .fontSize(13)
-                    .fontColor('#e2e8f0')
+                    .fontColor(this.textColor())
                     .width('100%')
                     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
                     .border({ width: { bottom: 1 }, color: '#16233a' })
@@ -4900,13 +4994,13 @@ export struct CircDocumentPanel {
               if (this.historyRedoLabels.length > 0) {
                 Text('可重做（点击前进到该步）')
                   .fontSize(11)
-                  .fontColor('#7dd3fc')
+                  .fontColor(this.accentColor())
                   .width('100%')
                   .padding({ left: 12, right: 12, top: 6, bottom: 4 })
                 ForEach(this.historyRedoLabels, (label: string, index: number) => {
                   Text('重做 ' + (index + 1) + '：' + label)
                     .fontSize(13)
-                    .fontColor('#e2e8f0')
+                    .fontColor(this.textColor())
                     .width('100%')
                     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
                     .border({ width: { bottom: 1 }, color: '#16233a' })
@@ -4930,11 +5024,11 @@ export struct CircDocumentPanel {
               Text('电路统计')
                 .fontSize(14)
                 .fontWeight(600)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .layoutWeight(1)
               Text('关闭')
                 .fontSize(12)
-                .fontColor('#94a3b8')
+                .fontColor(this.mutedColor())
                 .padding(8)
                 .onClick(() => {
                   this.statsPanelOpen = false;
@@ -4962,11 +5056,11 @@ export struct CircDocumentPanel {
               Text('外观与布局')
                 .fontSize(14)
                 .fontWeight(600)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .layoutWeight(1)
               Text('关闭')
                 .fontSize(12)
-                .fontColor('#94a3b8')
+                .fontColor(this.mutedColor())
                 .padding(8)
                 .onClick(() => {
                   this.appearanceOpen = false;
@@ -4979,7 +5073,7 @@ export struct CircDocumentPanel {
             Text('当前模式：' + this.appearanceMode +
               (this.appearanceModeExplicit ? '（已保存 appearance 属性）' : '（缺省 classic）'))
               .fontSize(12)
-              .fontColor('#7dd3fc')
+              .fontColor(this.accentColor())
               .width('100%')
 
             Row({ space: 8 }) {
@@ -5008,13 +5102,13 @@ export struct CircDocumentPanel {
 
             Text('符号标签（留空使用电路名）')
               .fontSize(11)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             TextInput({ text: this.appearanceSymbolLabel, placeholder: '符号标签' })
               .fontSize(13)
-              .fontColor('#e2e8f0')
+              .fontColor(this.textColor())
               .placeholderColor('#64748b')
-              .backgroundColor('#111c2e')
+              .backgroundColor(this.cardColor())
               .borderRadius(8)
               .onChange((value: string) => {
                 this.appearanceSymbolLabel = value;
@@ -5022,12 +5116,12 @@ export struct CircDocumentPanel {
 
             Text('引脚外观覆盖（点击选择引脚）')
               .fontSize(11)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             if (this.appearancePins.length === 0) {
               Text('当前电路没有 Pin 引脚')
                 .fontSize(12)
-                .fontColor('#64748b')
+                .fontColor(this.mutedColor())
                 .width('100%')
             }
             ForEach(this.appearancePins, (pin: AppearancePinEntry) => {
@@ -5052,13 +5146,13 @@ export struct CircDocumentPanel {
             if (this.appearanceSelectedPin >= 0) {
               Text('选中引脚 #' + this.appearanceSelectedPin + ' 的显示标签覆盖')
                 .fontSize(11)
-                .fontColor('#8fa2ba')
+                .fontColor(this.mutedColor())
                 .width('100%')
               TextInput({ text: this.appearancePinLabel, placeholder: '留空使用原标签' })
                 .fontSize(13)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .placeholderColor('#64748b')
-                .backgroundColor('#111c2e')
+                .backgroundColor(this.cardColor())
                 .borderRadius(8)
                 .onChange((value: string) => {
                   this.appearancePinLabel = value;
@@ -5066,12 +5160,12 @@ export struct CircDocumentPanel {
               Row({ space: 8 }) {
                 Text('位置：' + this.appearancePinPosition)
                   .fontSize(12)
-                  .fontColor('#cbd5e1')
+                  .fontColor(this.textColor())
                   .layoutWeight(1)
                 Text('切换位置')
                   .fontSize(12)
-                  .fontColor('#7dd3fc')
-                  .backgroundColor('#152238')
+                  .fontColor(this.accentColor())
+                  .backgroundColor(this.cardColor())
                   .borderRadius(8)
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .onClick(() => {
@@ -5171,7 +5265,7 @@ export struct CircDocumentPanel {
             if (this.project === null || this.project.circuits.length === 0) {
               Text('工程中没有电路')
                 .fontSize(13)
-                .fontColor('#8fa2ba')
+                .fontColor(this.mutedColor())
                 .width('100%')
                 .padding(16)
             }
@@ -5249,11 +5343,11 @@ export struct CircDocumentPanel {
               Text('导出选项')
                 .fontSize(15)
                 .fontWeight(600)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .layoutWeight(1)
               Text('关闭')
                 .fontSize(12)
-                .fontColor('#94a3b8')
+                .fontColor(this.mutedColor())
                 .padding(8)
                 .onClick(() => {
                   this.closeExportOptions();
@@ -5264,7 +5358,7 @@ export struct CircDocumentPanel {
 
             Text('图片缩放（PNG / JPEG / GIF）')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               CircActionButton({
@@ -5300,7 +5394,7 @@ export struct CircDocumentPanel {
 
             Text('GIF 帧延迟（静态单帧）')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               CircActionButton({
@@ -5343,7 +5437,7 @@ export struct CircDocumentPanel {
 
             Text('批量目录导出（逐个文件）')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               CircActionButton({
@@ -5370,7 +5464,7 @@ export struct CircDocumentPanel {
             Text('当前缩放 ' + String(this.exportScale) + 'x · GIF 延迟 ' +
               String(this.gifDelayCentis) + ' 厘秒。GIF 导出为静态单帧；多帧动画编码 API 已在核心中支持。目录导出写入应用沙箱 filesDir/exports/... 并显示路径（当前 SDK 文档选择器不提供文件夹选择）。')
               .fontSize(11)
-              .fontColor('#64748b')
+              .fontColor(this.mutedColor())
               .width('100%')
           }
           .width('100%')
@@ -5385,11 +5479,11 @@ export struct CircDocumentPanel {
               Text('打印设置')
                 .fontSize(15)
                 .fontWeight(600)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .layoutWeight(1)
               Text('关闭')
                 .fontSize(12)
-                .fontColor('#94a3b8')
+                .fontColor(this.mutedColor())
                 .padding(8)
                 .onClick(() => {
                   this.closePrintPanel();
@@ -5400,7 +5494,7 @@ export struct CircDocumentPanel {
 
             Text('纸张')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               CircActionButton({
@@ -5422,7 +5516,7 @@ export struct CircDocumentPanel {
 
             Text('方向')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               CircActionButton({
@@ -5451,7 +5545,7 @@ export struct CircDocumentPanel {
 
             Text('缩放')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               CircActionButton({
@@ -5473,7 +5567,7 @@ export struct CircDocumentPanel {
 
             Text('打印预览 / 打印机视图')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
             Column() {
               Text(this.printPreviewInfo())
@@ -5489,7 +5583,7 @@ export struct CircDocumentPanel {
 
             Text('打印将生成白底单页 PDF 并调用系统打印服务；若设备不支持打印，可改用分享或保存 PDF。')
               .fontSize(11)
-              .fontColor('#64748b')
+              .fontColor(this.mutedColor())
               .width('100%')
 
             Row({ space: 8 }) {
@@ -5505,8 +5599,8 @@ export struct CircDocumentPanel {
                 })
               Text('分享 PDF')
                 .fontSize(13)
-                .fontColor('#cbd5e1')
-                .backgroundColor('#152238')
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
                 .borderRadius(9)
                 .padding({ left: 16, right: 16, top: 9, bottom: 9 })
                 .onClick(() => {
@@ -5514,8 +5608,8 @@ export struct CircDocumentPanel {
                 })
               Text('保存 PDF')
                 .fontSize(13)
-                .fontColor('#cbd5e1')
-                .backgroundColor('#152238')
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
                 .borderRadius(9)
                 .padding({ left: 16, right: 16, top: 9, bottom: 9 })
                 .onClick(() => {
@@ -5549,11 +5643,11 @@ export struct CircDocumentPanel {
               Text('最近文档')
                 .fontSize(14)
                 .fontWeight(600)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .layoutWeight(1)
               Text('关闭')
                 .fontSize(12)
-                .fontColor('#94a3b8')
+                .fontColor(this.mutedColor())
                 .padding(8)
                 .onClick(() => {
                   this.showRecent = false;
@@ -5564,7 +5658,7 @@ export struct CircDocumentPanel {
             if (this.recentItems.length === 0) {
               Text('暂无最近文档，编辑或导出后会自动记录')
                 .fontSize(12)
-                .fontColor('#64748b')
+                .fontColor(this.mutedColor())
                 .padding(12)
             } else {
               ForEach(this.recentItems, (item: RecentProject) => {
@@ -5572,7 +5666,7 @@ export struct CircDocumentPanel {
                   Column() {
                     Text(item.name)
                       .fontSize(13)
-                      .fontColor('#e2e8f0')
+                      .fontColor(this.textColor())
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(this.recentSubtitle(item))
@@ -5587,8 +5681,8 @@ export struct CircDocumentPanel {
 
                   Text('打开')
                     .fontSize(11)
-                    .fontColor('#7dd3fc')
-                    .backgroundColor('#152238')
+                    .fontColor(this.accentColor())
+                    .backgroundColor(this.cardColor())
                     .borderRadius(8)
                     .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                     .onClick(() => {
@@ -5606,7 +5700,7 @@ export struct CircDocumentPanel {
                 }
                 .width('100%')
                 .padding(10)
-                .backgroundColor('#111c2e')
+                .backgroundColor(this.cardColor())
                 .borderRadius(10)
                 .margin({ bottom: 4 })
               }, (item: RecentProject) => item.id + ':' + item.updatedAt + ':' + item.payload.length)
@@ -5621,7 +5715,7 @@ export struct CircDocumentPanel {
         Canvas(this.canvasCtx)
           .width('100%')
           .layoutWeight(1)
-          .backgroundColor(BACKGROUND_COLOR)
+          .backgroundColor(this.canvasBgColor())
           .onReady(() => {
             this.ready = true;
             if (!this.viewFitted) {
@@ -5673,11 +5767,11 @@ export struct CircDocumentPanel {
                 Text(this.selectionSummaryText)
                   .fontSize(12)
                   .fontWeight(600)
-                  .fontColor('#e2e8f0')
+                  .fontColor(this.textColor())
                   .layoutWeight(1)
                 Text('批量朝向')
                   .fontSize(11)
-                  .fontColor('#8fa2ba')
+                  .fontColor(this.mutedColor())
               }
               .width('100%')
               .alignItems(VerticalAlign.Center)
@@ -5716,7 +5810,7 @@ export struct CircDocumentPanel {
               Text(this.selectedWireText)
                 .fontSize(12)
                 .fontWeight(600)
-                .fontColor('#e2e8f0')
+                .fontColor(this.textColor())
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
@@ -5749,7 +5843,7 @@ export struct CircDocumentPanel {
           } else {
             Text('编辑模式：点选组件可拖动/旋转/属性，点选导线可编辑；“多选”支持框选与对齐')
               .fontSize(12)
-              .fontColor('#8fa2ba')
+              .fontColor(this.mutedColor())
               .width('100%')
               .textAlign(TextAlign.Center)
               .padding({ left: 16, right: 16, top: 16 })
@@ -5757,7 +5851,7 @@ export struct CircDocumentPanel {
         }
         .width('100%')
         .height(160)
-        .backgroundColor('#111c2e')
+        .backgroundColor(this.cardColor())
         .border({ width: { top: 1, bottom: 1 }, color: '#23334d' })
       }
 
@@ -5772,7 +5866,7 @@ export struct CircDocumentPanel {
           if (this.selectionSummaryText.length > 0) {
             Text(this.selectionSummaryText)
               .fontSize(11)
-              .fontColor('#7dd3fc')
+              .fontColor(this.accentColor())
               .maxLines(1)
           }
         }
@@ -5973,26 +6067,26 @@ export struct CircDocumentPanel {
 
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
         CircActionButton({
-          label: this.running ? '暂停' : '开始',
+          label: this.running ? this.t('暂停', 'Pause') : this.t('开始', 'Start'),
           highlighted: this.running,
           onTap: (): void => {
             this.toggleRun();
           }
         })
         CircActionButton({
-          label: '单步',
+          label: this.t('单步', 'Step'),
           onTap: (): void => {
             this.stepSimulation();
           }
         })
         CircActionButton({
-          label: '半周期',
+          label: this.t('半周期', 'Half cycle'),
           onTap: (): void => {
             this.stepHalfPeriod();
           }
         })
         CircActionButton({
-          label: '重置时间',
+          label: this.t('重置时间', 'Reset time'),
           onTap: (): void => {
             this.resetSimulationTime();
           }
@@ -6232,7 +6326,7 @@ export struct CircDocumentPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#0b1220')
+    .backgroundColor(this.screenBgColor())
     }
   }
 }
