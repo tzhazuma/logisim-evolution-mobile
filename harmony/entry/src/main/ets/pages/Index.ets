@@ -25,6 +25,8 @@ import { VhdlEditorPanel } from '../view/VhdlEditorPanel';
 import { VerilogWorkbenchPanel } from '../view/VerilogWorkbenchPanel';
 import { TclConsolePanel } from '../view/TclConsolePanel';
 import { ExternalToolsPanel } from '../view/ExternalToolsPanel';
+import { subscribeWideLayout } from '../view/ResponsiveHelper';
+import type { WideLayoutSubscription } from '../view/ResponsiveHelper';
 
 interface PaletteItem {
   type: CompType;
@@ -73,6 +75,8 @@ struct Index {
   @State showVerilogWorkbench: boolean = false;
   @State showTclConsole: boolean = false;
   @State showExternalTools: boolean = false;
+  @State isWide: boolean = false;
+  private wideSub: WideLayoutSubscription | null = null;
   @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
   private session: AutoSaveSession | null = null;
@@ -81,6 +85,9 @@ struct Index {
 
   aboutToAppear(): void {
     this.refreshPreferences();
+    this.wideSub = subscribeWideLayout((wide: boolean): void => {
+      this.isWide = wide;
+    });
     this.canvas.onStatus = (text: string): void => {
       this.status = text;
     };
@@ -126,6 +133,10 @@ struct Index {
 
   aboutToDisappear(): void {
     this.flushForLifecycle('hide');
+    if (this.wideSub !== null) {
+      this.wideSub.dispose();
+      this.wideSub = null;
+    }
   }
 
   private refreshPreferences(): void {
@@ -679,6 +690,9 @@ struct Index {
       .backgroundColor(this.modeNum === value ? '#38bdf8' : this.cardColor())
       .borderRadius(16)
       .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+      .maxLines(1)
+      .accessibilityText(label)
+      .accessibilityLevel('yes')
       .onClick(() => {
         this.setMode(value);
       })
@@ -694,6 +708,8 @@ struct Index {
       .borderRadius(10)
       .padding({ left: 12, right: 12, top: 9, bottom: 9 })
       .margin({ right: 8 })
+      .accessibilityText(item.label)
+      .accessibilityLevel('yes')
       .onClick(() => {
         this.canvas.addAtCenter(item.type);
       })
@@ -722,6 +738,10 @@ struct Index {
       .backgroundColor(enabled ? this.cardColor() : this.panelColor())
       .border({ width: 1, color: this.resolveBorderColor() })
       .borderRadius(9)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .accessibilityText(label)
+      .accessibilityLevel('yes')
       .onClick(() => {
         if (enabled) {
           this.onOpAction(actionId);
@@ -739,6 +759,10 @@ struct Index {
       .padding({ top: 9, bottom: 9 })
       .backgroundColor(enabled ? this.cardColor() : this.panelColor())
       .borderRadius(9)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .accessibilityText(label)
+      .accessibilityLevel('yes')
       .onClick(() => {
         if (enabled) {
           this.onFileAction(actionId);
@@ -795,67 +819,72 @@ struct Index {
     Column() {
       Row() {
         Column() {
-          Row({ space: 8 }) {
-            Text('Logisim Mobile')
-              .fontSize(19)
-              .fontWeight(700)
-              .fontColor(this.textColor())
-            Text(this.t('SoC 汇编', 'SoC ASM'))
-              .fontSize(11)
-              .fontColor(this.accentColor())
-              .backgroundColor(this.cardColor())
-              .borderRadius(8)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.openSocWorkbench();
-              })
-            Text('VHDL')
-              .fontSize(11)
-              .fontColor(this.accentColor())
-              .backgroundColor(this.cardColor())
-              .borderRadius(8)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.openVhdlEditor();
-              })
-            Text('Verilog')
-              .fontSize(11)
-              .fontColor(this.accentColor())
-              .backgroundColor(this.cardColor())
-              .borderRadius(8)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.openVerilogWorkbench();
-              })
-            Text('Tcl')
-              .fontSize(11)
-              .fontColor(this.accentColor())
-              .backgroundColor(this.cardColor())
-              .borderRadius(8)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.openTclConsole();
-              })
-            Text(this.t('外部工具', 'Tools'))
-              .fontSize(11)
-              .fontColor(this.accentColor())
-              .backgroundColor(this.cardColor())
-              .borderRadius(8)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.openExternalTools();
-              })
-            Text(this.t('设置', 'Settings'))
-              .fontSize(11)
-              .fontColor(this.accentColor())
-              .backgroundColor(this.cardColor())
-              .borderRadius(8)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.openPreferences();
-              })
+          Scroll() {
+            Row({ space: 8 }) {
+              Text('Logisim Mobile')
+                .fontSize(19)
+                .fontWeight(700)
+                .fontColor(this.textColor())
+              Text(this.t('SoC 汇编', 'SoC ASM'))
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.openSocWorkbench();
+                })
+              Text('VHDL')
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.openVhdlEditor();
+                })
+              Text('Verilog')
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.openVerilogWorkbench();
+                })
+              Text('Tcl')
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.openTclConsole();
+                })
+              Text(this.t('外部工具', 'Tools'))
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.openExternalTools();
+                })
+              Text(this.t('设置', 'Settings'))
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.openPreferences();
+                })
+            }
+            .alignItems(VerticalAlign.Center)
           }
-          .alignItems(VerticalAlign.Center)
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
           Row({ space: 6 }) {
             Text(this.saveStateText)
               .fontSize(10)
@@ -866,7 +895,7 @@ struct Index {
             Text(this.status)
               .fontSize(11)
               .fontColor(this.mutedColor())
-              .maxLines(2)
+              .maxLines(3)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
           }
@@ -986,6 +1015,9 @@ struct Index {
         Canvas(this.canvas.ctx)
           .width('100%')
           .height('100%')
+          .accessibilityText(this.t('电路画布：点按输入引脚切换电平，拖动元件或平移画布，双指缩放',
+            'Circuit canvas: tap an input pin to toggle, drag to move, pinch to zoom'))
+          .accessibilityLevel('yes')
           .onReady(() => {
             this.canvas.markReady();
             this.canvas.fitView();
@@ -999,6 +1031,8 @@ struct Index {
         Row() {
           Text('−')
             .fontSize(20)
+            .accessibilityText(this.t('缩小', 'Zoom out'))
+            .accessibilityLevel('yes')
             .fontColor(this.textColor())
             .width(34)
             .height(34)
@@ -1008,6 +1042,8 @@ struct Index {
             })
           Text('适应')
             .fontSize(12)
+            .accessibilityText(this.t('适应视图', 'Fit view'))
+            .accessibilityLevel('yes')
             .fontColor(this.textColor())
             .width(44)
             .height(34)
@@ -1017,6 +1053,8 @@ struct Index {
             })
           Text('+')
             .fontSize(20)
+            .accessibilityText(this.t('放大', 'Zoom in'))
+            .accessibilityLevel('yes')
             .fontColor(this.textColor())
             .width(34)
             .height(34)
@@ -1045,7 +1083,7 @@ struct Index {
           .placeholderColor(this.mutedColor())
           .backgroundColor(this.cardColor())
           .borderRadius(9)
-          .height(36)
+          .constraintSize({ minHeight: 40 })
           .layoutWeight(1)
           .enabled(this.selectedId.length > 0)
           .onChange((value: string) => {
@@ -1104,6 +1142,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .padding({ left: this.isWide ? 24 : 0, right: this.isWide ? 24 : 0 })
     .backgroundColor(this.bgColor())
     }
   }

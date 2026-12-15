@@ -80,14 +80,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        findViewById(android.R.id.content).setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(
-                    insets.getSystemWindowInsetLeft(),
-                    insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(),
-                    insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        SystemInsetsHelper.apply(findViewById(R.id.main_root));
 
         preferences = new PreferencesStore(this);
         store = new CircuitStore(this);
@@ -95,6 +88,8 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         recentRepository = new RecentProjectRepository(this);
         recentProjects = recentRepository.load();
         circuitView = findViewById(R.id.circuit_view);
+        circuitView.setContentDescription(getString(R.string.a11y_circuit_canvas));
+        circuitView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         statusText = findViewById(R.id.status_text);
         saveStatusText = findViewById(R.id.save_status_text);
         hintText = findViewById(R.id.hint_text);

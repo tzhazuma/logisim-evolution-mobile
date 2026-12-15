@@ -13,8 +13,8 @@
  * RAM/ROM/Dual Port RAM expose loadHex/clear/read/write through
  * MemoryDefinition.
  *
- * Port coordinates are the upstream factory offsets for classic appearance
- * (the default); appearance="evolution" selects evolution offsets.
+ * Port coordinates are the upstream factory offsets for evolution appearance
+ * (the default); appearance="classic" selects classic offsets.
  * Unsupported configurations throw an explicit Error (bidir data buses on
  * RAM/Dual Port RAM, binary/ascii/v3 byte HEX files).
  */
@@ -233,11 +233,17 @@ function normalizeTrigger(raw: string | undefined, allowLevel: boolean): string 
     return 'rising';
   }
   const value: string = raw.trim().toLowerCase();
-  if (value === 'rising' || value === 'falling') {
-    return value;
+  if (value === '' || value === 'rising' || value === '0') {
+    return 'rising';
   }
-  if (allowLevel && (value === 'high' || value === 'low')) {
-    return value;
+  if (value === 'falling' || value === '1') {
+    return 'falling';
+  }
+  if (allowLevel && (value === 'high' || value === '2')) {
+    return 'high';
+  }
+  if (allowLevel && (value === 'low' || value === '3')) {
+    return 'low';
   }
   throw new Error('Unsupported trigger "' + raw + '"' +
     (allowLevel ? '' : ' (edge triggers only)'));
@@ -246,16 +252,19 @@ function normalizeTrigger(raw: string | undefined, allowLevel: boolean): string 
 function isEvolutionAppearance(attributes: Record<string, string>): boolean {
   const raw: string | undefined = getAttr(attributes, 'appearance');
   if (raw === undefined) {
-    return false;
+    return true;
   }
-  const value: string = raw.trim().toLowerCase();
-  return value === 'evolution' || value === 'logisim_evolution';
+  return raw.trim().toLowerCase() !== 'classic';
 }
 
 function startupUnknown(attributes: Record<string, string>): boolean {
-  const raw: string | undefined = getAttr(attributes, 'startUnknown');
+  const raw: string | undefined = getAttr(attributes, 'startupUnknown');
   if (raw !== undefined) {
-    return parseBoolText(raw, 'startUnknown');
+    return parseBoolText(raw, 'startupUnknown');
+  }
+  const startRaw: string | undefined = getAttr(attributes, 'startUnknown');
+  if (startRaw !== undefined) {
+    return parseBoolText(startRaw, 'startUnknown');
   }
   const prefRaw: string | undefined = getAttr(attributes, 'MemStartUnknown');
   if (prefRaw !== undefined) {
@@ -808,12 +817,9 @@ class CounterEvaluator implements Evaluator {
       const goal: number[] = up ? this.maxBits : zero;
       let newBits: number[] = zeroBits(this.width);
       let known: boolean = true;
+      const untriggeredUnknown: boolean = !triggered && !oldValue.isFullyDefined();
       if (!triggered) {
-        if (oldValue.isFullyDefined()) {
-          newBits = fullValueBits(oldValue, this.width);
-        } else {
-          known = false;
-        }
+        newBits = numericBits(oldValue, this.width);
       } else if (ldFlag) {
         newBits = loadBits.slice();
         if (compareBits(newBits, this.maxBits) > 0) {
@@ -845,6 +851,9 @@ class CounterEvaluator implements Evaluator {
       if (known) {
         newValue = bitsToValue(newBits);
         carry = bitsEqual(newBits, up ? this.maxBits : zero);
+        if (untriggeredUnknown) {
+          carry = this.width === 64 && up && bitsEqual(this.maxBits, oneBits(64));
+        }
       } else {
         newValue = Value.error(this.width);
         carry = false;
@@ -1309,6 +1318,13 @@ class MemoryStore {
     this.cells.set(addr, bitsToValue(bits));
   }
 
+  setValue(addr: number, value: Value): void {
+    if (!Number.isInteger(addr) || addr < 0 || addr >= this.depth) {
+      return;
+    }
+    this.cells.set(addr, value);
+  }
+
   replaceAll(cells: Map<number, Value>): void {
     this.cells.clear();
     cells.forEach((value: Value, addr: number) => {
@@ -1323,7 +1339,7 @@ class MemoryStore {
 
   read(address: number): Value {
     if (!Number.isInteger(address) || address < 0 || address >= this.depth) {
-      return Value.error(this.dataWidth);
+      return this.zero;
     }
     return this.get(address);
   }
@@ -2082,8 +2098,8 @@ function readAddress(value: Value): AddressInfo {
 }
 
 function mergeByteEnables(oldValue: Value, dataBits: number[], byteCount: number,
-  dataWidth: number, beInputs: Value[], beBase: number): number[] {
-  const out: number[] = fullValueBits(oldValue, dataWidth);
+  dataWidth: number, beInputs: Value[], beBase: number): Value {
+  let out: Value = oldValue;
   for (let b: number = 0; b < byteCount; b++) {
     if (!beInputs[beBase + b].equals(Value.TRUE)) {
       continue;
@@ -2091,7 +2107,7 @@ function mergeByteEnables(oldValue: Value, dataBits: number[], byteCount: number
     const start: number = b * 8;
     const end: number = Math.min(dataWidth, start + 8);
     for (let bit: number = start; bit < end; bit++) {
-      out[bit] = dataBits[bit];
+      out = out.set(bit, dataBits[bit] === 1 ? Value.TRUE : Value.FALSE);
     }
   }
   return out;
@@ -2180,16 +2196,17 @@ class RamEvaluator implements Evaluator, MemoryAccess {
     if (info.good && writeTriggered) {
       const dataBits: number[] = numericBits(inputs[this.indices.dataIn[0]],
         this.layout.dataWidth);
-      let newBits: number[] = dataBits;
       if (this.layout.nrBE > 0) {
         const dataInputs: Value[] = new Array<Value>(this.layout.nrBE);
         for (let i: number = 0; i < this.layout.nrBE; i++) {
           dataInputs[i] = inputs[this.indices.be[i]];
         }
-        newBits = mergeByteEnables(oldMemValue, dataBits, this.layout.nrBE,
+        const merged: Value = mergeByteEnables(oldMemValue, dataBits, this.layout.nrBE,
           this.layout.dataWidth, dataInputs, 0);
+        this.store.setValue(info.address, merged);
+      } else {
+        this.store.setBits(info.address, dataBits);
       }
-      this.store.setBits(info.address, newBits);
       newMemValue = this.store.get(info.address);
     }
     const outputNotEnabled: boolean =
@@ -2248,6 +2265,18 @@ class RamEvaluator implements Evaluator, MemoryAccess {
   }
 }
 
+function initialHexText(attributes: Record<string, string>): string | undefined {
+  const contents: string | undefined = getAttr(attributes, 'contents');
+  if (contents !== undefined) {
+    return contents;
+  }
+  const hex: string | undefined = getAttr(attributes, 'hex');
+  if (hex !== undefined) {
+    return hex;
+  }
+  return getAttr(attributes, 'init');
+}
+
 function createRam(id: string, attributes: Record<string, string>): MemoryDefinition {
   const layout: MemoryLayout = buildRamLayout(attributes);
   const allowMisaligned: boolean = readBoolAttr(attributes, 'misaligned', false);
@@ -2255,7 +2284,7 @@ function createRam(id: string, attributes: Record<string, string>): MemoryDefini
   const indices: RamPortIndices = addRamPorts(ports, layout);
   const evaluator: RamEvaluator = new RamEvaluator(layout, indices, allowMisaligned,
     memoryStartUnknown(attributes));
-  const contents: string | undefined = getAttr(attributes, 'contents');
+  const contents: string | undefined = initialHexText(attributes);
   if (contents !== undefined && contents.length > 0) {
     evaluator.loadHex(contents);
   }
@@ -2333,7 +2362,7 @@ function createRom(id: string, attributes: Record<string, string>): MemoryDefini
   const indices: RamPortIndices = addRomPorts(ports, layout);
   const evaluator: RomEvaluator = new RomEvaluator(layout, indices, allowMisaligned,
     memoryStartUnknown(attributes));
-  const contents: string | undefined = getAttr(attributes, 'contents');
+  const contents: string | undefined = initialHexText(attributes);
   if (contents !== undefined && contents.length > 0) {
     evaluator.loadHex(contents);
   }
@@ -2471,17 +2500,18 @@ class DualRamEvaluator implements Evaluator, MemoryAccess {
     if (info.good && writeEnabled) {
       const dataBits: number[] = numericBits(
         inputs[this.indices.dataIn[portIndex]], layout.dataWidth);
-      let newBits: number[] = dataBits;
       if (layout.nrBE > 0) {
         const bytesPerWord: number = Math.floor(layout.nrBE / 2);
         const beInputs: Value[] = new Array<Value>(bytesPerWord);
         for (let i: number = 0; i < bytesPerWord; i++) {
           beInputs[i] = inputs[this.indices.be[portIndex * bytesPerWord + i]];
         }
-        newBits = mergeByteEnables(oldMemValue, dataBits, bytesPerWord,
+        const merged: Value = mergeByteEnables(oldMemValue, dataBits, bytesPerWord,
           layout.dataWidth, beInputs, 0);
+        this.store.setValue(info.address, merged);
+      } else {
+        this.store.setBits(info.address, dataBits);
       }
-      this.store.setBits(info.address, newBits);
       newMemValue = this.store.get(info.address);
     }
     const outputNotEnabled: boolean =
@@ -2513,7 +2543,7 @@ function createDualRam(id: string, attributes: Record<string, string>): MemoryDe
   const indices: RamPortIndices = addDualPorts(ports, layout);
   const evaluator: DualRamEvaluator = new DualRamEvaluator(layout, indices,
     allowMisaligned, memoryStartUnknown(attributes));
-  const contents: string | undefined = getAttr(attributes, 'contents');
+  const contents: string | undefined = initialHexText(attributes);
   if (contents !== undefined && contents.length > 0) {
     evaluator.loadHex(contents);
   }

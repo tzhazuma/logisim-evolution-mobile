@@ -10,6 +10,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircuitAppearance;
@@ -134,6 +135,9 @@ public final class CircDocumentView extends View {
     public CircDocumentView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        setFocusable(true);
+        setContentDescription(context.getString(R.string.a11y_circ_document_canvas));
         text.setColor(0xffe2e8f0);
         text.setTextSize(12f);
         text.setTextAlign(Paint.Align.CENTER);
@@ -166,7 +170,25 @@ public final class CircDocumentView extends View {
         if (getWidth() > 0 && getHeight() > 0) {
             fitToContent();
         }
+        updateAccessibilityDescription();
         invalidate();
+    }
+
+    private void updateAccessibilityDescription() {
+        if (circuit == null) {
+            setContentDescription(getResources().getString(R.string.a11y_circ_document_canvas));
+        } else {
+            setContentDescription(getResources().getString(
+                    R.string.a11y_circ_document_canvas_summary,
+                    circuit.components().size(), circuit.wires().size()));
+        }
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.setClassName(CircDocumentView.class.getName());
+        updateAccessibilityDescription();
     }
 
     /**
@@ -204,6 +226,7 @@ public final class CircDocumentView extends View {
         }
         clearDragState();
         needsFit = false;
+        updateAccessibilityDescription();
         invalidate();
     }
 

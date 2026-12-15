@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_circuit_canvas">电路画布：点按输入引脚切换电平，拖动元件或平移画布，双指缩放</string>
+    <string name="a11y_circ_document_canvas">.circ 电路画布：点按输入引脚切换电平，拖动平移，双指缩放</string>
+    <string name="a11y_circ_document_canvas_summary">.circ 电路画布，%1$d 个元件，%2$d 条导线；拖动平移，双指缩放</string>
+</resources>

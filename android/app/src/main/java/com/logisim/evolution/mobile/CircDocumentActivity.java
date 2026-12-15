@@ -249,11 +249,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_circ_document);
-        findViewById(android.R.id.content).setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        SystemInsetsHelper.apply(findViewById(R.id.circ_root));
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::handleBack;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -265,6 +261,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         draftStore = new CircDraftStore(new File(getFilesDir(), "circ_drafts"));
         recentRepository = new RecentProjectRepository(this);
         canvas = findViewById(R.id.circ_canvas);
+        canvas.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         status = findViewById(R.id.circ_status);
         simStatus = findViewById(R.id.circ_sim_status);
         saveStatus = findViewById(R.id.circ_save_status);
@@ -1254,7 +1251,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         row.setText(text);
         row.setTextColor(color);
         row.setTextSize(12f);
-        row.setPadding(dp(paddingLeftDp), dp(6), dp(4), dp(6));
+        row.setPaddingRelative(dp(paddingLeftDp), dp(6), dp(4), dp(6));
         if (onClick != null) {
             row.setClickable(true);
             row.setBackgroundResource(android.R.drawable.list_selector_background);

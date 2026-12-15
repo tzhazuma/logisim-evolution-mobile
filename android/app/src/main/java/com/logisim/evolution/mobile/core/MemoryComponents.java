@@ -498,7 +498,7 @@ public final class MemoryComponents {
     private static Definition createCounter(String componentName, String id, AttrMap attrs) {
         final int width = attrs.integer("width", 8, 1, Value.MAX_WIDTH);
         final long widthMask = mask(width);
-        final long max = attrs.hexLong("max", widthMask) & widthMask;
+        final long max = parseCounterMax(attrs.get("max"), widthMask) & widthMask;
         final String onGoal = attrs.option("ongoal", "onGoal", "wrap");
         if (!onGoal.equals("wrap") && !onGoal.equals("stay")
                 && !onGoal.equals("continue") && !onGoal.equals("load")) {
@@ -1161,26 +1161,46 @@ public final class MemoryComponents {
         final int dataWidth = attrs.integer("dataWidth", 8, 1, Value.MAX_WIDTH);
         final var trigger = rom ? Trigger.RISING : parseTrigger(attrs, true);
         final boolean classic = isClassic(attrs);
-        final boolean separated = !rom && !attrs.option("databus", "bibus")
-                .equals("bidir");
-        final String databusOption = rom ? "bibus" : attrs.option("databus", "bibus");
-        final boolean controlledOutput = databusOption.equals("bibusControlled");
-        final boolean lineMode = !rom && attrs.option("enables", "byte").equals("line");
+        final String databusOption = rom ? "bibus"
+                : attrs.option("databus", "bibus").trim().toLowerCase(Locale.ROOT);
+        if (!databusOption.equals("bibus") && !databusOption.equals("bidir")
+                && !databusOption.equals("bibuscontrolled")
+                && !databusOption.equals("bibus_controlled")) {
+            throw new IllegalArgumentException("Invalid RAM data bus: " + databusOption);
+        }
+        final boolean separated = !rom && !databusOption.equals("bidir");
+        final boolean controlledOutput = databusOption.equals("bibuscontrolled")
+                || databusOption.equals("bibus_controlled");
+        final String enablesOption = attrs.option("enables", "byte").trim().toLowerCase(Locale.ROOT);
+        if (!enablesOption.equals("byte") && !enablesOption.equals("line")) {
+            throw new IllegalArgumentException("Invalid memory enables mode: " + enablesOption);
+        }
+        final boolean lineMode = !rom && enablesOption.equals("line");
         final boolean byteMode = !rom && !lineMode;
+        final String byteEnablesOption = attrs.option("byteenables", "NobyteEnables")
+                .trim().toLowerCase(Locale.ROOT);
+        if (!byteEnablesOption.equals("byteenables")
+                && !byteEnablesOption.equals("nobyteenables")) {
+            throw new IllegalArgumentException(
+                    "Invalid byteenables option: " + byteEnablesOption);
+        }
         final boolean byteEnables = !rom && byteMode
-                && attrs.option("byteenables", "NobyteEnables").equals("byteEnables");
+                && byteEnablesOption.equals("byteenables");
         final boolean asyncRead = !rom && attrs.bool("asyncread", false);
-        final boolean readAfterWrite = !rom
-                && !attrs.option("readbehav", "raw").equals("war");
+        final String readBehav = attrs.option("readbehav", "raw").trim().toLowerCase(Locale.ROOT);
+        if (!readBehav.equals("raw") && !readBehav.equals("war")) {
+            throw new IllegalArgumentException("Invalid readbehav option: " + readBehav);
+        }
+        final boolean readAfterWrite = !rom && readBehav.equals("raw");
         final boolean clearPin = !rom && attrs.bool("clearpin", false);
         final boolean allowMisaligned = attrs.bool("misaligned", false);
-        final String lineOption = rom ? attrs.option("line", "single")
-                : attrs.option("line", "single");
+        final String lineOption = attrs.option("line", "single").trim().toLowerCase(Locale.ROOT);
         final int lineFactor = switch (lineOption) {
+            case "single" -> 1;
             case "dual" -> 2;
             case "quad" -> 4;
             case "octo" -> 8;
-            default -> 1;
+            default -> throw new IllegalArgumentException("Invalid memory line size: " + lineOption);
         };
         final boolean sync = trigger == Trigger.RISING || trigger == Trigger.FALLING;
         final boolean async = !sync;
@@ -1201,9 +1221,9 @@ public final class MemoryComponents {
 
         if (!dual) {
             layout.nrAddr = 1;
-            if (!rom && lineMode) {
+            if (lineMode || rom) {
                 layout.nrDataOut = lineFactor;
-                layout.nrLE = lineFactor > 1 ? lineFactor : 0;
+                layout.nrLE = (!rom && lineFactor > 1) ? lineFactor : 0;
             } else {
                 layout.nrDataOut = 1;
                 layout.nrLE = 0;
@@ -1361,7 +1381,8 @@ public final class MemoryComponents {
 
         if (!layout.dual) {
             final int controlHeight = singleControlHeight(layout);
-            final int boundsWidth = classic ? 240 : 200 + (layout.separated ? 40 : 50);
+            final int boundsWidth = (classic || layout.rom) ? 240
+                    : 200 + (layout.separated ? 40 : 50);
             ps[0] = port(layout.addrNames[0], Direction.INPUT, layout.addressWidth, 0, 10);
             for (var i = 0; i < layout.nrDataOut; i++) {
                 var y = controlHeight;
@@ -2459,6 +2480,39 @@ public final class MemoryComponents {
         }
     }
 
+    private static long parseCounterMax(String raw, long defaultValue) {
+        if (raw == null || raw.isBlank()) {
+            return defaultValue;
+        }
+        var text = raw.trim().toLowerCase(Locale.ROOT);
+        var negative = false;
+        if (text.startsWith("-")) {
+            negative = true;
+            text = text.substring(1);
+        } else if (text.startsWith("+")) {
+            text = text.substring(1);
+        }
+        int radix = 10;
+        if (text.startsWith("0x")) {
+            radix = 16;
+            text = text.substring(2);
+        } else if (text.startsWith("0b")) {
+            radix = 2;
+            text = text.substring(2);
+        } else if (text.startsWith("0") && text.length() > 1) {
+            radix = 8;
+            text = text.substring(1);
+        }
+        try {
+            if (negative) {
+                return Long.parseLong("-" + text, radix);
+            }
+            return Long.parseUnsignedLong(text, radix);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid Counter max: " + raw);
+        }
+    }
+
     private static Trigger parseTrigger(AttrMap attrs, boolean allowLevel) {
         final var raw = attrs.get("trigger");
         final var value = raw == null || raw.isBlank()
@@ -2496,15 +2550,14 @@ public final class MemoryComponents {
     }
 
     private static boolean startupUnknown(AttrMap attrs) {
-        final var raw = attrs.get("startupUnknown");
-        if (raw != null) {
-            return attrs.bool("startupUnknown", false);
+        for (final var name : new String[] {
+                "startupUnknown", "startUnknown", "memStartUnknown", "MemStartUnknown"}) {
+            final var raw = attrs.get(name);
+            if (raw != null && !raw.isBlank()) {
+                return attrs.bool(name, false);
+            }
         }
-        final var memRaw = attrs.get("memStartUnknown");
-        if (memRaw != null) {
-            return attrs.bool("memStartUnknown", false);
-        }
-        return attrs.bool("MemStartUnknown", false);
+        return false;
     }
 
     private static PortDef port(String name, Direction direction, int width, int dx, int dy) {

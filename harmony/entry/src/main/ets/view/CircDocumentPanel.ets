@@ -189,6 +189,8 @@ import {
   setProjectMainCircuit
 } from '../core/ProjectLibraryManager';
 import type { LibraryInfo } from '../core/ProjectLibraryManager';
+import { subscribeWideLayout } from './ResponsiveHelper';
+import type { WideLayoutSubscription } from './ResponsiveHelper';
 import {
   CircCircuitChoicePanel,
   describeMergeFailure,
@@ -229,6 +231,7 @@ struct CircActionButton {
   label: string = '';
   highlighted: boolean = false;
   onTap: () => void = () => {};
+  @StorageProp('wideLayout') wideLayout: boolean = false;
 
   build() {
     Column() {
@@ -237,16 +240,19 @@ struct CircActionButton {
         .fontColor(this.highlighted ? '#0b1220' : '#cbd5e1')
         .fontWeight(this.highlighted ? 700 : 400)
         .textAlign(TextAlign.Center)
-        .maxLines(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
         .padding({ top: 9, bottom: 9 })
         .backgroundColor(this.highlighted ? '#38bdf8' : '#111c2e')
         .borderRadius(9)
+        .accessibilityText(this.label)
+        .accessibilityLevel('yes')
         .onClick(() => {
           this.onTap();
         })
     }
-    .width('25%')
+    .width(this.wideLayout ? '12.5%' : '25%')
     .padding({ left: 3, right: 3, top: 3, bottom: 3 })
   }
 }
@@ -363,6 +369,8 @@ export struct CircDocumentPanel {
   @State exportOptionsOpen: boolean = false;
   @State exportScale: number = 1;
   @State gifDelayCentis: number = 50;
+  @State isWide: boolean = false;
+  private wideSub: WideLayoutSubscription | null = null;
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -452,6 +460,9 @@ export struct CircDocumentPanel {
 
   aboutToAppear(): void {
     this.refreshPreferences();
+    this.wideSub = subscribeWideLayout((wide: boolean): void => {
+      this.isWide = wide;
+    });
     this.openFavoritesStore();
     this.loadCatalog();
     this.ensureAutoSave();
@@ -464,6 +475,10 @@ export struct CircDocumentPanel {
   }
 
   aboutToDisappear(): void {
+    if (this.wideSub !== null) {
+      this.wideSub.dispose();
+      this.wideSub = null;
+    }
     this.flushDraftForLifecycle('hide');
     this.cancelEditDrag();
     this.stopAuto();
@@ -6397,6 +6412,9 @@ export struct CircDocumentPanel {
           .width('100%')
           .layoutWeight(1)
           .backgroundColor(this.canvasBgColor())
+          .accessibilityText(this.t('电路画布：点按输入引脚切换电平，拖动平移，双指缩放',
+            'Circuit canvas: tap an input pin to toggle, drag to pan, pinch to zoom'))
+          .accessibilityLevel('yes')
           .onReady(() => {
             this.ready = true;
             if (!this.viewFitted) {
@@ -6531,7 +6549,7 @@ export struct CircDocumentPanel {
           }
         }
         .width('100%')
-        .height(160)
+        .constraintSize({ minHeight: 140, maxHeight: 260 })
         .backgroundColor(this.cardColor())
         .border({ width: { top: 1, bottom: 1 }, color: '#23334d' })
       }
@@ -7007,6 +7025,7 @@ export struct CircDocumentPanel {
     }
     .width('100%')
     .height('100%')
+    .padding({ left: this.isWide ? 24 : 0, right: this.isWide ? 24 : 0 })
     .backgroundColor(this.screenBgColor())
     }
   }
