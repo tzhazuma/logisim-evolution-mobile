@@ -9,6 +9,12 @@ import android.content.Intent;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.print.PrintAttributes;
@@ -2542,12 +2548,27 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .show();
     }
 
+    private List<CircuitAppearance.Shape> appearanceShapeDraft;
+
     private void showAppearanceDialog() {
+        showAppearanceDialog(false);
+    }
+
+    private void showAppearanceDialog(boolean keepDraft) {
         if (project == null || circuit == null) {
             Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
             return;
         }
         final CircuitAppearance.State state = CircuitAppearance.read(circuit);
+        final CircuitAppearance.ShapesState shapesState =
+                CircuitAppearance.readShapes(circuit);
+        if (!keepDraft || appearanceShapeDraft == null) {
+            appearanceShapeDraft = new ArrayList<>();
+            for (final CircuitAppearance.Shape shape : shapesState.shapes) {
+                appearanceShapeDraft.add(shape.copy());
+            }
+        }
+        final List<CircuitAppearance.Shape> draft = appearanceShapeDraft;
         final int panelColor = getResources().getColor(R.color.panel_dark);
         final int textColor = getResources().getColor(R.color.text_primary);
         final int secondaryColor = getResources().getColor(R.color.text_secondary);
@@ -2656,14 +2677,163 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
 
         final TextView paddingNote = new TextView(this);
-        paddingNote.setText(state.hasCustomAppearXml
-                ? R.string.appearance_unsupported_graphics
-                : R.string.appearance_no_custom_appear);
-        paddingNote.setTextColor(state.hasCustomAppearXml
+        paddingNote.setText(shapesState.hasAppear
+                ? getString(R.string.appear_editor_detected, draft.size(),
+                        shapesState.unsupportedCount)
+                : getString(R.string.appearance_no_custom_appear));
+        paddingNote.setTextColor(shapesState.hasAppear
                 ? getResources().getColor(R.color.signal_x) : secondaryColor);
         paddingNote.setTextSize(11f);
         paddingNote.setPadding(0, dp(8), 0, dp(4));
         root.addView(paddingNote);
+
+        final TextView shapesHeader = new TextView(this);
+        shapesHeader.setText(R.string.appear_editor_header);
+        shapesHeader.setTextColor(accentColor);
+        shapesHeader.setTextSize(13f);
+        shapesHeader.setPadding(0, dp(8), 0, dp(2));
+        root.addView(shapesHeader);
+        final TextView shapesHint = new TextView(this);
+        shapesHint.setText(R.string.appear_editor_hint);
+        shapesHint.setTextColor(secondaryColor);
+        shapesHint.setTextSize(11f);
+        root.addView(shapesHint);
+
+        final Button addShapeButton = new Button(this);
+        addShapeButton.setText(R.string.appear_editor_add);
+        addShapeButton.setOnClickListener(v -> {
+            final String[] labels = new String[CircuitAppearance.SHAPE_KINDS.length];
+            for (int i = 0; i < labels.length; i++) {
+                labels[i] = CircuitAppearance.SHAPE_KINDS[i];
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.appear_editor_add_title)
+                    .setItems(labels, (choiceDialog, which) -> {
+                        draft.add(CircuitAppearance.defaultShape(
+                                CircuitAppearance.SHAPE_KINDS[which]));
+                        if (dialogRef[0] != null) {
+                            dialogRef[0].dismiss();
+                        }
+                        showAppearanceDialog(true);
+                    })
+                    .setNegativeButton(R.string.appearance_close, null)
+                    .show();
+        });
+        root.addView(addShapeButton);
+        if (draft.isEmpty()) {
+            final TextView emptyShapes = new TextView(this);
+            emptyShapes.setText(R.string.appear_editor_empty);
+            emptyShapes.setTextColor(secondaryColor);
+            emptyShapes.setTextSize(11f);
+            root.addView(emptyShapes);
+        }
+        for (int shapeIndex = 0; shapeIndex < draft.size(); shapeIndex++) {
+            final int index = shapeIndex;
+            final CircuitAppearance.Shape shape = draft.get(shapeIndex);
+            final LinearLayout shapeRow = new LinearLayout(this);
+            shapeRow.setOrientation(LinearLayout.HORIZONTAL);
+            shapeRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            final TextView shapeLabel = new TextView(this);
+            shapeLabel.setText(getString(R.string.appear_editor_shape_row,
+                    index + 1, shape.summary()));
+            shapeLabel.setTextColor(textColor);
+            shapeLabel.setTextSize(11f);
+            shapeLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            shapeRow.addView(shapeLabel);
+            final Button editShape = new Button(this);
+            editShape.setText(R.string.appear_editor_edit);
+            editShape.setOnClickListener(v -> {
+                if (dialogRef[0] != null) {
+                    dialogRef[0].dismiss();
+                }
+                showShapeEditorDialog(index, shape.copy(), draft);
+            });
+            shapeRow.addView(editShape);
+            final Button upShape = new Button(this);
+            upShape.setText(R.string.appear_editor_up);
+            upShape.setEnabled(index > 0);
+            upShape.setOnClickListener(v -> {
+                if (index > 0) {
+                    final CircuitAppearance.Shape moved = draft.remove(index);
+                    draft.add(index - 1, moved);
+                    if (dialogRef[0] != null) {
+                        dialogRef[0].dismiss();
+                    }
+                    showAppearanceDialog(true);
+                }
+            });
+            shapeRow.addView(upShape);
+            final Button downShape = new Button(this);
+            downShape.setText(R.string.appear_editor_down);
+            downShape.setEnabled(index + 1 < draft.size());
+            downShape.setOnClickListener(v -> {
+                if (index + 1 < draft.size()) {
+                    final CircuitAppearance.Shape moved = draft.remove(index);
+                    draft.add(index + 1, moved);
+                    if (dialogRef[0] != null) {
+                        dialogRef[0].dismiss();
+                    }
+                    showAppearanceDialog(true);
+                }
+            });
+            shapeRow.addView(downShape);
+            final Button deleteShape = new Button(this);
+            deleteShape.setText(R.string.appear_editor_delete);
+            deleteShape.setOnClickListener(v -> {
+                draft.remove(index);
+                if (dialogRef[0] != null) {
+                    dialogRef[0].dismiss();
+                }
+                showAppearanceDialog(true);
+            });
+            shapeRow.addView(deleteShape);
+            root.addView(shapeRow);
+        }
+        final Button saveShapesButton = new Button(this);
+        saveShapesButton.setText(R.string.appear_editor_save_shapes);
+        saveShapesButton.setOnClickListener(v -> {
+            for (int i = 0; i < draft.size(); i++) {
+                final String error = draft.get(i).validate();
+                if (error != null) {
+                    Toast.makeText(CircDocumentActivity.this,
+                            getString(R.string.appear_editor_invalid, error),
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            final CircProject updated;
+            try {
+                updated = CircuitAppearance.withShapes(project, circuit.name(), draft);
+            } catch (RuntimeException error) {
+                showEditError(error);
+                return;
+            }
+            final boolean applied = applyEdit(updated,
+                    getString(R.string.appear_editor_hist_shapes));
+            if (applied) {
+                Toast.makeText(CircDocumentActivity.this,
+                        R.string.appear_editor_saved, Toast.LENGTH_SHORT).show();
+            }
+            appearanceShapeDraft = null;
+            if (dialogRef[0] != null) {
+                dialogRef[0].dismiss();
+            }
+            showAppearanceDialog(false);
+        });
+        root.addView(saveShapesButton);
+
+        final TextView previewHeader = new TextView(this);
+        previewHeader.setText(R.string.appear_editor_preview);
+        previewHeader.setTextColor(accentColor);
+        previewHeader.setTextSize(12f);
+        previewHeader.setPadding(0, dp(8), 0, dp(2));
+        root.addView(previewHeader);
+        final SymbolPreviewView symbolPreview = new SymbolPreviewView(this);
+        symbolPreview.setData(draft,
+                state.symbolLabel.isEmpty() ? circuit.name() : state.symbolLabel);
+        root.addView(symbolPreview, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160)));
 
         final TextView preview = new TextView(this);
         final StringBuilder previewText = new StringBuilder();
@@ -2762,6 +2932,268 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         if (!isFinishing()) {
             showAppearanceDialog();
         }
+    }
+
+    private EditText addShapeField(LinearLayout root, Map<String, EditText> fields,
+            String key, int labelRes, String value, int textColor, int secondaryColor) {
+        final TextView label = new TextView(this);
+        label.setText(labelRes);
+        label.setTextColor(secondaryColor);
+        label.setTextSize(11f);
+        root.addView(label);
+        final EditText input = new EditText(this);
+        input.setText(value);
+        input.setTextColor(textColor);
+        input.setHintTextColor(secondaryColor);
+        input.setSingleLine(true);
+        root.addView(input);
+        fields.put(key, input);
+        return input;
+    }
+
+    private static int parseShapeInt(Map<String, EditText> fields, String key, String label) {
+        final EditText input = fields.get(key);
+        if (input == null) {
+            return 0;
+        }
+        final String raw = input.getText().toString().trim();
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException(label + " 必须为整数：" + raw);
+        }
+    }
+
+    private static String shapeField(Map<String, EditText> fields, String key) {
+        final EditText input = fields.get(key);
+        return input == null ? "" : input.getText().toString();
+    }
+
+    private void showShapeEditorDialog(int index, CircuitAppearance.Shape shape,
+            List<CircuitAppearance.Shape> draft) {
+        final int panelColor = getResources().getColor(R.color.panel_dark);
+        final int textColor = getResources().getColor(R.color.text_primary);
+        final int secondaryColor = getResources().getColor(R.color.text_secondary);
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(panelColor);
+        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+        final Map<String, EditText> fields = new LinkedHashMap<>();
+        if (shape.unknown) {
+            final TextView note = new TextView(this);
+            note.setText(R.string.appear_editor_unknown_readonly);
+            note.setTextColor(secondaryColor);
+            root.addView(note);
+        } else {
+            switch (shape.kind) {
+                case "rect":
+                    addShapeField(root, fields, "x", R.string.appear_field_x,
+                            String.valueOf(shape.x), textColor, secondaryColor);
+                    addShapeField(root, fields, "y", R.string.appear_field_y,
+                            String.valueOf(shape.y), textColor, secondaryColor);
+                    addShapeField(root, fields, "width", R.string.appear_field_width,
+                            String.valueOf(shape.width), textColor, secondaryColor);
+                    addShapeField(root, fields, "height", R.string.appear_field_height,
+                            String.valueOf(shape.height), textColor, secondaryColor);
+                    addShapeField(root, fields, "cornerRadius", R.string.appear_field_radius,
+                            String.valueOf(shape.cornerRadius), textColor, secondaryColor);
+                    addShapeField(root, fields, "stroke", R.string.appear_field_stroke,
+                            shape.stroke, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "strokeWidth", R.string.appear_field_stroke_width,
+                            String.valueOf(shape.strokeWidth), textColor, secondaryColor);
+                    break;
+                case "ellipse":
+                    addShapeField(root, fields, "cx", R.string.appear_field_cx,
+                            String.valueOf(shape.cx), textColor, secondaryColor);
+                    addShapeField(root, fields, "cy", R.string.appear_field_cy,
+                            String.valueOf(shape.cy), textColor, secondaryColor);
+                    addShapeField(root, fields, "rx", R.string.appear_field_rx,
+                            String.valueOf(shape.rx), textColor, secondaryColor);
+                    addShapeField(root, fields, "ry", R.string.appear_field_ry,
+                            String.valueOf(shape.ry), textColor, secondaryColor);
+                    addShapeField(root, fields, "stroke", R.string.appear_field_stroke,
+                            shape.stroke, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "strokeWidth", R.string.appear_field_stroke_width,
+                            String.valueOf(shape.strokeWidth), textColor, secondaryColor);
+                    break;
+                case "line":
+                    addShapeField(root, fields, "x1", R.string.appear_field_x1,
+                            String.valueOf(shape.x1), textColor, secondaryColor);
+                    addShapeField(root, fields, "y1", R.string.appear_field_y1,
+                            String.valueOf(shape.y1), textColor, secondaryColor);
+                    addShapeField(root, fields, "x2", R.string.appear_field_x2,
+                            String.valueOf(shape.x2), textColor, secondaryColor);
+                    addShapeField(root, fields, "y2", R.string.appear_field_y2,
+                            String.valueOf(shape.y2), textColor, secondaryColor);
+                    addShapeField(root, fields, "stroke", R.string.appear_field_stroke,
+                            shape.stroke, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "strokeWidth", R.string.appear_field_stroke_width,
+                            String.valueOf(shape.strokeWidth), textColor, secondaryColor);
+                    break;
+                case "polyline":
+                case "polygon":
+                    addShapeField(root, fields, "points", R.string.appear_field_points,
+                            shape.points, textColor, secondaryColor);
+                    addShapeField(root, fields, "stroke", R.string.appear_field_stroke,
+                            shape.stroke, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "strokeWidth", R.string.appear_field_stroke_width,
+                            String.valueOf(shape.strokeWidth), textColor, secondaryColor);
+                    break;
+                case "text":
+                    addShapeField(root, fields, "x", R.string.appear_field_x,
+                            String.valueOf(shape.x), textColor, secondaryColor);
+                    addShapeField(root, fields, "y", R.string.appear_field_y,
+                            String.valueOf(shape.y), textColor, secondaryColor);
+                    addShapeField(root, fields, "text", R.string.appear_field_text,
+                            shape.text, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "fontFamily", R.string.appear_field_font_family,
+                            shape.fontFamily, textColor, secondaryColor);
+                    addShapeField(root, fields, "fontSize", R.string.appear_field_font_size,
+                            String.valueOf(shape.fontSize), textColor, secondaryColor);
+                    addShapeField(root, fields, "fontStyle", R.string.appear_field_font_style,
+                            shape.fontStyle, textColor, secondaryColor);
+                    addShapeField(root, fields, "fontWeight", R.string.appear_field_font_weight,
+                            shape.fontWeight, textColor, secondaryColor);
+                    addShapeField(root, fields, "textAnchor", R.string.appear_field_text_anchor,
+                            shape.textAnchor, textColor, secondaryColor);
+                    break;
+                case "circ-anchor":
+                    addShapeField(root, fields, "x", R.string.appear_field_x,
+                            String.valueOf(shape.x), textColor, secondaryColor);
+                    addShapeField(root, fields, "y", R.string.appear_field_y,
+                            String.valueOf(shape.y), textColor, secondaryColor);
+                    addShapeField(root, fields, "facing", R.string.appear_field_facing,
+                            shape.facing, textColor, secondaryColor);
+                    break;
+                case "circ-port":
+                    addShapeField(root, fields, "x", R.string.appear_field_x,
+                            String.valueOf(shape.x), textColor, secondaryColor);
+                    addShapeField(root, fields, "y", R.string.appear_field_y,
+                            String.valueOf(shape.y), textColor, secondaryColor);
+                    addShapeField(root, fields, "dir", R.string.appear_field_dir,
+                            shape.dir, textColor, secondaryColor);
+                    addShapeField(root, fields, "pin", R.string.appear_field_pin,
+                            shape.pin, textColor, secondaryColor);
+                    break;
+                default:
+                    break;
+            }
+        }
+        final ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        final AlertDialog editor = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.appear_editor_edit_title, index + 1, shape.kind))
+                .setView(scroll)
+                .setPositiveButton(R.string.appear_editor_save, null)
+                .setNegativeButton(R.string.appear_editor_cancel, null)
+                .create();
+        editor.setOnShowListener(d -> editor.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    final CircuitAppearance.Shape edited = shape.copy();
+                    try {
+                        if (!edited.unknown) {
+                            switch (edited.kind) {
+                                case "rect":
+                                    edited.x = parseShapeInt(fields, "x", "X");
+                                    edited.y = parseShapeInt(fields, "y", "Y");
+                                    edited.width = parseShapeInt(fields, "width", "宽");
+                                    edited.height = parseShapeInt(fields, "height", "高");
+                                    edited.cornerRadius = parseShapeInt(fields,
+                                            "cornerRadius", "圆角");
+                                    edited.stroke = shapeField(fields, "stroke").trim();
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.strokeWidth = parseShapeInt(fields,
+                                            "strokeWidth", "线宽");
+                                    break;
+                                case "ellipse":
+                                    edited.cx = parseShapeInt(fields, "cx", "中心 X");
+                                    edited.cy = parseShapeInt(fields, "cy", "中心 Y");
+                                    edited.rx = parseShapeInt(fields, "rx", "半径 X");
+                                    edited.ry = parseShapeInt(fields, "ry", "半径 Y");
+                                    edited.stroke = shapeField(fields, "stroke").trim();
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.strokeWidth = parseShapeInt(fields,
+                                            "strokeWidth", "线宽");
+                                    break;
+                                case "line":
+                                    edited.x1 = parseShapeInt(fields, "x1", "X1");
+                                    edited.y1 = parseShapeInt(fields, "y1", "Y1");
+                                    edited.x2 = parseShapeInt(fields, "x2", "X2");
+                                    edited.y2 = parseShapeInt(fields, "y2", "Y2");
+                                    edited.stroke = shapeField(fields, "stroke").trim();
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.strokeWidth = parseShapeInt(fields,
+                                            "strokeWidth", "线宽");
+                                    break;
+                                case "polyline":
+                                case "polygon":
+                                    edited.points = shapeField(fields, "points").trim();
+                                    edited.stroke = shapeField(fields, "stroke").trim();
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.strokeWidth = parseShapeInt(fields,
+                                            "strokeWidth", "线宽");
+                                    break;
+                                case "text":
+                                    edited.x = parseShapeInt(fields, "x", "X");
+                                    edited.y = parseShapeInt(fields, "y", "Y");
+                                    edited.text = shapeField(fields, "text");
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.fontFamily = shapeField(fields,
+                                            "fontFamily").trim();
+                                    edited.fontSize = parseShapeInt(fields,
+                                            "fontSize", "字号");
+                                    edited.fontStyle = shapeField(fields,
+                                            "fontStyle").trim();
+                                    edited.fontWeight = shapeField(fields,
+                                            "fontWeight").trim();
+                                    edited.textAnchor = shapeField(fields,
+                                            "textAnchor").trim();
+                                    break;
+                                case "circ-anchor":
+                                    edited.x = parseShapeInt(fields, "x", "X");
+                                    edited.y = parseShapeInt(fields, "y", "Y");
+                                    edited.facing = shapeField(fields, "facing").trim();
+                                    break;
+                                case "circ-port":
+                                    edited.x = parseShapeInt(fields, "x", "X");
+                                    edited.y = parseShapeInt(fields, "y", "Y");
+                                    edited.dir = shapeField(fields, "dir").trim();
+                                    edited.pin = shapeField(fields, "pin").trim();
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        final String error = edited.validate();
+                        if (error != null) {
+                            Toast.makeText(CircDocumentActivity.this,
+                                    getString(R.string.appear_editor_invalid, error),
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (index >= 0 && index < draft.size()) {
+                            draft.set(index, edited);
+                        }
+                        editor.dismiss();
+                        showAppearanceDialog(true);
+                    } catch (RuntimeException error) {
+                        Toast.makeText(CircDocumentActivity.this,
+                                getString(R.string.appear_editor_invalid,
+                                        error.getMessage() == null ? "" : error.getMessage()),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        editor.show();
     }
 
     private void showStatisticsDialog() {
@@ -4492,5 +4924,287 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         handler.removeCallbacksAndMessages(null);
         io.shutdownNow();
         super.onDestroy();
+    }
+
+    /** Read-only Canvas preview of the draft custom appearance shapes. */
+    private static final class SymbolPreviewView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private List<CircuitAppearance.Shape> shapes = new ArrayList<>();
+        private String label = "";
+
+        SymbolPreviewView(android.content.Context context) {
+            super(context);
+            setBackgroundColor(Color.parseColor("#0F172A"));
+        }
+
+        void setData(List<CircuitAppearance.Shape> data, String symbolLabel) {
+            shapes = new ArrayList<>(data);
+            label = symbolLabel == null ? "" : symbolLabel;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            final float width = getWidth();
+            final float height = getHeight();
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1f);
+            paint.setColor(Color.parseColor("#334155"));
+            canvas.drawRect(1f, 1f, width - 1f, height - 1f, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.parseColor("#7DD3FC"));
+            paint.setTextSize(13f);
+            canvas.drawText(label, 10f, 18f, paint);
+            if (shapes.isEmpty()) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(Color.parseColor("#94A3B8"));
+                paint.setStrokeWidth(2f);
+                canvas.drawRoundRect(new RectF(width / 2f - 70f, height / 2f - 30f,
+                        width / 2f + 70f, height / 2f + 30f), 8f, 8f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(label, width / 2f, height / 2f + 5f, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
+                return;
+            }
+            float minX = Float.MAX_VALUE;
+            float minY = Float.MAX_VALUE;
+            float maxX = -Float.MAX_VALUE;
+            float maxY = -Float.MAX_VALUE;
+            for (final CircuitAppearance.Shape shape : shapes) {
+                final float[] bounds = shapeBounds(shape);
+                if (bounds == null) {
+                    continue;
+                }
+                minX = Math.min(minX, bounds[0]);
+                minY = Math.min(minY, bounds[1]);
+                maxX = Math.max(maxX, bounds[2]);
+                maxY = Math.max(maxY, bounds[3]);
+            }
+            if (minX > maxX || minY > maxY) {
+                minX = 0;
+                minY = 0;
+                maxX = 80;
+                maxY = 60;
+            }
+            final float padX = 24f;
+            final float padTop = 30f;
+            final float padBottom = 16f;
+            final float worldW = Math.max(1f, maxX - minX);
+            final float worldH = Math.max(1f, maxY - minY);
+            final float scale = Math.min((width - 2f * padX) / worldW,
+                    (height - padTop - padBottom) / worldH);
+            final float originX = padX - minX * scale
+                    + ((width - 2f * padX) - worldW * scale) / 2f;
+            final float originY = padTop - minY * scale
+                    + ((height - padTop - padBottom) - worldH * scale) / 2f;
+            for (final CircuitAppearance.Shape shape : shapes) {
+                drawShape(canvas, shape, originX, originY, scale);
+            }
+        }
+
+        private static float[] shapeBounds(CircuitAppearance.Shape shape) {
+            if (shape.unknown) {
+                return null;
+            }
+            switch (shape.kind) {
+                case "rect":
+                    return new float[] {shape.x, shape.y, shape.x + shape.width,
+                            shape.y + shape.height};
+                case "ellipse":
+                    return new float[] {shape.cx - shape.rx, shape.cy - shape.ry,
+                            shape.cx + shape.rx, shape.cy + shape.ry};
+                case "line":
+                    return new float[] {Math.min(shape.x1, shape.x2),
+                            Math.min(shape.y1, shape.y2),
+                            Math.max(shape.x1, shape.x2), Math.max(shape.y1, shape.y2)};
+                case "polyline":
+                case "polygon": {
+                    final String[] tokens = shape.points.trim().split("[ ,\n\r\t]+");
+                    if (tokens.length < 2) {
+                        return null;
+                    }
+                    float lx = Float.MAX_VALUE;
+                    float ly = Float.MAX_VALUE;
+                    float hx = -Float.MAX_VALUE;
+                    float hy = -Float.MAX_VALUE;
+                    try {
+                        for (int i = 0; i + 1 < tokens.length; i += 2) {
+                            final float px = Integer.parseInt(tokens[i]);
+                            final float py = Integer.parseInt(tokens[i + 1]);
+                            lx = Math.min(lx, px);
+                            ly = Math.min(ly, py);
+                            hx = Math.max(hx, px);
+                            hy = Math.max(hy, py);
+                        }
+                    } catch (NumberFormatException error) {
+                        return null;
+                    }
+                    return new float[] {lx, ly, hx, hy};
+                }
+                case "text":
+                    return new float[] {shape.x, shape.y - shape.fontSize,
+                            shape.x + Math.max(20, shape.text.length() * shape.fontSize * 0.6f),
+                            shape.y};
+                case "circ-anchor":
+                case "circ-port":
+                    return new float[] {shape.x - 4, shape.y - 4, shape.x + 4, shape.y + 4};
+                default:
+                    return null;
+            }
+        }
+
+        private void drawShape(Canvas canvas, CircuitAppearance.Shape shape,
+                float originX, float originY, float scale) {
+            if (shape.unknown) {
+                return;
+            }
+            switch (shape.kind) {
+                case "rect": {
+                    final RectF rect = new RectF(
+                            originX + shape.x * scale, originY + shape.y * scale,
+                            originX + (shape.x + shape.width) * scale,
+                            originY + (shape.y + shape.height) * scale);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(parseColor(shape.fill));
+                    if (shape.cornerRadius > 0) {
+                        canvas.drawRoundRect(rect, shape.cornerRadius * scale,
+                                shape.cornerRadius * scale, paint);
+                    } else {
+                        canvas.drawRect(rect, paint);
+                    }
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1f, shape.strokeWidth * scale));
+                    paint.setColor(parseColor(shape.stroke));
+                    if (shape.cornerRadius > 0) {
+                        canvas.drawRoundRect(rect, shape.cornerRadius * scale,
+                                shape.cornerRadius * scale, paint);
+                    } else {
+                        canvas.drawRect(rect, paint);
+                    }
+                    break;
+                }
+                case "ellipse": {
+                    final RectF rect = new RectF(
+                            originX + (shape.cx - shape.rx) * scale,
+                            originY + (shape.cy - shape.ry) * scale,
+                            originX + (shape.cx + shape.rx) * scale,
+                            originY + (shape.cy + shape.ry) * scale);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(parseColor(shape.fill));
+                    canvas.drawOval(rect, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1f, shape.strokeWidth * scale));
+                    paint.setColor(parseColor(shape.stroke));
+                    canvas.drawOval(rect, paint);
+                    break;
+                }
+                case "line":
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1f, shape.strokeWidth * scale));
+                    paint.setColor(parseColor(shape.stroke));
+                    canvas.drawLine(originX + shape.x1 * scale, originY + shape.y1 * scale,
+                            originX + shape.x2 * scale, originY + shape.y2 * scale, paint);
+                    break;
+                case "polyline":
+                case "polygon": {
+                    final String[] tokens = shape.points.trim().split("[ ,\n\r\t]+");
+                    final Path path = new Path();
+                    boolean started = false;
+                    try {
+                        for (int i = 0; i + 1 < tokens.length; i += 2) {
+                            final float px = originX + Integer.parseInt(tokens[i]) * scale;
+                            final float py = originY + Integer.parseInt(tokens[i + 1]) * scale;
+                            if (!started) {
+                                path.moveTo(px, py);
+                                started = true;
+                            } else {
+                                path.lineTo(px, py);
+                            }
+                        }
+                    } catch (NumberFormatException error) {
+                        break;
+                    }
+                    if (!started) {
+                        break;
+                    }
+                    if ("polygon".equals(shape.kind)) {
+                        path.close();
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(parseColor(shape.fill));
+                        canvas.drawPath(path, paint);
+                    }
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1f, shape.strokeWidth * scale));
+                    paint.setColor(parseColor(shape.stroke));
+                    canvas.drawPath(path, paint);
+                    break;
+                }
+                case "text":
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(parseColor(shape.fill));
+                    paint.setTextSize(Math.max(8f, shape.fontSize * scale));
+                    int style = Typeface.NORMAL;
+                    if ("italic".equals(shape.fontStyle)) {
+                        style |= Typeface.ITALIC;
+                    }
+                    if ("bold".equals(shape.fontWeight)) {
+                        style |= Typeface.BOLD;
+                    }
+                    paint.setTypeface(Typeface.create(shape.fontFamily, style));
+                    if ("middle".equals(shape.textAnchor)) {
+                        paint.setTextAlign(Paint.Align.CENTER);
+                    } else if ("end".equals(shape.textAnchor)) {
+                        paint.setTextAlign(Paint.Align.RIGHT);
+                    } else {
+                        paint.setTextAlign(Paint.Align.LEFT);
+                    }
+                    canvas.drawText(shape.text, originX + shape.x * scale,
+                            originY + shape.y * scale, paint);
+                    paint.setTextAlign(Paint.Align.LEFT);
+                    paint.setTypeface(Typeface.DEFAULT);
+                    break;
+                case "circ-anchor": {
+                    final float px = originX + shape.x * scale;
+                    final float py = originY + shape.y * scale;
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(1.5f);
+                    paint.setColor(Color.parseColor("#38BDF8"));
+                    canvas.drawCircle(px, py, 5f, paint);
+                    canvas.drawLine(px - 8f, py, px + 8f, py, paint);
+                    canvas.drawLine(px, py - 8f, px, py + 8f, paint);
+                    break;
+                }
+                case "circ-port": {
+                    final float px = originX + shape.x * scale;
+                    final float py = originY + shape.y * scale;
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor("out".equals(shape.dir)
+                            ? Color.parseColor("#F59E0B") : Color.parseColor("#22C55E"));
+                    canvas.drawCircle(px, py, 5f, paint);
+                    paint.setColor(Color.parseColor("#E2E8F0"));
+                    paint.setTextSize(10f);
+                    canvas.drawText("out".equals(shape.dir) ? "O" : "I", px - 3f, py + 3f, paint);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        private static int parseColor(String value) {
+            if (value == null || "none".equalsIgnoreCase(value)) {
+                return Color.TRANSPARENT;
+            }
+            try {
+                return Color.parseColor(value);
+            } catch (IllegalArgumentException error) {
+                return Color.BLACK;
+            }
+        }
     }
 }

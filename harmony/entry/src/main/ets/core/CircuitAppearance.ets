@@ -15,6 +15,8 @@ import type {
   CircPreservedElement,
   CircWire
 } from './CircProject';
+import { parseXml } from './CircXmlReader';
+import type { XmlElement, XmlOrderedChild } from './CircXmlReader';
 
 export const APPEARANCE_ATTR: string = 'appearance';
 export const APPEARANCE_LABEL_ATTR: string = 'appearance-label';
@@ -322,7 +324,8 @@ export function resetAppearance(circuit: CircCircuit): CircCircuit {
   attributes = removeAttribute(attributes, APPEARANCE_ATTR);
   attributes = removeAttribute(attributes, APPEARANCE_LABEL_ATTR);
   attributes = removeAttribute(attributes, APPEARANCE_PINS_ATTR);
-  return cloneCircuit(circuit, attributes);
+  const cleared: CircCircuit = cloneCircuit(circuit, attributes);
+  return withAppearRaw(cleared, null);
 }
 
 export function previewAppearanceLines(circuit: CircCircuit): string[] {
@@ -354,4 +357,754 @@ export function previewAppearanceLines(circuit: CircCircuit): string[] {
     lines.push(side.toUpperCase() + ' [' + pin.index + '] ' + effectivePinLabel(pin));
   }
   return lines;
+}
+
+/* ------------------------------------------------------------------ */
+/* Custom graphical symbol appearance (<appear> shapes)                */
+/* ------------------------------------------------------------------ */
+
+export const SHAPE_KINDS: string[] = [
+  'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'circ-anchor', 'circ-port'
+];
+export const SHAPE_UNKNOWN: string = 'unknown';
+const MAX_COORD: number = 100000;
+
+export interface AppearanceShape {
+  kind: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cornerRadius: number;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  points: string;
+  text: string;
+  stroke: string;
+  fill: string;
+  strokeWidth: number;
+  fontFamily: string;
+  fontSize: number;
+  fontStyle: string;
+  fontWeight: string;
+  textAnchor: string;
+  facing: string;
+  dir: string;
+  pin: string;
+  extraAttributes: CircExtraAttribute[];
+  unknown: boolean;
+  unknownTag: string;
+  unknownRaw: string;
+}
+
+export interface AppearanceShapesState {
+  shapes: AppearanceShape[];
+  hasAppear: boolean;
+  unsupportedCount: number;
+}
+
+export function defaultAppearanceShape(kind: string): AppearanceShape {
+  const shape: AppearanceShape = {
+    kind: kind,
+    x: 0,
+    y: 0,
+    width: 80,
+    height: 60,
+    cornerRadius: -1,
+    cx: 40,
+    cy: 30,
+    rx: 40,
+    ry: 30,
+    x1: 0,
+    y1: 0,
+    x2: 80,
+    y2: 0,
+    points: '0,0 40,30 80,0',
+    text: 'Label',
+    stroke: '#000000',
+    fill: '#ffffff',
+    strokeWidth: 1,
+    fontFamily: 'SansSerif',
+    fontSize: 12,
+    fontStyle: 'plain',
+    fontWeight: 'plain',
+    textAnchor: 'start',
+    facing: 'east',
+    dir: 'in',
+    pin: '0,0',
+    extraAttributes: [],
+    unknown: false,
+    unknownTag: '',
+    unknownRaw: ''
+  };
+  if (kind === 'polygon') {
+    shape.points = '0,0 80,0 40,60';
+  } else if (kind === 'line') {
+    shape.fill = 'none';
+  } else if (kind === 'polyline') {
+    shape.fill = 'none';
+  } else if (kind === 'text') {
+    shape.x = 10;
+    shape.y = 30;
+  } else if (kind === 'circ-anchor') {
+    shape.x = 40;
+    shape.y = 30;
+  }
+  return shape;
+}
+
+export function copyAppearanceShape(shape: AppearanceShape): AppearanceShape {
+  const extra: CircExtraAttribute[] = [];
+  for (let i: number = 0; i < shape.extraAttributes.length; i++) {
+    extra.push({ name: shape.extraAttributes[i].name, value: shape.extraAttributes[i].value });
+  }
+  const out: AppearanceShape = {
+    kind: shape.kind,
+    x: shape.x,
+    y: shape.y,
+    width: shape.width,
+    height: shape.height,
+    cornerRadius: shape.cornerRadius,
+    cx: shape.cx,
+    cy: shape.cy,
+    rx: shape.rx,
+    ry: shape.ry,
+    x1: shape.x1,
+    y1: shape.y1,
+    x2: shape.x2,
+    y2: shape.y2,
+    points: shape.points,
+    text: shape.text,
+    stroke: shape.stroke,
+    fill: shape.fill,
+    strokeWidth: shape.strokeWidth,
+    fontFamily: shape.fontFamily,
+    fontSize: shape.fontSize,
+    fontStyle: shape.fontStyle,
+    fontWeight: shape.fontWeight,
+    textAnchor: shape.textAnchor,
+    facing: shape.facing,
+    dir: shape.dir,
+    pin: shape.pin,
+    extraAttributes: extra,
+    unknown: shape.unknown,
+    unknownTag: shape.unknownTag,
+    unknownRaw: shape.unknownRaw
+  };
+  return out;
+}
+
+export function copyAppearanceShapes(shapes: AppearanceShape[]): AppearanceShape[] {
+  const out: AppearanceShape[] = [];
+  for (let i: number = 0; i < shapes.length; i++) {
+    out.push(copyAppearanceShape(shapes[i]));
+  }
+  return out;
+}
+
+export function appearanceShapeSummary(shape: AppearanceShape): string {
+  if (shape.unknown) {
+    return '保留原始节点 <' + shape.unknownTag + '>';
+  }
+  if (shape.kind === 'rect') {
+    return '矩形 (' + shape.x + ',' + shape.y + ') ' + shape.width + '×' + shape.height;
+  }
+  if (shape.kind === 'ellipse') {
+    return '椭圆 c(' + shape.cx + ',' + shape.cy + ') r(' + shape.rx + ',' + shape.ry + ')';
+  }
+  if (shape.kind === 'line') {
+    return '直线 (' + shape.x1 + ',' + shape.y1 + ')-(' + shape.x2 + ',' + shape.y2 + ')';
+  }
+  if (shape.kind === 'polyline') {
+    return '折线 ' + shape.points;
+  }
+  if (shape.kind === 'polygon') {
+    return '多边形 ' + shape.points;
+  }
+  if (shape.kind === 'text') {
+    return '文本 "' + shape.text + '" (' + shape.x + ',' + shape.y + ')';
+  }
+  if (shape.kind === 'circ-anchor') {
+    return '锚点 (' + shape.x + ',' + shape.y + ') ' + shape.facing;
+  }
+  if (shape.kind === 'circ-port') {
+    return '端口 (' + shape.x + ',' + shape.y + ') ' + shape.dir + ' pin=' + shape.pin;
+  }
+  return shape.kind;
+}
+
+function outOfRange(value: number): boolean {
+  return !Number.isSafeInteger(value) || value < -MAX_COORD || value > MAX_COORD;
+}
+
+function validateColor(value: string, label: string): string {
+  if (value === 'none') {
+    return '';
+  }
+  if (!/^#[0-9a-fA-F]{6}$/.test(value)) {
+    return label + '格式应为 #RRGGBB 或 none';
+  }
+  return '';
+}
+
+function validateStroke(shape: AppearanceShape): string {
+  const colorError: string = validateColor(shape.stroke, '描边色');
+  if (colorError.length > 0) {
+    return colorError;
+  }
+  if (!Number.isSafeInteger(shape.strokeWidth) || shape.strokeWidth < 0 ||
+    shape.strokeWidth > 1000) {
+    return '线宽必须在 0..1000 之间';
+  }
+  return '';
+}
+
+function validatePoints(raw: string, minPoints: number): string {
+  const trimmed: string = raw.trim();
+  if (trimmed.length === 0) {
+    return '顶点列表不能为空';
+  }
+  const tokens: string[] = trimmed.split(/[ ,\n\r\t]+/);
+  if (tokens.length % 2 !== 0) {
+    return '顶点坐标必须成对出现 x,y';
+  }
+  if (tokens.length / 2 < minPoints) {
+    return '至少需要 ' + minPoints + ' 个顶点';
+  }
+  for (let i: number = 0; i < tokens.length; i++) {
+    if (!/^-?\d+$/.test(tokens[i])) {
+      return '顶点坐标必须为整数：' + tokens[i];
+    }
+    const value: number = Number(tokens[i]);
+    if (outOfRange(value)) {
+      return '顶点坐标超出范围';
+    }
+  }
+  return '';
+}
+
+/** Returns an empty string when the shape is valid, otherwise an error message. */
+export function validateAppearanceShape(shape: AppearanceShape): string {
+  if (shape.unknown) {
+    return shape.unknownRaw.length > 0 ? '' : '不支持的图形节点缺少原始 XML';
+  }
+  if (shape.kind === 'rect') {
+    if (!Number.isSafeInteger(shape.width) || !Number.isSafeInteger(shape.height) ||
+      shape.width <= 0 || shape.height <= 0 || shape.width > MAX_COORD ||
+      shape.height > MAX_COORD) {
+      return '宽高必须在 1..' + MAX_COORD + ' 之间';
+    }
+    if (!Number.isSafeInteger(shape.cornerRadius) || shape.cornerRadius < -1 ||
+      shape.cornerRadius > MAX_COORD) {
+      return '圆角半径必须在 0..' + MAX_COORD + ' 之间（-1 表示无圆角）';
+    }
+    if (outOfRange(shape.x) || outOfRange(shape.y)) {
+      return '坐标超出范围';
+    }
+    const strokeError: string = validateStroke(shape);
+    if (strokeError.length > 0) {
+      return strokeError;
+    }
+    return validateColor(shape.fill, '填充色');
+  }
+  if (shape.kind === 'ellipse') {
+    if (!Number.isSafeInteger(shape.rx) || !Number.isSafeInteger(shape.ry) ||
+      shape.rx <= 0 || shape.ry <= 0 || shape.rx > MAX_COORD || shape.ry > MAX_COORD) {
+      return '椭圆半径必须为正数';
+    }
+    if (outOfRange(shape.cx) || outOfRange(shape.cy)) {
+      return '坐标超出范围';
+    }
+    const strokeError: string = validateStroke(shape);
+    if (strokeError.length > 0) {
+      return strokeError;
+    }
+    return validateColor(shape.fill, '填充色');
+  }
+  if (shape.kind === 'line') {
+    if (outOfRange(shape.x1) || outOfRange(shape.y1) || outOfRange(shape.x2) ||
+      outOfRange(shape.y2)) {
+      return '坐标超出范围';
+    }
+    return validateStroke(shape);
+  }
+  if (shape.kind === 'polyline' || shape.kind === 'polygon') {
+    const pointError: string = validatePoints(shape.points,
+      shape.kind === 'polygon' ? 3 : 2);
+    if (pointError.length > 0) {
+      return pointError;
+    }
+    const strokeError: string = validateStroke(shape);
+    if (strokeError.length > 0) {
+      return strokeError;
+    }
+    return validateColor(shape.fill, '填充色');
+  }
+  if (shape.kind === 'text') {
+    if (outOfRange(shape.x) || outOfRange(shape.y)) {
+      return '坐标超出范围';
+    }
+    if (shape.text.length > 200) {
+      return '文本长度不能超过 200';
+    }
+    if (!Number.isSafeInteger(shape.fontSize) || shape.fontSize < 1 || shape.fontSize > 500) {
+      return '字号必须在 1..500 之间';
+    }
+    if (shape.fontFamily.trim().length === 0 || shape.fontFamily.length > 64) {
+      return '字体名不能为空且不超过 64 字符';
+    }
+    if (shape.fontStyle !== 'plain' && shape.fontStyle !== 'italic') {
+      return '字形只能是 plain 或 italic';
+    }
+    if (shape.fontWeight !== 'plain' && shape.fontWeight !== 'bold') {
+      return '粗细只能是 plain 或 bold';
+    }
+    if (shape.textAnchor !== 'start' && shape.textAnchor !== 'middle' &&
+      shape.textAnchor !== 'end') {
+      return '对齐只能是 start/middle/end';
+    }
+    return validateColor(shape.fill, '填充色');
+  }
+  if (shape.kind === 'circ-anchor') {
+    if (outOfRange(shape.x) || outOfRange(shape.y)) {
+      return '坐标超出范围';
+    }
+    if (shape.facing !== 'east' && shape.facing !== 'south' && shape.facing !== 'west' &&
+      shape.facing !== 'north') {
+      return '朝向只能是 east/south/west/north';
+    }
+    return '';
+  }
+  if (shape.kind === 'circ-port') {
+    if (outOfRange(shape.x) || outOfRange(shape.y)) {
+      return '坐标超出范围';
+    }
+    if (shape.dir !== 'in' && shape.dir !== 'out') {
+      return '端口方向只能是 in 或 out';
+    }
+    if (!/^-?\d+,-?\d+$/.test(shape.pin)) {
+      return '引脚坐标格式应为 x,y';
+    }
+    return '';
+  }
+  return '未知图形类型：' + shape.kind;
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;').replace(/\r/g, '&#13;')
+    .replace(/\n/g, '&#10;').replace(/\t/g, '&#9;');
+}
+
+function escapeText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function attributeText(attrs: CircExtraAttribute[]): string {
+  let out: string = '';
+  for (let i: number = 0; i < attrs.length; i++) {
+    out += ' ' + attrs[i].name + '="' + escapeAttr(attrs[i].value) + '"';
+  }
+  return out;
+}
+
+function serializeShape(shape: AppearanceShape): string {
+  if (shape.unknown) {
+    return shape.unknownRaw;
+  }
+  const attrs: CircExtraAttribute[] = [];
+  const put = (name: string, value: string): void => {
+    for (let i: number = 0; i < attrs.length; i++) {
+      if (attrs[i].name === name) {
+        return;
+      }
+    }
+    attrs.push({ name: name, value: value });
+  };
+  if (shape.kind === 'rect') {
+    put('x', String(shape.x));
+    put('y', String(shape.y));
+    put('width', String(shape.width));
+    put('height', String(shape.height));
+    if (shape.cornerRadius >= 0) {
+      put('rx', String(shape.cornerRadius));
+    }
+    put('stroke', shape.stroke);
+    put('fill', shape.fill);
+    if (shape.strokeWidth !== 1) {
+      put('stroke-width', String(shape.strokeWidth));
+    }
+  } else if (shape.kind === 'ellipse') {
+    put('cx', String(shape.cx));
+    put('cy', String(shape.cy));
+    put('rx', String(shape.rx));
+    put('ry', String(shape.ry));
+    put('stroke', shape.stroke);
+    put('fill', shape.fill);
+    if (shape.strokeWidth !== 1) {
+      put('stroke-width', String(shape.strokeWidth));
+    }
+  } else if (shape.kind === 'line') {
+    put('x1', String(shape.x1));
+    put('y1', String(shape.y1));
+    put('x2', String(shape.x2));
+    put('y2', String(shape.y2));
+    put('stroke', shape.stroke);
+    put('fill', shape.fill);
+    if (shape.strokeWidth !== 1) {
+      put('stroke-width', String(shape.strokeWidth));
+    }
+  } else if (shape.kind === 'polyline' || shape.kind === 'polygon') {
+    put('points', shape.points);
+    put('stroke', shape.stroke);
+    put('fill', shape.fill);
+    if (shape.strokeWidth !== 1) {
+      put('stroke-width', String(shape.strokeWidth));
+    }
+  } else if (shape.kind === 'text') {
+    put('x', String(shape.x));
+    put('y', String(shape.y));
+    put('fill', shape.fill);
+    put('font-family', shape.fontFamily);
+    put('font-size', String(shape.fontSize));
+    put('font-style', shape.fontStyle);
+    put('font-weight', shape.fontWeight);
+    put('text-anchor', shape.textAnchor);
+  } else if (shape.kind === 'circ-anchor') {
+    put('x', String(shape.x));
+    put('y', String(shape.y));
+    put('facing', shape.facing);
+  } else if (shape.kind === 'circ-port') {
+    put('x', String(shape.x));
+    put('y', String(shape.y));
+    put('dir', shape.dir);
+    put('pin', shape.pin);
+  } else {
+    throw new Error('不支持的图形类型：' + shape.kind);
+  }
+  for (let i: number = 0; i < shape.extraAttributes.length; i++) {
+    put(shape.extraAttributes[i].name, shape.extraAttributes[i].value);
+  }
+  if (shape.kind === 'text') {
+    return '<text' + attributeText(attrs) + '>' + escapeText(shape.text) + '</text>';
+  }
+  return '<' + shape.kind + attributeText(attrs) + '/>';
+}
+
+function findAppearRaw(circuit: CircCircuit): string {
+  const preserved: CircPreservedElement[] = circuit.preservedElements ?? [];
+  for (let i: number = 0; i < preserved.length; i++) {
+    if (preserved[i].name === 'appear') {
+      return preserved[i].raw;
+    }
+  }
+  return '';
+}
+
+function unknownShapeFromRaw(tag: string, raw: string): AppearanceShape {
+  const shape: AppearanceShape = defaultAppearanceShape(SHAPE_UNKNOWN);
+  shape.unknown = true;
+  shape.unknownTag = tag;
+  shape.unknownRaw = raw;
+  return shape;
+}
+
+function parseIntAttr(attrs: Record<string, string>, key: string, fallback: number,
+  required: boolean, consumed: Set<string>): number {
+  const raw: string | undefined = attrs[key];
+  if (raw === undefined) {
+    if (required) {
+      throw new Error('missing ' + key);
+    }
+    return fallback;
+  }
+  consumed.add(key);
+  const trimmed: string = raw.trim();
+  if (trimmed.length === 0) {
+    if (required) {
+      throw new Error('empty ' + key);
+    }
+    return fallback;
+  }
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new Error('invalid integer ' + key);
+  }
+  return Number(trimmed);
+}
+
+function readColorAttr(attrs: Record<string, string>, key: string, fallback: string,
+  consumed: Set<string>): string {
+  const raw: string | undefined = attrs[key];
+  if (raw === undefined) {
+    return fallback;
+  }
+  consumed.add(key);
+  const trimmed: string = raw.trim();
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+  return trimmed.toLowerCase() === 'none' ? 'none' : trimmed;
+}
+
+function readStringAttr(attrs: Record<string, string>, key: string, fallback: string,
+  consumed: Set<string>): string {
+  const raw: string | undefined = attrs[key];
+  if (raw === undefined) {
+    return fallback;
+  }
+  consumed.add(key);
+  return raw.length === 0 ? fallback : raw;
+}
+
+function parseShapeElement(element: XmlElement): AppearanceShape {
+  const tag: string = element.name;
+  const attrs: Record<string, string> = element.attributes;
+  const consumed: Set<string> = new Set<string>();
+  let shape: AppearanceShape;
+  if (tag === 'rect') {
+    shape = defaultAppearanceShape('rect');
+    shape.x = parseIntAttr(attrs, 'x', 0, true, consumed);
+    shape.y = parseIntAttr(attrs, 'y', 0, true, consumed);
+    shape.width = parseIntAttr(attrs, 'width', 60, true, consumed);
+    shape.height = parseIntAttr(attrs, 'height', 40, true, consumed);
+    shape.cornerRadius = parseIntAttr(attrs, 'rx', -1, false, consumed);
+    shape.stroke = readColorAttr(attrs, 'stroke', 'none', consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    shape.strokeWidth = parseIntAttr(attrs, 'stroke-width', 1, false, consumed);
+  } else if (tag === 'ellipse') {
+    shape = defaultAppearanceShape('ellipse');
+    shape.cx = parseIntAttr(attrs, 'cx', 0, true, consumed);
+    shape.cy = parseIntAttr(attrs, 'cy', 0, true, consumed);
+    shape.rx = parseIntAttr(attrs, 'rx', 30, true, consumed);
+    shape.ry = parseIntAttr(attrs, 'ry', 20, true, consumed);
+    shape.stroke = readColorAttr(attrs, 'stroke', 'none', consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    shape.strokeWidth = parseIntAttr(attrs, 'stroke-width', 1, false, consumed);
+  } else if (tag === 'line') {
+    shape = defaultAppearanceShape('line');
+    shape.x1 = parseIntAttr(attrs, 'x1', 0, true, consumed);
+    shape.y1 = parseIntAttr(attrs, 'y1', 0, true, consumed);
+    shape.x2 = parseIntAttr(attrs, 'x2', 0, true, consumed);
+    shape.y2 = parseIntAttr(attrs, 'y2', 0, true, consumed);
+    shape.stroke = readColorAttr(attrs, 'stroke', 'none', consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    shape.strokeWidth = parseIntAttr(attrs, 'stroke-width', 1, false, consumed);
+  } else if (tag === 'polyline' || tag === 'polygon') {
+    shape = defaultAppearanceShape(tag);
+    const points: string | undefined = attrs['points'];
+    if (points === undefined) {
+      throw new Error('missing points');
+    }
+    consumed.add('points');
+    shape.points = points;
+    shape.stroke = readColorAttr(attrs, 'stroke', 'none', consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    shape.strokeWidth = parseIntAttr(attrs, 'stroke-width', 1, false, consumed);
+  } else if (tag === 'text') {
+    shape = defaultAppearanceShape('text');
+    shape.x = parseIntAttr(attrs, 'x', 0, true, consumed);
+    shape.y = parseIntAttr(attrs, 'y', 0, true, consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    consumed.add('stroke');
+    consumed.add('stroke-width');
+    consumed.add('stroke-opacity');
+    consumed.add('fill-opacity');
+    shape.fontFamily = readStringAttr(attrs, 'font-family', 'SansSerif', consumed);
+    shape.fontSize = parseIntAttr(attrs, 'font-size', 12, false, consumed);
+    shape.fontStyle = readStringAttr(attrs, 'font-style', 'plain', consumed);
+    shape.fontWeight = readStringAttr(attrs, 'font-weight', 'plain', consumed);
+    shape.textAnchor = readStringAttr(attrs, 'text-anchor', 'start', consumed);
+    shape.text = element.text;
+  } else if (tag === 'circ-anchor' || tag === 'circ-origin') {
+    shape = defaultAppearanceShape('circ-anchor');
+    if (attrs['width'] !== undefined && attrs['height'] !== undefined) {
+      const px: number = parseIntAttr(attrs, 'x', 0, true, consumed);
+      const py: number = parseIntAttr(attrs, 'y', 0, true, consumed);
+      const w: number = parseIntAttr(attrs, 'width', 0, true, consumed);
+      const h: number = parseIntAttr(attrs, 'height', 0, true, consumed);
+      shape.x = Math.round(px + w / 2);
+      shape.y = Math.round(py + h / 2);
+    } else {
+      consumed.add('width');
+      consumed.add('height');
+      shape.x = parseIntAttr(attrs, 'x', 0, true, consumed);
+      shape.y = parseIntAttr(attrs, 'y', 0, true, consumed);
+    }
+    shape.facing = readStringAttr(attrs, 'facing', 'east', consumed);
+  } else if (tag === 'circ-port') {
+    shape = defaultAppearanceShape('circ-port');
+    if (attrs['width'] !== undefined && attrs['height'] !== undefined) {
+      const px: number = parseIntAttr(attrs, 'x', 0, true, consumed);
+      const py: number = parseIntAttr(attrs, 'y', 0, true, consumed);
+      const w: number = parseIntAttr(attrs, 'width', 0, true, consumed);
+      const h: number = parseIntAttr(attrs, 'height', 0, true, consumed);
+      shape.x = Math.round(px + w / 2);
+      shape.y = Math.round(py + h / 2);
+    } else {
+      consumed.add('width');
+      consumed.add('height');
+      shape.x = parseIntAttr(attrs, 'x', 0, true, consumed);
+      shape.y = parseIntAttr(attrs, 'y', 0, true, consumed);
+    }
+    shape.dir = readStringAttr(attrs, 'dir', 'in', consumed);
+    const pin: string | undefined = attrs['pin'];
+    if (pin === undefined) {
+      throw new Error('missing pin');
+    }
+    consumed.add('pin');
+    shape.pin = pin;
+  } else {
+    return unknownShapeFromRaw(tag, element.raw);
+  }
+  const keys: string[] = Object.keys(attrs);
+  for (let i: number = 0; i < keys.length; i++) {
+    if (!consumed.has(keys[i])) {
+      shape.extraAttributes.push({ name: keys[i], value: attrs[keys[i]] });
+    }
+  }
+  if (validateAppearanceShape(shape).length > 0) {
+    return unknownShapeFromRaw(tag, element.raw);
+  }
+  return shape;
+}
+
+export function readAppearanceShapes(circuit: CircCircuit): AppearanceShapesState {
+  const raw: string = findAppearRaw(circuit);
+  if (raw.length === 0) {
+    return { shapes: [], hasAppear: false, unsupportedCount: 0 };
+  }
+  const shapes: AppearanceShape[] = [];
+  let unsupported: number = 0;
+  try {
+    const root: XmlElement = parseXml(raw);
+    for (let i: number = 0; i < root.orderedChildren.length; i++) {
+      const entry: XmlOrderedChild = root.orderedChildren[i];
+      const child: XmlElement | null = entry.element;
+      if (child === null) {
+        const saved: CircPreservedElement | null = entry.preserved;
+        if (saved !== null && saved.raw.trim().length > 0) {
+          shapes.push(unknownShapeFromRaw(saved.name, saved.raw));
+          unsupported++;
+        }
+        continue;
+      }
+      const parsed: AppearanceShape = parseShapeElement(child);
+      if (parsed.unknown) {
+        unsupported++;
+      }
+      shapes.push(parsed);
+    }
+  } catch (err) {
+    return { shapes: [unknownShapeFromRaw('appear', raw)], hasAppear: true, unsupportedCount: 1 };
+  }
+  return { shapes: shapes, hasAppear: true, unsupportedCount: unsupported };
+}
+
+export function withAppearanceShapes(circuit: CircCircuit, shapes: AppearanceShape[]): CircCircuit {
+  const oldRaw: string = findAppearRaw(circuit);
+  let appearAttrs: Record<string, string> = {};
+  if (oldRaw.length > 0) {
+    try {
+      const root: XmlElement = parseXml(oldRaw);
+      appearAttrs = root.attributes;
+    } catch (err) {
+      appearAttrs = {};
+    }
+  }
+  let newRaw: string = '';
+  if (shapes.length > 0) {
+    const attrList: CircExtraAttribute[] = [];
+    const attrKeys: string[] = Object.keys(appearAttrs);
+    for (let i: number = 0; i < attrKeys.length; i++) {
+      attrList.push({ name: attrKeys[i], value: appearAttrs[attrKeys[i]] });
+    }
+    let body: string = '';
+    for (let i: number = 0; i < shapes.length; i++) {
+      const error: string = validateAppearanceShape(shapes[i]);
+      if (error.length > 0) {
+        throw new Error('图形 #' + (i + 1) + '：' + error);
+      }
+      body += serializeShape(shapes[i]);
+    }
+    newRaw = '<appear' + attributeText(attrList) + '>' + body + '</appear>';
+  }
+  return withAppearRaw(circuit, newRaw.length > 0 ? newRaw : null);
+}
+
+function withAppearRaw(circuit: CircCircuit, newRaw: string | null): CircCircuit {
+  const oldPreserved: CircPreservedElement[] = circuit.preservedElements ?? [];
+  let replacement: CircPreservedElement | null = null;
+  if (newRaw !== null) {
+    replacement = { name: 'appear', raw: newRaw };
+  }
+  const preservedOut: CircPreservedElement[] = [];
+  let preservedReplaced: boolean = false;
+  for (let i: number = 0; i < oldPreserved.length; i++) {
+    if (oldPreserved[i].name === 'appear') {
+      if (!preservedReplaced && replacement !== null) {
+        preservedOut.push(replacement);
+        preservedReplaced = true;
+      }
+      continue;
+    }
+    preservedOut.push({ name: oldPreserved[i].name, raw: oldPreserved[i].raw });
+  }
+  if (replacement !== null && !preservedReplaced) {
+    preservedOut.unshift(replacement);
+  }
+  let partsOut: CircCircuitPart[] | undefined = undefined;
+  if (circuit.parts !== undefined) {
+    partsOut = [];
+    let partReplaced: boolean = false;
+    for (let i: number = 0; i < circuit.parts.length; i++) {
+      const part: CircCircuitPart = circuit.parts[i];
+      if (part.kind === 'preserved' && part.preserved !== undefined &&
+        part.preserved.name === 'appear') {
+        if (!partReplaced && replacement !== null) {
+          const copy: CircCircuitPart = {
+            kind: 'preserved', index: part.index, key: part.key, preserved: replacement
+          };
+          partsOut.push(copy);
+          partReplaced = true;
+        }
+        continue;
+      }
+      const copy: CircCircuitPart = { kind: part.kind, index: part.index, key: part.key };
+      if (part.preserved !== undefined) {
+        copy.preserved = { name: part.preserved.name, raw: part.preserved.raw };
+      }
+      partsOut.push(copy);
+    }
+    if (replacement !== null && !partReplaced) {
+      let insertAt: number = partsOut.length;
+      for (let i: number = 0; i < partsOut.length; i++) {
+        if (partsOut[i].kind === 'component' || partsOut[i].kind === 'wire') {
+          insertAt = i;
+          break;
+        }
+      }
+      partsOut.splice(insertAt, 0, {
+        kind: 'preserved', index: -1, key: '', preserved: replacement
+      });
+    }
+  }
+  const attributes: Record<string, string> = cloneAttributes(circuit.attributes);
+  const out: CircCircuit = {
+    name: circuit.name,
+    attributes: attributes,
+    components: circuit.components.slice(),
+    wires: circuit.wires.slice(),
+    preservedElements: preservedOut,
+    extraAttributes: cloneExtraAttributes(circuit.extraAttributes)
+  };
+  if (partsOut !== undefined) {
+    out.parts = partsOut;
+  }
+  return out;
 }

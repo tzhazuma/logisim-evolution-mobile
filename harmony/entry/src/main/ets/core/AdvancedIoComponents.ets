@@ -918,7 +918,10 @@ function readTriggerAttr(attributes: Record<string, string>, component: string):
 }
 
 function readSelectLocAttr(attributes: Record<string, string>, component: string): string {
-  const raw: string | undefined = attrString(attributes, 'selloc');
+  let raw: string | undefined = attrString(attributes, 'selectloc');
+  if (raw === undefined) {
+    raw = attrString(attributes, 'selloc');
+  }
   if (raw === undefined) {
     return 'bl';
   }

@@ -1168,7 +1168,6 @@ export class SocMemoryState extends SocState {
   private readonly startAddress: number;
   private readonly sizeInBytes: number;
   private readonly words: Map<number, number> = new Map<number, number>();
-  private randomState: number = 0x6D2B79F5;
 
   constructor(id: string, startAddress: number, sizeInBytes: number) {
     super('Memory simulator', id);
@@ -1199,21 +1198,9 @@ export class SocMemoryState extends SocState {
     return ((address >>> 2) << 2) >>> 0;
   }
 
-  private nextRandom(): number {
-    let x: number = this.randomState >>> 0;
-    x = (x ^ (x << 13)) >>> 0;
-    x = (x ^ (x >>> 17)) >>> 0;
-    x = (x ^ (x << 5)) >>> 0;
-    this.randomState = x === 0 ? 0x6D2B79F5 : x;
-    return x >>> 0;
-  }
-
   private getStoredWord(aligned: number): number {
     const stored: number | undefined = this.words.get(aligned);
-    if (stored === undefined) {
-      return this.nextRandom();
-    }
-    return stored >>> 0;
+    return stored === undefined ? 0 : (stored >>> 0);
   }
 
   private setStoredWord(aligned: number, value: number): void {

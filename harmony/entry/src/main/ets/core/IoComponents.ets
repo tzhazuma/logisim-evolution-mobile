@@ -863,7 +863,10 @@ function readTrigger(attributes: Record<string, string>, component: string): str
 }
 
 function readSelectLoc(attributes: Record<string, string>, component: string): string {
-  const raw: string | undefined = attrString(attributes, 'selloc');
+  let raw: string | undefined = attrString(attributes, 'selectloc');
+  if (raw === undefined) {
+    raw = attrString(attributes, 'selloc');
+  }
   if (raw === undefined) {
     return 'bl';
   }
@@ -2356,13 +2359,16 @@ function makeSevenSegment(id: string, attributes: Record<string, string>): IoDef
   const active: boolean = readBool(attributes, 'active', true, component);
   const hasDp: boolean = readBool(attributes, 'decimalPoint', true, component);
   let inputMode: string = 'separate';
-  const inputRaw: string | undefined = attrString(attributes, 'inputmode');
+  let inputRaw: string | undefined = attrString(attributes, 'input');
+  if (inputRaw === undefined) {
+    inputRaw = attrString(attributes, 'inputmode');
+  }
   if (inputRaw !== undefined) {
     const value: string = inputRaw.trim().toLowerCase();
     if (value === 'separate' || value === 'bus') {
       inputMode = value;
     } else {
-      throw new Error(component + ': invalid inputmode "' + inputRaw + '"');
+      throw new Error(component + ': invalid input "' + inputRaw + '"');
     }
   }
   const busSide: string = readBusSide(attributes, component);

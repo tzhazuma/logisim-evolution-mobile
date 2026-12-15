@@ -214,6 +214,116 @@ class ExactlyOneEvaluator implements Evaluator {
   }
 }
 
+function zeroValue(width: number): Value {
+  const bits: boolean[] = new Array<boolean>(width);
+  for (let i: number = 0; i < width; i++) {
+    bits[i] = false;
+  }
+  return Value.known(width, bits);
+}
+
+class PlainMuxEvaluator implements Evaluator {
+  private readonly width: number;
+  private readonly inputCount: number;
+
+  constructor(width: number, inputCount: number) {
+    this.width = width;
+    this.inputCount = inputCount;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const out: Value[] = new Array<Value>(1);
+    const selector: Value = inputs[this.inputCount];
+    for (let i: number = 0; i < selector.width(); i++) {
+      if (selector.get(i).equals(Value.ERROR)) {
+        out[0] = Value.error(this.width);
+        return out;
+      }
+    }
+    const selected: number = selectorIndex(selector);
+    if (selected < 0 || selected >= this.inputCount) {
+      out[0] = Value.unknown(this.width);
+      return out;
+    }
+    out[0] = inputs[selected];
+    return out;
+  }
+}
+
+class PlainDemuxEvaluator implements Evaluator {
+  private readonly width: number;
+  private readonly outputCount: number;
+  private readonly tristate: boolean;
+
+  constructor(width: number, outputCount: number, tristate: boolean) {
+    this.width = width;
+    this.outputCount = outputCount;
+    this.tristate = tristate;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const out: Value[] = new Array<Value>(this.outputCount);
+    const base: Value = this.tristate ? Value.unknown(this.width) : zeroValue(this.width);
+    const selector: Value = inputs[1];
+    let error: boolean = false;
+    for (let i: number = 0; i < selector.width(); i++) {
+      if (selector.get(i).equals(Value.ERROR)) {
+        error = true;
+      }
+    }
+    let selected: number = -1;
+    let fill: Value = base;
+    if (error) {
+      fill = Value.error(this.width);
+    } else {
+      selected = selectorIndex(selector);
+      if (selected < 0) {
+        fill = Value.unknown(this.width);
+      }
+    }
+    for (let i: number = 0; i < this.outputCount; i++) {
+      out[i] = i === selected ? inputs[0] : fill;
+    }
+    return out;
+  }
+}
+
+class PlainDecoderEvaluator implements Evaluator {
+  private readonly outputCount: number;
+  private readonly tristate: boolean;
+
+  constructor(outputCount: number, tristate: boolean) {
+    this.outputCount = outputCount;
+    this.tristate = tristate;
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const out: Value[] = new Array<Value>(this.outputCount);
+    const base: Value = this.tristate ? Value.UNKNOWN : Value.FALSE;
+    const selector: Value = inputs[0];
+    let error: boolean = false;
+    for (let i: number = 0; i < selector.width(); i++) {
+      if (selector.get(i).equals(Value.ERROR)) {
+        error = true;
+      }
+    }
+    let selected: number = -1;
+    let fill: Value = base;
+    if (error) {
+      fill = Value.ERROR;
+    } else {
+      selected = selectorIndex(selector);
+      if (selected < 0) {
+        fill = Value.UNKNOWN;
+      }
+    }
+    for (let i: number = 0; i < this.outputCount; i++) {
+      out[i] = i === selected ? Value.TRUE : fill;
+    }
+    return out;
+  }
+}
+
 class EnabledMuxEvaluator implements Evaluator {
   private readonly width: number;
   private readonly inputCount: number;
@@ -229,7 +339,7 @@ class EnabledMuxEvaluator implements Evaluator {
     const out: Value[] = new Array<Value>(1);
     const enable: Value = inputs[this.inputCount + 1];
     if (enable.equals(Value.FALSE)) {
-      out[0] = this.disabledZero ? Value.known(this.width, []) : Value.unknown(this.width);
+      out[0] = this.disabledZero ? zeroValue(this.width) : Value.unknown(this.width);
       return out;
     }
     if (enable.equals(Value.ERROR)) {
@@ -264,11 +374,11 @@ class EnabledDemuxEvaluator implements Evaluator {
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
     const out: Value[] = new Array<Value>(this.outputCount);
-    let base: Value = this.tristate ? Value.unknown(this.width) : Value.known(this.width, []);
+    let base: Value = this.tristate ? Value.unknown(this.width) : zeroValue(this.width);
     let selected: number = -1;
     const enable: Value = inputs[2];
     if (enable.equals(Value.FALSE)) {
-      base = this.disabledZero ? Value.known(this.width, []) : Value.unknown(this.width);
+      base = this.disabledZero ? zeroValue(this.width) : Value.unknown(this.width);
     } else if (enable.equals(Value.ERROR)) {
       base = Value.error(this.width);
     } else {
@@ -2834,7 +2944,7 @@ export class CircuitSimulationMapper {
     places[inputs] = { x: selX, y: selY };
     places[inputs + 1] = { x: 0, y: 0 };
 
-    let node: ComponentNode = StandardComponents.mux(id, width, inputs, selectWidth);
+    let node: ComponentNode;
     if (enable) {
       const inputPorts: Port[] = new Array<Port>(inputs + 2);
       for (let i: number = 0; i < inputs; i++) {
@@ -2844,6 +2954,14 @@ export class CircuitSimulationMapper {
       inputPorts[inputs + 1] = new Port(1);
       node = new ComponentNode(id, inputPorts, [new Port(width)],
         new EnabledMuxEvaluator(width, inputs, disabledZero));
+    } else {
+      const inputPorts: Port[] = new Array<Port>(inputs + 1);
+      for (let i: number = 0; i < inputs; i++) {
+        inputPorts[i] = new Port(width);
+      }
+      inputPorts[inputs] = new Port(selectWidth);
+      node = new ComponentNode(id, inputPorts, [new Port(width)],
+        new PlainMuxEvaluator(width, inputs));
     }
     const ports: PortDef[] = new Array<PortDef>(enable ? inputs + 3 : inputs + 2);
     for (let i: number = 0; i < inputs; i++) {
@@ -2963,15 +3081,19 @@ export class CircuitSimulationMapper {
     places[outputs] = { x: selX, y: selY };
     places[outputs + 1] = { x: 0, y: 0 };
 
-    let node: ComponentNode = StandardComponents.demux(id, width, outputs, selectWidth);
+    let node: ComponentNode;
+    const outputPorts: Port[] = new Array<Port>(outputs);
+    for (let i: number = 0; i < outputs; i++) {
+      outputPorts[i] = new Port(width);
+    }
     if (enable) {
       const inputPorts: Port[] = [new Port(width), new Port(selectWidth), new Port(1)];
-      const outputPorts: Port[] = new Array<Port>(outputs);
-      for (let i: number = 0; i < outputs; i++) {
-        outputPorts[i] = new Port(width);
-      }
       node = new ComponentNode(id, inputPorts, outputPorts,
         new EnabledDemuxEvaluator(width, outputs, disabledZero, tristate));
+    } else {
+      const inputPorts: Port[] = [new Port(width), new Port(selectWidth)];
+      node = new ComponentNode(id, inputPorts, outputPorts,
+        new PlainDemuxEvaluator(width, outputs, tristate));
     }
     const ports: PortDef[] = new Array<PortDef>(enable ? outputs + 3 : outputs + 2);
     for (let i: number = 0; i < outputs; i++) {
@@ -3076,7 +3198,14 @@ export class CircuitSimulationMapper {
 
     let node: ComponentNode;
     if (!enable) {
-      node = StandardComponents.decoder(id, selectWidth, outputs);
+      const inPorts: Port[] = new Array<Port>(1);
+      inPorts[0] = new Port(selectWidth);
+      const outPorts: Port[] = new Array<Port>(outputs);
+      for (let i: number = 0; i < outputs; i++) {
+        outPorts[i] = new Port(1);
+      }
+      node = new ComponentNode(id, inPorts, outPorts,
+        new PlainDecoderEvaluator(outputs, CircuitSimulationMapper.readBool(component, 'tristate', false, ctx)));
     } else {
       const inPorts: Port[] = new Array<Port>(2);
       inPorts[0] = new Port(selectWidth);

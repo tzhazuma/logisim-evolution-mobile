@@ -26,16 +26,29 @@ import {
   APPEARANCE_CLASSIC,
   APPEARANCE_EVOLUTION,
   APPEARANCE_POSITIONS,
+  SHAPE_KINDS,
+  appearanceShapeSummary,
+  copyAppearanceShape,
+  copyAppearanceShapes,
+  defaultAppearanceShape,
   effectiveAppearanceMode,
   effectivePinLabel,
   pinLabelOverride,
   previewAppearanceLines,
+  readAppearanceShapes,
   readCircuitAppearance,
   resetAppearance,
+  validateAppearanceShape,
   withAppearanceMode,
-  withAppearanceOverrides
+  withAppearanceOverrides,
+  withAppearanceShapes
 } from '../core/CircuitAppearance';
-import type { AppearancePinEntry, AppearanceState } from '../core/CircuitAppearance';
+import type {
+  AppearancePinEntry,
+  AppearanceShape,
+  AppearanceShapesState,
+  AppearanceState
+} from '../core/CircuitAppearance';
 import { bringToFront, sendToBack } from '../core/CircZOrder';
 import type { CircZOrderResult } from '../core/CircZOrder';
 import { computeCircuitStats, formatCircuitStats } from '../core/CircStatistics';
@@ -308,6 +321,27 @@ export struct CircDocumentPanel {
   @State appearanceOverridesPresent: boolean = false;
   @State appearancePreview: string[] = [];
   @State appearanceMessage: string = '';
+  @State appearanceShapes: AppearanceShape[] = [];
+  @State appearanceShapeUnsupported: number = 0;
+  @State appearanceSelectedShape: number = -1;
+  @State appearanceEditX: string = '0';
+  @State appearanceEditY: string = '0';
+  @State appearanceEditWidth: string = '80';
+  @State appearanceEditHeight: string = '60';
+  @State appearanceEditRadius: string = '-1';
+  @State appearanceEditPoints: string = '0,0 40,30 80,0';
+  @State appearanceEditText: string = 'Label';
+  @State appearanceEditStroke: string = '#000000';
+  @State appearanceEditFill: string = '#ffffff';
+  @State appearanceEditStrokeWidth: string = '1';
+  @State appearanceEditFontFamily: string = 'SansSerif';
+  @State appearanceEditFontSize: string = '12';
+  @State appearanceEditFontStyle: string = 'plain';
+  @State appearanceEditFontWeight: string = 'plain';
+  @State appearanceEditTextAnchor: string = 'start';
+  @State appearanceEditFacing: string = 'east';
+  @State appearanceEditDir: string = 'in';
+  @State appearanceEditPin: string = '0,0';
   @State hierarchyOpen: boolean = false;
   @State hierarchyRows: HierarchyRow[] = [];
   @State hierarchyBreadcrumb: string = '';
@@ -335,6 +369,8 @@ export struct CircDocumentPanel {
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private appearanceCanvasCtx: CanvasRenderingContext2D =
+    new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private store: CircFileStore | null = null;
   private draftStore: CircuitStore = new CircuitStore();
   private autoSession: AutoSaveSession | null = null;
@@ -2217,6 +2253,16 @@ export struct CircDocumentPanel {
     this.appearancePins = state.pins.slice();
     this.appearanceHasAppear = state.hasCustomAppearXml;
     this.appearanceOverridesPresent = state.hasOverrides;
+    const shapesState: AppearanceShapesState = readAppearanceShapes(circuit);
+    this.appearanceShapes = copyAppearanceShapes(shapesState.shapes);
+    this.appearanceShapeUnsupported = shapesState.unsupportedCount;
+    if (this.appearanceSelectedShape >= this.appearanceShapes.length) {
+      this.appearanceSelectedShape = this.appearanceShapes.length - 1;
+    }
+    if (this.appearanceSelectedShape >= 0 &&
+      this.appearanceSelectedShape < this.appearanceShapes.length) {
+      this.loadAppearanceShapeFields(this.appearanceShapes[this.appearanceSelectedShape]);
+    }
     this.appearancePreview = previewAppearanceLines(circuit);
     let selectedFound: boolean = false;
     for (let i: number = 0; i < this.appearancePins.length; i++) {
@@ -2350,7 +2396,514 @@ export struct CircDocumentPanel {
     this.appearanceSelectedPin = -1;
     this.appearancePinLabel = '';
     this.appearancePinPosition = 'auto';
+    this.appearanceSelectedShape = -1;
+    this.appearanceShapes = [];
     this.applyAppearanceCircuit(resetAppearance(circuit), '重置默认外观', '已重置为默认外观');
+    this.drawAppearancePreview();
+  }
+
+  private loadAppearanceShapeFields(shape: AppearanceShape): void {
+    this.appearanceEditX = String(shape.x);
+    this.appearanceEditY = String(shape.y);
+    this.appearanceEditWidth = String(shape.width);
+    this.appearanceEditHeight = String(shape.height);
+    this.appearanceEditRadius = String(shape.cornerRadius);
+    this.appearanceEditPoints = shape.points;
+    this.appearanceEditText = shape.text;
+    this.appearanceEditStroke = shape.stroke;
+    this.appearanceEditFill = shape.fill;
+    this.appearanceEditStrokeWidth = String(shape.strokeWidth);
+    this.appearanceEditFontFamily = shape.fontFamily;
+    this.appearanceEditFontSize = String(shape.fontSize);
+    this.appearanceEditFontStyle = shape.fontStyle;
+    this.appearanceEditFontWeight = shape.fontWeight;
+    this.appearanceEditTextAnchor = shape.textAnchor;
+    this.appearanceEditFacing = shape.facing;
+    this.appearanceEditDir = shape.dir;
+    this.appearanceEditPin = shape.pin;
+  }
+
+  private selectedAppearanceShapeUnknown(): boolean {
+    const shape: AppearanceShape | null = this.selectedAppearanceShape();
+    return shape !== null && shape.unknown;
+  }
+
+  private selectedAppearanceShape(): AppearanceShape | null {
+    if (this.appearanceSelectedShape < 0 ||
+      this.appearanceSelectedShape >= this.appearanceShapes.length) {
+      return null;
+    }
+    return this.appearanceShapes[this.appearanceSelectedShape];
+  }
+
+  private shapeEditorKeys(): string[] {
+    const shape: AppearanceShape | null = this.selectedAppearanceShape();
+    if (shape === null || shape.unknown) {
+      return [];
+    }
+    if (shape.kind === 'rect') {
+      return ['x', 'y', 'width', 'height', 'cornerRadius', 'stroke', 'fill', 'strokeWidth'];
+    }
+    if (shape.kind === 'ellipse') {
+      return ['cx', 'cy', 'rx', 'ry', 'stroke', 'fill', 'strokeWidth'];
+    }
+    if (shape.kind === 'line') {
+      return ['x1', 'y1', 'x2', 'y2', 'stroke', 'fill', 'strokeWidth'];
+    }
+    if (shape.kind === 'polyline' || shape.kind === 'polygon') {
+      return ['points', 'stroke', 'fill', 'strokeWidth'];
+    }
+    if (shape.kind === 'text') {
+      return ['x', 'y', 'text', 'fill', 'fontFamily', 'fontSize', 'fontStyle',
+        'fontWeight', 'textAnchor'];
+    }
+    if (shape.kind === 'circ-anchor') {
+      return ['x', 'y', 'facing'];
+    }
+    if (shape.kind === 'circ-port') {
+      return ['x', 'y', 'dir', 'pin'];
+    }
+    return [];
+  }
+
+  private shapeFieldLabel(key: string): string {
+    if (key === 'x') return 'X';
+    if (key === 'y') return 'Y';
+    if (key === 'width') return '宽';
+    if (key === 'height') return '高';
+    if (key === 'cornerRadius') return '圆角（-1 为无圆角）';
+    if (key === 'cx') return '中心 X';
+    if (key === 'cy') return '中心 Y';
+    if (key === 'rx') return '半径 X';
+    if (key === 'ry') return '半径 Y';
+    if (key === 'x1') return '起点 X1';
+    if (key === 'y1') return '起点 Y1';
+    if (key === 'x2') return '终点 X2';
+    if (key === 'y2') return '终点 Y2';
+    if (key === 'points') return '顶点（x,y 空格分隔）';
+    if (key === 'text') return '文本';
+    if (key === 'stroke') return '描边色（#RRGGBB 或 none）';
+    if (key === 'fill') return '填充色（#RRGGBB 或 none）';
+    if (key === 'strokeWidth') return '线宽';
+    if (key === 'fontFamily') return '字体';
+    if (key === 'fontSize') return '字号';
+    if (key === 'fontStyle') return '字形（plain/italic）';
+    if (key === 'fontWeight') return '粗细（plain/bold）';
+    if (key === 'textAnchor') return '对齐（start/middle/end）';
+    if (key === 'facing') return '朝向（east/south/west/north）';
+    if (key === 'dir') return '方向（in/out）';
+    if (key === 'pin') return '引脚坐标（x,y）';
+    return key;
+  }
+
+  private shapeFieldValue(key: string): string {
+    if (key === 'x') return this.appearanceEditX;
+    if (key === 'y') return this.appearanceEditY;
+    if (key === 'width') return this.appearanceEditWidth;
+    if (key === 'height') return this.appearanceEditHeight;
+    if (key === 'cornerRadius') return this.appearanceEditRadius;
+    if (key === 'cx') return this.appearanceEditX;
+    if (key === 'cy') return this.appearanceEditY;
+    if (key === 'rx') return this.appearanceEditWidth;
+    if (key === 'ry') return this.appearanceEditHeight;
+    if (key === 'x1') return this.appearanceEditX;
+    if (key === 'y1') return this.appearanceEditY;
+    if (key === 'x2') return this.appearanceEditWidth;
+    if (key === 'y2') return this.appearanceEditHeight;
+    if (key === 'points') return this.appearanceEditPoints;
+    if (key === 'text') return this.appearanceEditText;
+    if (key === 'stroke') return this.appearanceEditStroke;
+    if (key === 'fill') return this.appearanceEditFill;
+    if (key === 'strokeWidth') return this.appearanceEditStrokeWidth;
+    if (key === 'fontFamily') return this.appearanceEditFontFamily;
+    if (key === 'fontSize') return this.appearanceEditFontSize;
+    if (key === 'fontStyle') return this.appearanceEditFontStyle;
+    if (key === 'fontWeight') return this.appearanceEditFontWeight;
+    if (key === 'textAnchor') return this.appearanceEditTextAnchor;
+    if (key === 'facing') return this.appearanceEditFacing;
+    if (key === 'dir') return this.appearanceEditDir;
+    if (key === 'pin') return this.appearanceEditPin;
+    return '';
+  }
+
+  private setShapeFieldValue(key: string, value: string): void {
+    if (key === 'x' || key === 'cx' || key === 'x1') {
+      this.appearanceEditX = value;
+    } else if (key === 'y' || key === 'cy' || key === 'y1') {
+      this.appearanceEditY = value;
+    } else if (key === 'width' || key === 'rx' || key === 'x2') {
+      this.appearanceEditWidth = value;
+    } else if (key === 'height' || key === 'ry' || key === 'y2') {
+      this.appearanceEditHeight = value;
+    } else if (key === 'cornerRadius') {
+      this.appearanceEditRadius = value;
+    } else if (key === 'points') {
+      this.appearanceEditPoints = value;
+    } else if (key === 'text') {
+      this.appearanceEditText = value;
+    } else if (key === 'stroke') {
+      this.appearanceEditStroke = value;
+    } else if (key === 'fill') {
+      this.appearanceEditFill = value;
+    } else if (key === 'strokeWidth') {
+      this.appearanceEditStrokeWidth = value;
+    } else if (key === 'fontFamily') {
+      this.appearanceEditFontFamily = value;
+    } else if (key === 'fontSize') {
+      this.appearanceEditFontSize = value;
+    } else if (key === 'fontStyle') {
+      this.appearanceEditFontStyle = value;
+    } else if (key === 'fontWeight') {
+      this.appearanceEditFontWeight = value;
+    } else if (key === 'textAnchor') {
+      this.appearanceEditTextAnchor = value;
+    } else if (key === 'facing') {
+      this.appearanceEditFacing = value;
+    } else if (key === 'dir') {
+      this.appearanceEditDir = value;
+    } else if (key === 'pin') {
+      this.appearanceEditPin = value;
+    }
+  }
+
+  private parseShapeIntField(raw: string, label: string): number {
+    const trimmed: string = raw.trim();
+    if (!/^-?\d+$/.test(trimmed)) {
+      throw new Error(label + ' 必须为整数：' + raw);
+    }
+    return Number(trimmed);
+  }
+
+  private buildShapeFromEditor(shape: AppearanceShape): AppearanceShape {
+    const edited: AppearanceShape = copyAppearanceShape(shape);
+    const st: string = shape.kind;
+    if (st === 'rect') {
+      edited.x = this.parseShapeIntField(this.appearanceEditX, 'X');
+      edited.y = this.parseShapeIntField(this.appearanceEditY, 'Y');
+      edited.width = this.parseShapeIntField(this.appearanceEditWidth, '宽');
+      edited.height = this.parseShapeIntField(this.appearanceEditHeight, '高');
+      edited.cornerRadius = this.parseShapeIntField(this.appearanceEditRadius, '圆角');
+      edited.stroke = this.appearanceEditStroke.trim();
+      edited.fill = this.appearanceEditFill.trim();
+      edited.strokeWidth = this.parseShapeIntField(this.appearanceEditStrokeWidth, '线宽');
+    } else if (st === 'ellipse') {
+      edited.cx = this.parseShapeIntField(this.appearanceEditX, '中心 X');
+      edited.cy = this.parseShapeIntField(this.appearanceEditY, '中心 Y');
+      edited.rx = this.parseShapeIntField(this.appearanceEditWidth, '半径 X');
+      edited.ry = this.parseShapeIntField(this.appearanceEditHeight, '半径 Y');
+      edited.stroke = this.appearanceEditStroke.trim();
+      edited.fill = this.appearanceEditFill.trim();
+      edited.strokeWidth = this.parseShapeIntField(this.appearanceEditStrokeWidth, '线宽');
+    } else if (st === 'line') {
+      edited.x1 = this.parseShapeIntField(this.appearanceEditX, 'X1');
+      edited.y1 = this.parseShapeIntField(this.appearanceEditY, 'Y1');
+      edited.x2 = this.parseShapeIntField(this.appearanceEditWidth, 'X2');
+      edited.y2 = this.parseShapeIntField(this.appearanceEditHeight, 'Y2');
+      edited.stroke = this.appearanceEditStroke.trim();
+      edited.fill = this.appearanceEditFill.trim();
+      edited.strokeWidth = this.parseShapeIntField(this.appearanceEditStrokeWidth, '线宽');
+    } else if (st === 'polyline' || st === 'polygon') {
+      edited.points = this.appearanceEditPoints.trim();
+      edited.stroke = this.appearanceEditStroke.trim();
+      edited.fill = this.appearanceEditFill.trim();
+      edited.strokeWidth = this.parseShapeIntField(this.appearanceEditStrokeWidth, '线宽');
+    } else if (st === 'text') {
+      edited.x = this.parseShapeIntField(this.appearanceEditX, 'X');
+      edited.y = this.parseShapeIntField(this.appearanceEditY, 'Y');
+      edited.text = this.appearanceEditText;
+      edited.fill = this.appearanceEditFill.trim();
+      edited.fontFamily = this.appearanceEditFontFamily.trim();
+      edited.fontSize = this.parseShapeIntField(this.appearanceEditFontSize, '字号');
+      edited.fontStyle = this.appearanceEditFontStyle.trim();
+      edited.fontWeight = this.appearanceEditFontWeight.trim();
+      edited.textAnchor = this.appearanceEditTextAnchor.trim();
+    } else if (st === 'circ-anchor') {
+      edited.x = this.parseShapeIntField(this.appearanceEditX, 'X');
+      edited.y = this.parseShapeIntField(this.appearanceEditY, 'Y');
+      edited.facing = this.appearanceEditFacing.trim();
+    } else if (st === 'circ-port') {
+      edited.x = this.parseShapeIntField(this.appearanceEditX, 'X');
+      edited.y = this.parseShapeIntField(this.appearanceEditY, 'Y');
+      edited.dir = this.appearanceEditDir.trim();
+      edited.pin = this.appearanceEditPin.trim();
+    }
+    return edited;
+  }
+
+  private applyAppearanceShapes(shapes: AppearanceShape[], label: string,
+    message: string): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return;
+    }
+    try {
+      const updated: CircCircuit = withAppearanceShapes(circuit, shapes);
+      this.applyAppearanceCircuit(updated, label, message);
+      this.drawAppearancePreview();
+    } catch (err) {
+      this.status = '外观更新失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private selectAppearanceShape(index: number): void {
+    this.appearanceSelectedShape = index;
+    const shape: AppearanceShape | null = this.selectedAppearanceShape();
+    if (shape !== null) {
+      this.loadAppearanceShapeFields(shape);
+    }
+    this.drawAppearancePreview();
+  }
+
+  private addAppearanceShape(kind: string): void {
+    const shapes: AppearanceShape[] = copyAppearanceShapes(this.appearanceShapes);
+    shapes.push(defaultAppearanceShape(kind));
+    this.appearanceSelectedShape = shapes.length - 1;
+    this.loadAppearanceShapeFields(shapes[shapes.length - 1]);
+    this.applyAppearanceShapes(shapes, '添加自定义图形', '已添加图形：' + kind);
+  }
+
+  private applyAppearanceShapeEdit(): void {
+    const shape: AppearanceShape | null = this.selectedAppearanceShape();
+    if (shape === null) {
+      return;
+    }
+    try {
+      if (shape.unknown) {
+        this.status = '该节点未支持编辑，将原样保留';
+        return;
+      }
+      const edited: AppearanceShape = this.buildShapeFromEditor(shape);
+      const error: string = validateAppearanceShape(edited);
+      if (error.length > 0) {
+        this.status = '图形无效：' + error;
+        return;
+      }
+      const shapes: AppearanceShape[] = copyAppearanceShapes(this.appearanceShapes);
+      shapes[this.appearanceSelectedShape] = edited;
+      this.applyAppearanceShapes(shapes, '编辑自定义图形', '已保存自定义图形');
+    } catch (err) {
+      this.status = '图形无效：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private deleteAppearanceShape(index: number): void {
+    const shapes: AppearanceShape[] = copyAppearanceShapes(this.appearanceShapes);
+    if (index < 0 || index >= shapes.length) {
+      return;
+    }
+    shapes.splice(index, 1);
+    this.appearanceSelectedShape = shapes.length === 0 ? -1 : Math.min(index, shapes.length - 1);
+    this.applyAppearanceShapes(shapes, '删除自定义图形', '已删除图形');
+  }
+
+  private moveAppearanceShape(index: number, delta: number): void {
+    const shapes: AppearanceShape[] = copyAppearanceShapes(this.appearanceShapes);
+    const target: number = index + delta;
+    if (index < 0 || index >= shapes.length || target < 0 || target >= shapes.length) {
+      return;
+    }
+    const moved: AppearanceShape = shapes[index];
+    shapes[index] = shapes[target];
+    shapes[target] = moved;
+    this.appearanceSelectedShape = target;
+    this.applyAppearanceShapes(shapes, '调整图形顺序', '已调整图形顺序');
+  }
+
+  private drawAppearancePreview(): void {
+    const ctx: CanvasRenderingContext2D = this.appearanceCanvasCtx;
+    const width: number = ctx.width > 0 ? ctx.width : 320;
+    const height: number = ctx.height > 0 ? ctx.height : 170;
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(1, 1, width - 2, height - 2);
+    let title: string = '';
+    if (this.circuit !== null) {
+      title = this.appearanceSymbolLabel.length > 0 ?
+        this.appearanceSymbolLabel : this.circuit.name;
+    }
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(title, 10, 18);
+    if (this.appearanceShapes.length === 0) {
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(width / 2 - 70, height / 2 - 30, 140, 60);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, width / 2, height / 2 + 5);
+      ctx.textAlign = 'left';
+      return;
+    }
+    let minX: number = Number.MAX_VALUE;
+    let minY: number = Number.MAX_VALUE;
+    let maxX: number = -Number.MAX_VALUE;
+    let maxY: number = -Number.MAX_VALUE;
+    for (let i: number = 0; i < this.appearanceShapes.length; i++) {
+      const s: AppearanceShape = this.appearanceShapes[i];
+      if (s.unknown) {
+        continue;
+      }
+      if (s.kind === 'rect' || s.kind === 'text') {
+        minX = Math.min(minX, s.x);
+        minY = Math.min(minY, s.y - (s.kind === 'text' ? s.fontSize : 0));
+        maxX = Math.max(maxX, s.x + (s.kind === 'rect' ? s.width : 20));
+        maxY = Math.max(maxY, s.y + (s.kind === 'rect' ? s.height : 0));
+      } else if (s.kind === 'ellipse') {
+        minX = Math.min(minX, s.cx - s.rx);
+        minY = Math.min(minY, s.cy - s.ry);
+        maxX = Math.max(maxX, s.cx + s.rx);
+        maxY = Math.max(maxY, s.cy + s.ry);
+      } else if (s.kind === 'line') {
+        minX = Math.min(minX, Math.min(s.x1, s.x2));
+        minY = Math.min(minY, Math.min(s.y1, s.y2));
+        maxX = Math.max(maxX, Math.max(s.x1, s.x2));
+        maxY = Math.max(maxY, Math.max(s.y1, s.y2));
+      } else if (s.kind === 'polyline' || s.kind === 'polygon') {
+        const nums: number[] = this.parsePointsNumbers(s.points);
+        for (let p: number = 0; p + 1 < nums.length; p += 2) {
+          minX = Math.min(minX, nums[p]);
+          minY = Math.min(minY, nums[p + 1]);
+          maxX = Math.max(maxX, nums[p]);
+          maxY = Math.max(maxY, nums[p + 1]);
+        }
+      } else if (s.kind === 'circ-anchor' || s.kind === 'circ-port') {
+        minX = Math.min(minX, s.x - 4);
+        minY = Math.min(minY, s.y - 4);
+        maxX = Math.max(maxX, s.x + 4);
+        maxY = Math.max(maxY, s.y + 4);
+      }
+    }
+    if (minX > maxX || minY > maxY) {
+      minX = 0;
+      minY = 0;
+      maxX = 80;
+      maxY = 60;
+    }
+    const padX: number = 24;
+    const padTop: number = 30;
+    const padBottom: number = 16;
+    const worldW: number = Math.max(1, maxX - minX);
+    const worldH: number = Math.max(1, maxY - minY);
+    const scale: number = Math.min((width - padX * 2) / worldW,
+      (height - padTop - padBottom) / worldH);
+    const originX: number = padX - minX * scale +
+      ((width - padX * 2) - worldW * scale) / 2;
+    const originY: number = padTop - minY * scale +
+      ((height - padTop - padBottom) - worldH * scale) / 2;
+    for (let i: number = 0; i < this.appearanceShapes.length; i++) {
+      this.drawPreviewShape(ctx, this.appearanceShapes[i], originX, originY, scale);
+    }
+  }
+
+  private parsePointsNumbers(points: string): number[] {
+    const out: number[] = [];
+    const tokens: string[] = points.trim().split(/[ ,\n\r\t]+/);
+    for (let i: number = 0; i + 1 < tokens.length; i += 2) {
+      const x: number = Number(tokens[i]);
+      const y: number = Number(tokens[i + 1]);
+      if (!Number.isNaN(x) && !Number.isNaN(y)) {
+        out.push(x);
+        out.push(y);
+      }
+    }
+    return out;
+  }
+
+  private drawPreviewShape(ctx: CanvasRenderingContext2D, shape: AppearanceShape,
+    originX: number, originY: number, scale: number): void {
+    if (shape.unknown) {
+      return;
+    }
+    const fill: string = shape.fill === 'none' ? 'rgba(0,0,0,0)' : shape.fill;
+    const stroke: string = shape.stroke === 'none' ? 'rgba(0,0,0,0)' : shape.stroke;
+    const lineWidth: number = Math.max(1, shape.strokeWidth * scale);
+    if (shape.kind === 'rect') {
+      const rx: number = originX + shape.x * scale;
+      const ry: number = originY + shape.y * scale;
+      const rw: number = shape.width * scale;
+      const rh: number = shape.height * scale;
+      ctx.fillStyle = fill;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.strokeRect(rx, ry, rw, rh);
+    } else if (shape.kind === 'ellipse') {
+      const cx: number = originX + shape.cx * scale;
+      const cy: number = originY + shape.cy * scale;
+      const rx: number = shape.rx * scale;
+      const ry: number = shape.ry * scale;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / rx);
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.restore();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    } else if (shape.kind === 'line') {
+      ctx.beginPath();
+      ctx.moveTo(originX + shape.x1 * scale, originY + shape.y1 * scale);
+      ctx.lineTo(originX + shape.x2 * scale, originY + shape.y2 * scale);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    } else if (shape.kind === 'polyline' || shape.kind === 'polygon') {
+      const nums: number[] = this.parsePointsNumbers(shape.points);
+      if (nums.length < 4) {
+        return;
+      }
+      ctx.beginPath();
+      ctx.moveTo(originX + nums[0] * scale, originY + nums[1] * scale);
+      for (let p: number = 2; p + 1 < nums.length; p += 2) {
+        ctx.lineTo(originX + nums[p] * scale, originY + nums[p + 1] * scale);
+      }
+      if (shape.kind === 'polygon') {
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    } else if (shape.kind === 'text') {
+      ctx.fillStyle = shape.fill === 'none' ? '#ffffff' : shape.fill;
+      ctx.font = String(Math.max(8, Math.round(shape.fontSize * scale))) + 'px sans-serif';
+      ctx.textAlign = shape.textAnchor === 'middle' ? 'center' :
+        (shape.textAnchor === 'end' ? 'right' : 'left');
+      ctx.fillText(shape.text, originX + shape.x * scale, originY + shape.y * scale);
+      ctx.textAlign = 'left';
+    } else if (shape.kind === 'circ-anchor') {
+      const px: number = originX + shape.x * scale;
+      const py: number = originY + shape.y * scale;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.moveTo(px - 8, py);
+      ctx.lineTo(px + 8, py);
+      ctx.moveTo(px, py - 8);
+      ctx.lineTo(px, py + 8);
+      ctx.stroke();
+    } else if (shape.kind === 'circ-port') {
+      const px: number = originX + shape.x * scale;
+      const py: number = originY + shape.y * scale;
+      ctx.fillStyle = shape.dir === 'out' ? '#f59e0b' : '#22c55e';
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(shape.dir === 'out' ? 'O' : 'I', px, py + 3);
+      ctx.textAlign = 'left';
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -4066,6 +4619,9 @@ export struct CircDocumentPanel {
     this.appearancePreview = [];
     this.appearanceMessage = '';
     this.appearanceSelectedPin = -1;
+    this.appearanceShapes = [];
+    this.appearanceSelectedShape = -1;
+    this.appearanceShapeUnsupported = 0;
     this.historyUndoLabels = [];
     this.historyRedoLabels = [];
     this.statsLines = [];
@@ -5199,8 +5755,133 @@ export struct CircDocumentPanel {
             }
             .width('100%')
 
+            Text('自定义图形符号外观（<appear>）')
+              .fontSize(12)
+              .fontWeight(600)
+              .fontColor(this.accentColor())
+              .width('100%')
+            Text('支持 rect / ellipse / line / polyline / polygon / text / circ-anchor / circ-port；不支持的节点原样保留。')
+              .fontSize(10)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(SHAPE_KINDS, (kind: string) => {
+                Text(kind)
+                  .fontSize(10)
+                  .fontColor('#0b1220')
+                  .backgroundColor('#38bdf8')
+                  .borderRadius(6)
+                  .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                  .margin({ right: 4, bottom: 4 })
+                  .onClick(() => {
+                    this.addAppearanceShape(kind);
+                  })
+              }, (kind: string) => 'addshape:' + kind)
+            }
+            .width('100%')
+            if (this.appearanceShapes.length === 0) {
+              Text('当前没有自定义图形；下方预览默认符号。')
+                .fontSize(11)
+                .fontColor(this.mutedColor())
+                .width('100%')
+            }
+            ForEach(this.appearanceShapes, (shape: AppearanceShape, index: number) => {
+              Row({ space: 4 }) {
+                Text('#' + (index + 1) + ' ' + appearanceShapeSummary(shape))
+                  .fontSize(11)
+                  .fontColor(index === this.appearanceSelectedShape ? '#0b1220' : '#cbd5e1')
+                  .layoutWeight(1)
+                  .maxLines(2)
+                Text('选')
+                  .fontSize(10)
+                  .fontColor(index === this.appearanceSelectedShape ? '#0b1220' : '#7dd3fc')
+                  .padding(4)
+                  .onClick(() => {
+                    this.selectAppearanceShape(index);
+                  })
+                Text('↑')
+                  .fontSize(10)
+                  .fontColor(index > 0 ? '#7dd3fc' : '#475569')
+                  .padding(4)
+                  .onClick(() => {
+                    this.moveAppearanceShape(index, -1);
+                  })
+                Text('↓')
+                  .fontSize(10)
+                  .fontColor(index + 1 < this.appearanceShapes.length ? '#7dd3fc' : '#475569')
+                  .padding(4)
+                  .onClick(() => {
+                    this.moveAppearanceShape(index, 1);
+                  })
+                Text('删')
+                  .fontSize(10)
+                  .fontColor('#fca5a5')
+                  .padding(4)
+                  .onClick(() => {
+                    this.deleteAppearanceShape(index);
+                  })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              .padding(6)
+              .backgroundColor(index === this.appearanceSelectedShape ? '#38bdf8' : '#111c2e')
+              .borderRadius(8)
+            }, (shape: AppearanceShape, index: number) =>
+              'shape:' + index + ':' + appearanceShapeSummary(shape))
+            if (this.selectedAppearanceShape() !== null) {
+              if (this.selectedAppearanceShapeUnknown()) {
+                Text('该节点未支持编辑，将原样保留。')
+                  .fontSize(11)
+                  .fontColor('#fbbf24')
+                  .width('100%')
+              } else {
+                ForEach(this.shapeEditorKeys(), (key: string) => {
+                  Column({ space: 2 }) {
+                    Text(this.shapeFieldLabel(key))
+                      .fontSize(10)
+                      .fontColor(this.mutedColor())
+                      .width('100%')
+                    TextInput({ text: this.shapeFieldValue(key) })
+                      .fontSize(12)
+                      .fontColor(this.textColor())
+                      .placeholderColor('#64748b')
+                      .backgroundColor(this.cardColor())
+                      .borderRadius(6)
+                      .height(34)
+                      .onChange((value: string) => {
+                        this.setShapeFieldValue(key, value);
+                      })
+                  }
+                  .width('100%')
+                }, (key: string) => 'sf:' + this.appearanceSelectedShape + ':' + key)
+                Text('应用修改')
+                  .fontSize(12)
+                  .fontColor('#0b1220')
+                  .fontWeight(700)
+                  .backgroundColor('#38bdf8')
+                  .borderRadius(8)
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .onClick(() => {
+                    this.applyAppearanceShapeEdit();
+                  })
+              }
+            }
+            Text('符号预览（只读）')
+              .fontSize(11)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Canvas(this.appearanceCanvasCtx)
+              .width('100%')
+              .height(170)
+              .backgroundColor('#0f172a')
+              .borderRadius(8)
+              .onReady(() => {
+                this.drawAppearancePreview();
+              })
+
             Text(this.appearanceHasAppear ?
-              '检测到 <appear> 自定义图形 XML：本工作区不解析完整图形，保留原样，仅编辑外观元数据。' :
+              '检测到 <appear> 自定义图形 XML：共 ' + this.appearanceShapes.length +
+                ' 个图形，其中 ' + this.appearanceShapeUnsupported + ' 个未支持节点原样保留。' :
               '未检测到 <appear> 自定义图形；使用经典/Evolution 内置绘制。')
               .fontSize(11)
               .fontColor(this.appearanceHasAppear ? '#fbbf24' : '#64748b')

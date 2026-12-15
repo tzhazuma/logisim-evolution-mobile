@@ -2350,17 +2350,22 @@ public final class HdlTclComponents {
     }
 
     private static final String BLIF_TEMPLATE = """
-            # Standard combinational BLIF subset example.
-            # Supported: .model .inputs .outputs .names .end, # comments,
-            # backslash line continuations, and .names covers over 0/1/-.
+            # Combinational BLIF subset.
+            # Supported commands: .model, .inputs, .outputs, .names, .end.
+            # .names truth tables use "-" input don't-care, 0/1/X output bits
+            # and default to 0 when no row matches.
+            # Comments start with # and a trailing \\ continues the line.
+            # Sequential .latch and hierarchical .subckt are rejected.
+
+            # The value of the .model statement is used as the model name.
             .model lightswitch
             .inputs button reset
             .outputs light_out
 
-            # light_out = button AND NOT reset
-            .names button reset light_out
+            .names button light_inv
+            0 1
+            .names light_inv reset light_out
             10 1
-
             .end
             """;
 
