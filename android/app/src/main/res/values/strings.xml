@@ -48,6 +48,7 @@
     <string name="circ_loading">正在读取 Logisim 工程…</string>
     <string name="circ_export">导出</string>
     <string name="circ_back">返回</string>
+    <string name="circ_select">切换电路</string>
     <string name="circ_none">请先打开一个工程</string>
     <string name="circ_exported">.circ 工程已导出</string>
     <string name="circ_error">无法读取工程：%1$s</string>

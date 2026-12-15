@@ -50,6 +50,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         canvas.setListener(this);
         findViewById(R.id.btn_circ_open).setOnClickListener(view -> openProject());
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
+        findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
         if (getIntent().getData() == null) {
             loadSample();
@@ -73,6 +74,40 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*");
         startActivityForResult(intent, REQUEST_OPEN);
+    }
+
+    private void chooseCircuit() {
+        if (project == null || project.circuits().isEmpty()) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] names = new String[project.circuits().size()];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = project.circuits().get(i).name();
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.circ_select)
+                .setItems(names, (dialog, which) -> selectCircuit(names[which]))
+                .show();
+    }
+
+    private void selectCircuit(String name) {
+        final CircProject loaded = project;
+        io.execute(() -> {
+            try {
+                final CircProject.Circuit selected = loaded.circuit(name);
+                final CircSimulationMapper.MappingResult mapped =
+                        CircSimulationMapper.map(loaded, name);
+                runOnUiThread(() -> {
+                    circuit = selected;
+                    mapping = mapped;
+                    canvas.setCircuit(selected);
+                    recompute();
+                });
+            } catch (RuntimeException error) {
+                showError(error);
+            }
+        });
     }
 
     private void exportProject() {

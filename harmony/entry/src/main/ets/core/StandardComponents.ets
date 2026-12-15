@@ -229,13 +229,34 @@ function oddParityValue(inputs: Value[]): Value {
   return result;
 }
 
+function negateInputs(inputs: Value[], negated: boolean[]): Value[] {
+  let any: boolean = false;
+  for (let i: number = 0; i < negated.length && i < inputs.length; i++) {
+    if (negated[i]) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) {
+    return inputs;
+  }
+  const out: Value[] = new Array<Value>(inputs.length);
+  for (let i: number = 0; i < inputs.length; i++) {
+    const value: Value = inputs[i];
+    out[i] = i < negated.length && negated[i] ? value.not() : value;
+  }
+  return out;
+}
+
 class ParityEvaluator implements Evaluator {
   private readonly op: ParityOp;
   private readonly pull: PullMode;
+  private readonly negated: boolean[];
 
-  constructor(op: ParityOp, pull: PullMode) {
+  constructor(op: ParityOp, pull: PullMode, negated: boolean[] = []) {
     this.op = op;
     this.pull = pull;
+    this.negated = negated.slice();
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
@@ -245,15 +266,16 @@ class ParityEvaluator implements Evaluator {
       out[0] = Value.error(width);
       return out;
     }
+    const values: Value[] = negateInputs(inputs, this.negated);
     let result: Value;
     if (this.op === ParityOp.XNOR_ONE) {
-      result = exactlyOne(inputs, width).not();
+      result = exactlyOne(values, width).not();
     } else if (this.op === ParityOp.XNOR_ODD) {
-      result = oddParityValue(inputs).not();
+      result = oddParityValue(values).not();
     } else if (this.op === ParityOp.ODD) {
-      result = oddParityValue(inputs);
+      result = oddParityValue(values);
     } else {
-      result = oddParityValue(inputs).not();
+      result = oddParityValue(values).not();
     }
     out[0] = pullOutput(result, this.pull);
     return out;
@@ -301,9 +323,11 @@ class ControlledBufferEvaluator implements Evaluator {
 
 class GateEvaluator implements Evaluator {
   private readonly op: GateOp;
+  private readonly negated: boolean[];
 
-  constructor(op: GateOp) {
+  constructor(op: GateOp, negated: boolean[] = []) {
     this.op = op;
+    this.negated = negated.slice();
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
@@ -313,9 +337,10 @@ class GateEvaluator implements Evaluator {
       empty[0] = Value.error(width);
       return empty;
     }
-    let result: Value = inputs[0];
-    for (let i: number = 1; i < inputs.length; i++) {
-      result = this.combine(result, inputs[i]);
+    const values: Value[] = negateInputs(inputs, this.negated);
+    let result: Value = values[0];
+    for (let i: number = 1; i < values.length; i++) {
+      result = this.combine(result, values[i]);
     }
     if (this.op === GateOp.NAND || this.op === GateOp.NOR) {
       result = result.not();
@@ -474,6 +499,83 @@ class DFlipFlopEvaluator implements Evaluator {
   }
 }
 
+/** One PLA table row; strings are written most-significant bit first. */
+export class PlaRow {
+  readonly inputs: string;
+  readonly outputs: string;
+
+  constructor(inputs: string, outputs: string) {
+    checkPlaBits(inputs, 'PLA row inputs');
+    checkPlaBits(outputs, 'PLA row outputs');
+    this.inputs = inputs;
+    this.outputs = outputs;
+  }
+}
+
+function checkPlaBits(bits: string, name: string): void {
+  if (typeof bits !== 'string' || bits.length === 0) {
+    throw new Error(name + ' must be a non-empty string');
+  }
+  for (let i: number = 0; i < bits.length; i++) {
+    const ch: string = bits.charAt(i);
+    if (ch !== '0' && ch !== '1' && ch !== 'x') {
+      throw new Error(name + ' has invalid bit "' + ch + '"');
+    }
+  }
+}
+
+class PlaEvaluator implements Evaluator {
+  private readonly inWidth: number;
+  private readonly outWidth: number;
+  private readonly rows: PlaRow[];
+
+  constructor(inWidth: number, outWidth: number, rows: PlaRow[]) {
+    this.inWidth = inWidth;
+    this.outWidth = outWidth;
+    this.rows = rows.slice();
+  }
+
+  evaluate(node: ComponentNode, inputs: Value[]): Value[] {
+    const input: Value = inputs.length > 0 ? inputs[0] : Value.unknown(this.inWidth);
+    const special: boolean = !input.isFullyDefined();
+    const out: Value[] = new Array<Value>(1);
+    for (let r: number = 0; r < this.rows.length; r++) {
+      const row: PlaRow = this.rows[r];
+      let matches: boolean = true;
+      for (let i: number = 0; i < this.inWidth; i++) {
+        const want: string = row.inputs.charAt(this.inWidth - 1 - i);
+        if (want === 'x') {
+          continue;
+        }
+        const bit: boolean = special ? true : input.get(i).equals(Value.TRUE);
+        if (want === '1' && !bit) {
+          matches = false;
+          break;
+        }
+        if (want === '0' && bit) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) {
+        const bits: Sig[] = new Array<Sig>(this.outWidth);
+        for (let j: number = 0; j < this.outWidth; j++) {
+          const ch: string = row.outputs.charAt(this.outWidth - 1 - j);
+          bits[j] = ch === '1' ? Sig.ONE : Sig.ZERO;
+        }
+        out[0] = Value.create(bits);
+        return out;
+      }
+    }
+    const zero: Sig[] = new Array<Sig>(this.outWidth);
+    for (let j: number = 0; j < this.outWidth; j++) {
+      zero[j] = Sig.ZERO;
+    }
+    out[0] = Value.create(zero);
+    return out;
+  }
+}
+
 export class StandardComponents {
   /** A source driven directly by a caller-owned boolean[] state array. */
   static constant(id: string, width: number, state: boolean[], delay: number = MIN_DELAY): ComponentNode {
@@ -502,43 +604,87 @@ export class StandardComponents {
       new ProbeEvaluator(width, state));
   }
 
-  static and(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY): ComponentNode {
-    return StandardComponents.gate(id, width, inputCount, delay, GateOp.AND);
+  static and(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY,
+    negated: boolean[] = []): ComponentNode {
+    return StandardComponents.gate(id, width, inputCount, delay, GateOp.AND, negated);
   }
 
-  static or(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY): ComponentNode {
-    return StandardComponents.gate(id, width, inputCount, delay, GateOp.OR);
+  static or(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY,
+    negated: boolean[] = []): ComponentNode {
+    return StandardComponents.gate(id, width, inputCount, delay, GateOp.OR, negated);
   }
 
-  static xor(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY): ComponentNode {
-    return StandardComponents.gate(id, width, inputCount, delay, GateOp.XOR);
+  static xor(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY,
+    negated: boolean[] = []): ComponentNode {
+    return StandardComponents.gate(id, width, inputCount, delay, GateOp.XOR, negated);
   }
 
-  static nand(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY): ComponentNode {
-    return StandardComponents.gate(id, width, inputCount, delay, GateOp.NAND);
+  static nand(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY,
+    negated: boolean[] = []): ComponentNode {
+    return StandardComponents.gate(id, width, inputCount, delay, GateOp.NAND, negated);
   }
 
-  static nor(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY): ComponentNode {
-    return StandardComponents.gate(id, width, inputCount, delay, GateOp.NOR);
+  static nor(id: string, width: number, inputCount: number = 2, delay: number = MIN_DELAY,
+    negated: boolean[] = []): ComponentNode {
+    return StandardComponents.gate(id, width, inputCount, delay, GateOp.NOR, negated);
   }
 
   static xnor(id: string, width: number, inputCount: number = 2,
     oddParity: boolean = false, delay: number = MIN_DELAY,
-    pull: PullMode = PullMode.NORMAL): ComponentNode {
+    pull: PullMode = PullMode.NORMAL, negated: boolean[] = []): ComponentNode {
     return StandardComponents.parityGate(id, width, inputCount, delay,
-      oddParity ? ParityOp.XNOR_ODD : ParityOp.XNOR_ONE, pull);
+      oddParity ? ParityOp.XNOR_ODD : ParityOp.XNOR_ONE, pull, negated);
   }
 
   static oddParity(id: string, width: number, inputCount: number = 2,
-    delay: number = MIN_DELAY, pull: PullMode = PullMode.NORMAL): ComponentNode {
+    delay: number = MIN_DELAY, pull: PullMode = PullMode.NORMAL,
+    negated: boolean[] = []): ComponentNode {
     return StandardComponents.parityGate(id, width, inputCount, delay,
-      ParityOp.ODD, pull);
+      ParityOp.ODD, pull, negated);
   }
 
   static evenParity(id: string, width: number, inputCount: number = 2,
-    delay: number = MIN_DELAY, pull: PullMode = PullMode.NORMAL): ComponentNode {
+    delay: number = MIN_DELAY, pull: PullMode = PullMode.NORMAL,
+    negated: boolean[] = []): ComponentNode {
     return StandardComponents.parityGate(id, width, inputCount, delay,
-      ParityOp.EVEN, pull);
+      ParityOp.EVEN, pull, negated);
+  }
+
+  /**
+   * Programmable logic array: in0 is inWidth bits and out is outWidth bits.
+   * Rows are checked in order; the first match drives out and no match drives
+   * all zeroes. Each row string lists bits most-significant first, matching
+   * the upstream PLA table syntax.
+   */
+  static pla(id: string, inWidth: number, outWidth: number, rows: PlaRow[],
+    delay: number = MIN_DELAY): ComponentNode {
+    checkCount(inWidth, 1, MAX_WIDTH, 'PLA inWidth');
+    checkCount(outWidth, 1, MAX_WIDTH, 'PLA outWidth');
+    if (!Array.isArray(rows)) {
+      throw new Error('PLA rows must be an array');
+    }
+    const checked: PlaRow[] = new Array<PlaRow>(rows.length);
+    for (let i: number = 0; i < rows.length; i++) {
+      const row: PlaRow = rows[i];
+      if (row === null || row === undefined) {
+        throw new Error('PLA row ' + i + ' is missing');
+      }
+      if (row.inputs.length !== inWidth) {
+        throw new Error('PLA row ' + i + ' has ' + row.inputs.length +
+          ' input bits but expected ' + inWidth);
+      }
+      if (row.outputs.length !== outWidth) {
+        throw new Error('PLA row ' + i + ' has ' + row.outputs.length +
+          ' output bits but expected ' + outWidth);
+      }
+      checked[i] = row;
+    }
+    const inputs: Port[] = new Array<Port>(1);
+    inputs[0] = new Port(inWidth);
+    const outputs: Port[] = new Array<Port>(1);
+    outputs[0] = new Port(outWidth, delay);
+    return new ComponentNode(id, inputs, outputs,
+      new PlaEvaluator(inWidth, outWidth, checked));
   }
 
   /** A buffer with in0 and out; out is subject to the upstream out attribute. */
@@ -684,26 +830,43 @@ export class StandardComponents {
   }
 
   private static parityGate(id: string, width: number, inputCount: number,
-    delay: number, op: ParityOp, pull: PullMode): ComponentNode {
+    delay: number, op: ParityOp, pull: PullMode,
+    negated: boolean[] = []): ComponentNode {
     checkCount(inputCount, 1, MAX_WIDTH, 'parity gate inputCount');
+    const bits: boolean[] = StandardComponents.checkNegated(negated, inputCount);
     const inputs: Port[] = new Array<Port>(inputCount);
     for (let i: number = 0; i < inputCount; i++) {
       inputs[i] = new Port(width);
     }
     const outputs: Port[] = new Array<Port>(1);
     outputs[0] = new Port(width, delay);
-    return new ComponentNode(id, inputs, outputs, new ParityEvaluator(op, pull));
+    return new ComponentNode(id, inputs, outputs,
+      new ParityEvaluator(op, pull, bits));
   }
 
   private static gate(id: string, width: number, inputCount: number,
-    delay: number, op: GateOp): ComponentNode {
+    delay: number, op: GateOp, negated: boolean[] = []): ComponentNode {
     checkCount(inputCount, 1, MAX_WIDTH, 'gate inputCount');
+    const bits: boolean[] = StandardComponents.checkNegated(negated, inputCount);
     const inputs: Port[] = new Array<Port>(inputCount);
     for (let i: number = 0; i < inputCount; i++) {
       inputs[i] = new Port(width);
     }
     const outputs: Port[] = new Array<Port>(1);
     outputs[0] = new Port(width, delay);
-    return new ComponentNode(id, inputs, outputs, new GateEvaluator(op));
+    return new ComponentNode(id, inputs, outputs,
+      new GateEvaluator(op, bits));
+  }
+
+  private static checkNegated(negated: boolean[], inputCount: number): boolean[] {
+    const out: boolean[] = new Array<boolean>(inputCount);
+    for (let i: number = 0; i < inputCount; i++) {
+      const flag: boolean = i < negated.length ? negated[i] : false;
+      if (typeof flag !== 'boolean') {
+        throw new Error('Gate negation flag at index ' + i + ' is not a boolean');
+      }
+      out[i] = flag;
+    }
+    return out;
   }
 }

@@ -25,7 +25,7 @@ import { CircProject, pointKey } from './CircProject';
 import type { CircCircuit, CircComponent, CircPoint, CircWire } from './CircProject';
 import { Endpoint, Net } from './Net';
 import type { Point } from './Net';
-import { PullMode, StandardComponents } from './StandardComponents';
+import { PlaRow, PullMode, StandardComponents } from './StandardComponents';
 import { MAX_WIDTH, Sig, Value } from './Value';
 import type { SimulationResult } from './Simulator';
 
@@ -103,13 +103,22 @@ class DisjointSet {
 }
 
 class ExactlyOneEvaluator implements Evaluator {
+  private readonly negated: boolean[];
+
+  constructor(negated: boolean[] = []) {
+    this.negated = negated.slice();
+  }
+
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
     const width: number = node.outputWidth(0);
     const bits: Sig[] = new Array<Sig>(width);
     for (let bit: number = 0; bit < width; bit++) {
       let count: number = 0;
       for (let i: number = 0; i < inputs.length; i++) {
-        const value: Value = inputs[i].get(bit);
+        let value: Value = inputs[i].get(bit);
+        if (i < this.negated.length && this.negated[i]) {
+          value = value.not();
+        }
         if (value.equals(Value.TRUE)) {
           count++;
         } else if (!value.equals(Value.FALSE)) {
@@ -714,6 +723,9 @@ export class CircuitSimulationMapper {
     if (name === 'XNOR Gate' || name === 'Odd Parity' || name === 'Even Parity') {
       return CircuitSimulationMapper.mapParityGate(component, index);
     }
+    if (name === 'PLA') {
+      return CircuitSimulationMapper.mapPla(component, index);
+    }
     if (name === 'Buffer') {
       return CircuitSimulationMapper.mapBuffer(component, index);
     }
@@ -927,19 +939,8 @@ export class CircuitSimulationMapper {
       }
     }
     CircuitSimulationMapper.checkGateOutput(component, ctx);
-    const keys: string[] = Object.keys(component.attributes);
-    for (let k: number = 0; k < keys.length; k++) {
-      const key: string = keys[k];
-      if (key.startsWith('negate')) {
-        const value: string | undefined = component.attributes[key];
-        if (value !== undefined) {
-          const negated: boolean = CircuitSimulationMapper.parseBool(value, ctx + ' ' + key);
-          if (negated) {
-            throw new Error(ctx + ': inverted gate input "' + key + '" is not supported');
-          }
-        }
-      }
-    }
+    const negatedInputs: boolean[] = CircuitSimulationMapper.readNegatedInputs(
+      component, inputs, ctx);
     const isXor: boolean = name === 'XOR Gate';
     const bonusWidth: number = isXor ? 10 : 0;
     const negateOutput: boolean = name === 'NAND Gate' || name === 'NOR Gate';
@@ -957,23 +958,24 @@ export class CircuitSimulationMapper {
 
     let node: ComponentNode;
     if (name === 'AND Gate') {
-      node = StandardComponents.and(id, width, inputs);
+      node = StandardComponents.and(id, width, inputs, MIN_DELAY, negatedInputs);
     } else if (name === 'OR Gate') {
-      node = StandardComponents.or(id, width, inputs);
+      node = StandardComponents.or(id, width, inputs, MIN_DELAY, negatedInputs);
     } else if (name === 'XOR Gate') {
       if (xorOdd) {
-        node = StandardComponents.xor(id, width, inputs);
+        node = StandardComponents.xor(id, width, inputs, MIN_DELAY, negatedInputs);
       } else {
         const inputPorts: Port[] = new Array<Port>(inputs);
         for (let i: number = 0; i < inputs; i++) {
           inputPorts[i] = new Port(width);
         }
-        node = new ComponentNode(id, inputPorts, [new Port(width)], new ExactlyOneEvaluator());
+        node = new ComponentNode(id, inputPorts, [new Port(width)],
+          new ExactlyOneEvaluator(negatedInputs));
       }
     } else if (name === 'NAND Gate') {
-      node = StandardComponents.nand(id, width, inputs);
+      node = StandardComponents.nand(id, width, inputs, MIN_DELAY, negatedInputs);
     } else {
-      node = StandardComponents.nor(id, width, inputs);
+      node = StandardComponents.nor(id, width, inputs, MIN_DELAY, negatedInputs);
     }
 
     const ports: PortDef[] = new Array<PortDef>(inputs + 1);
@@ -987,7 +989,7 @@ export class CircuitSimulationMapper {
     };
     for (let i: number = 0; i < inputs; i++) {
       const off: CircPoint = CircuitSimulationMapper.gateInputOffset(
-        inputs, i, size, facing, bonusWidth, negateOutput);
+        inputs, i, size, facing, bonusWidth, negateOutput, negatedInputs[i]);
       ports[i + 1] = {
         upstreamIndex: i + 1,
         isOutput: false,
@@ -1014,6 +1016,8 @@ export class CircuitSimulationMapper {
       ['width', 'facing', 'size', 'inputs', 'label', 'labelFont', 'out', 'xor'] :
       ['width', 'facing', 'size', 'inputs', 'label', 'labelFont', 'out'];
     CircuitSimulationMapper.checkAllowedAttributes(component, allowed, inputs, ctx);
+    const negatedInputs: boolean[] = CircuitSimulationMapper.readNegatedInputs(
+      component, inputs, ctx);
     const pull: PullMode = CircuitSimulationMapper.readGateOutput(component, ctx);
     let oddParity: boolean = false;
     if (isXnor) {
@@ -1029,11 +1033,12 @@ export class CircuitSimulationMapper {
 
     let node: ComponentNode;
     if (isXnor) {
-      node = StandardComponents.xnor(id, width, inputs, oddParity, MIN_DELAY, pull);
+      node = StandardComponents.xnor(id, width, inputs, oddParity, MIN_DELAY, pull,
+        negatedInputs);
     } else if (name === 'Odd Parity') {
-      node = StandardComponents.oddParity(id, width, inputs, MIN_DELAY, pull);
+      node = StandardComponents.oddParity(id, width, inputs, MIN_DELAY, pull, negatedInputs);
     } else {
-      node = StandardComponents.evenParity(id, width, inputs, MIN_DELAY, pull);
+      node = StandardComponents.evenParity(id, width, inputs, MIN_DELAY, pull, negatedInputs);
     }
 
     const bonusWidth: number = isXnor ? 10 : 0;
@@ -1049,7 +1054,7 @@ export class CircuitSimulationMapper {
     };
     for (let i: number = 0; i < inputs; i++) {
       const off: CircPoint = CircuitSimulationMapper.gateInputOffset(
-        inputs, i, size, facing, bonusWidth, negateOutput);
+        inputs, i, size, facing, bonusWidth, negateOutput, negatedInputs[i]);
       ports[i + 1] = {
         upstreamIndex: i + 1,
         isOutput: false,
@@ -1060,6 +1065,120 @@ export class CircuitSimulationMapper {
       };
     }
     return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapPla(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const inWidth: number = CircuitSimulationMapper.readPlaWidth(component, 'in_width', ctx);
+    const outWidth: number = CircuitSimulationMapper.readPlaWidth(component, 'out_width', ctx);
+    const allowed: string[] = [
+      'facing', 'in_width', 'out_width', 'table', 'label', 'labelFont',
+      'label_loc', 'labelloc'
+    ];
+    CircuitSimulationMapper.checkAllowedAttributes(component, allowed, 0, ctx);
+    const tableRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'table');
+    const rows: PlaRow[] = CircuitSimulationMapper.parsePlaRows(
+      tableRaw === undefined ? '' : tableRaw, inWidth, outWidth, ctx);
+    const node: ComponentNode = StandardComponents.pla(id, inWidth, outWidth, rows);
+    const out: CircPoint = CircuitSimulationMapper.translateFacing(0, 0, facing, 50, 0);
+    const ports: PortDef[] = new Array<PortDef>(2);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: false,
+      nodeIndex: 0,
+      width: inWidth,
+      dx: 0,
+      dy: 0
+    };
+    ports[1] = {
+      upstreamIndex: 1,
+      isOutput: true,
+      nodeIndex: 0,
+      width: outWidth,
+      dx: out.x,
+      dy: out.y
+    };
+    return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static readPlaWidth(component: CircComponent, name: string, ctx: string): number {
+    const raw: string | undefined = CircuitSimulationMapper.readAttr(component, name);
+    if (raw === undefined) {
+      return 2;
+    }
+    let text: string = raw.trim();
+    if (text.startsWith('/')) {
+      text = text.substring(1);
+    }
+    const width: number = CircuitSimulationMapper.parseInt(text, ctx + ' ' + name);
+    if (width < 1 || width > MAX_WIDTH) {
+      throw new Error(ctx + ': PLA ' + name + ' must be in 1..' + MAX_WIDTH);
+    }
+    return width;
+  }
+
+  private static stripPlaSeparators(line: string): string {
+    return line.replace(/[|\s]/g, '').trim();
+  }
+
+  private static checkPlaChars(bits: string, name: string, ctx: string, rowNumber: number): void {
+    for (let i: number = 0; i < bits.length; i++) {
+      const ch: string = bits.charAt(i);
+      if (ch !== '0' && ch !== '1' && ch !== 'x') {
+        throw new Error(ctx + ': invalid PLA table row ' + rowNumber +
+          ' ' + name + ' bit "' + ch + '"');
+      }
+    }
+  }
+
+  private static parsePlaRows(text: string, inWidth: number, outWidth: number,
+    ctx: string): PlaRow[] {
+    const rows: PlaRow[] = [];
+    const lines: string[] = text.split('\n');
+    for (let lineIndex: number = 0; lineIndex < lines.length; lineIndex++) {
+      const line: string = lines[lineIndex];
+      const hash: number = line.indexOf('#');
+      const io: string = (hash >= 0 ? line.substring(0, hash) : line).trim();
+      if (io.length === 0) {
+        continue;
+      }
+      let inBits: string = '';
+      let outBits: string = '';
+      if (/^[01x]+\s+[01]+$/.test(io)) {
+        const sep: number = io.indexOf(' ');
+        if (sep < 0) {
+          continue;
+        }
+        inBits = io.substring(0, sep).trim();
+        outBits = io.substring(sep + 1).trim();
+      } else if (io.indexOf('||') >= 0) {
+        const sep: number = io.indexOf('||');
+        inBits = CircuitSimulationMapper.stripPlaSeparators(io.substring(0, sep));
+        outBits = CircuitSimulationMapper.stripPlaSeparators(io.substring(sep + 1));
+      } else {
+        throw new Error(ctx + ': invalid PLA table row ' + (lineIndex + 1) +
+          ' "' + line.trim() + '"');
+      }
+      if (inBits.length === 0 && outBits.length === 0) {
+        continue;
+      }
+      const rowNumber: number = lineIndex + 1;
+      CircuitSimulationMapper.checkPlaChars(inBits, 'input', ctx, rowNumber);
+      CircuitSimulationMapper.checkPlaChars(outBits, 'output', ctx, rowNumber);
+      if (inBits.length !== inWidth) {
+        throw new Error(ctx + ': PLA table row ' + rowNumber + ' has ' +
+          inBits.length + ' input bits but in_width is ' + inWidth);
+      }
+      if (outBits.length !== outWidth) {
+        throw new Error(ctx + ': PLA table row ' + rowNumber + ' has ' +
+          outBits.length + ' output bits but out_width is ' + outWidth);
+      }
+      rows.push(new PlaRow(inBits, outBits));
+    }
+    return rows;
   }
 
   private static mapBuffer(component: CircComponent, index: number): BuiltComponent {
@@ -1553,14 +1672,41 @@ export class CircuitSimulationMapper {
           throw new Error(ctx + ': invalid negated input attribute "' + key + '"');
         }
         const value: string | undefined = component.attributes[key];
-        if (value !== undefined &&
-          CircuitSimulationMapper.parseBool(value, ctx + ' ' + key)) {
-          throw new Error(ctx + ': inverted gate input "' + key + '" is not supported');
+        if (value !== undefined) {
+          CircuitSimulationMapper.parseBool(value, ctx + ' ' + key);
         }
         continue;
       }
       throw new Error(ctx + ': unknown attribute "' + key + '"');
     }
+  }
+
+  private static readNegatedInputs(component: CircComponent, inputCount: number,
+    ctx: string): boolean[] {
+    const negated: boolean[] = new Array<boolean>(inputCount);
+    for (let i: number = 0; i < inputCount; i++) {
+      negated[i] = false;
+    }
+    const keys: string[] = Object.keys(component.attributes);
+    for (let k: number = 0; k < keys.length; k++) {
+      const key: string = keys[k];
+      const match: RegExpExecArray | null = /^negate(\d+)$/.exec(key);
+      if (match === null) {
+        if (key.startsWith('negate')) {
+          throw new Error(ctx + ': invalid negated input attribute "' + key + '"');
+        }
+        continue;
+      }
+      const index: number = Number(match[1]);
+      if (!Number.isSafeInteger(index) || index < 0 || index >= inputCount) {
+        throw new Error(ctx + ': invalid negated input attribute "' + key + '"');
+      }
+      const value: string | undefined = component.attributes[key];
+      if (value !== undefined) {
+        negated[index] = CircuitSimulationMapper.parseBool(value, ctx + ' ' + key);
+      }
+    }
+    return negated;
   }
 
   /* ---------------------------------------------------------------- */
@@ -1596,7 +1742,8 @@ export class CircuitSimulationMapper {
   }
 
   private static gateInputOffset(inputs: number, index: number, size: number,
-    facing: string, bonusWidth: number, negateOutput: boolean): CircPoint {
+    facing: string, bonusWidth: number, negateOutput: boolean,
+    negatedInput: boolean): CircPoint {
     let skipStart: number;
     let skipDist: number;
     let skipLowerEven: number;
@@ -1635,7 +1782,8 @@ export class CircuitSimulationMapper {
         dy -= 10;
       }
     }
-    const dx: number = size + bonusWidth + (negateOutput ? 10 : 0);
+    const dx: number = size + bonusWidth + (negateOutput ? 10 : 0) +
+      (negatedInput ? 10 : 0);
     if (facing === 'north') {
       return { x: dy, y: dx };
     }

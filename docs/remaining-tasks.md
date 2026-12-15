@@ -47,7 +47,7 @@
 - [ ] RAM、ROM、Dual RAM、地址/数据位宽和 HEX 内容
 - [ ] Clock 器件接入真实编辑器和传播器
 - [x] 可控缓冲/反相器、三态与多驱动冲突
-- [ ] 可配置门输入数、负输入、门尺寸、朝向和位宽
+- [x] 可配置门输入数、负输入、门尺寸、朝向和位宽
 - [ ] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
 - [ ] Arithmetic 全部变体：Adder/Subtractor/Multiplier/Divider/Negator/Comparator/BitAdder/BitFinder/Shift
 - [ ] Floating Point 全部 18 个器件及特殊值语义
@@ -71,7 +71,7 @@
 ## 5. 完整器件库
 
 - [ ] Wiring 全部 14 个器件
-- [ ] Gates 全部 13 个器件
+- [x] Gates 全部 13 个器件
 - [ ] Plexers 全部 5 个器件
 - [ ] Arithmetic 全部 13 个器件
 - [ ] FPArithmetic 全部 18 个器件

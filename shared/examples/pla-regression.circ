@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="3.8.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <lib desc="#Gates" name="1"/>
+  <main name="PLA"/>
+  <circuit name="PLA">
+    <comp lib="0" loc="(100,100)" name="Pin">
+      <a name="label" val="A"/><a name="width" val="2"/>
+    </comp>
+    <comp lib="1" loc="(300,100)" name="PLA">
+      <a name="in_width" val="2"/><a name="out_width" val="2"/>
+      <a name="table">00 00
+01 10
+10 10
+11 01
+</a>
+    </comp>
+    <comp lib="0" loc="(350,100)" name="Pin">
+      <a name="facing" val="west"/><a name="label" val="P"/><a name="output" val="true"/><a name="width" val="2"/>
+    </comp>
+    <wire from="(100,100)" to="(300,100)"/>
+  </circuit>
+  <circuit name="Negation">
+    <comp lib="0" loc="(440,280)" name="Pin"><a name="label" val="A"/></comp>
+    <comp lib="0" loc="(450,320)" name="Pin"><a name="label" val="B"/></comp>
+    <comp lib="1" loc="(500,300)" name="AND Gate">
+      <a name="size" val="50"/><a name="inputs" val="2"/><a name="negate0" val="true"/>
+    </comp>
+    <comp lib="0" loc="(500,300)" name="Pin"><a name="facing" val="west"/><a name="label" val="N"/><a name="output" val="true"/></comp>
+  </circuit>
+</project>

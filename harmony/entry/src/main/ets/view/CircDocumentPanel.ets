@@ -39,6 +39,8 @@ export struct CircDocumentPanel {
   @State status: string = '正在加载示例电路…';
   @State outputText: string = 'S = -   C = -';
   @State simText: string = '未仿真';
+  @State circuitNames: string[] = [];
+  @State circuitChooser: boolean = false;
 
   onBack: () => void = () => {};
 
@@ -115,6 +117,14 @@ export struct CircDocumentPanel {
   setProject(project: CircProject, circuitName: string = ''): void {
     this.applyProject(project, circuitName, '已读取 .circ 文档');
     this.redraw();
+  }
+
+  /** Switches to another circuit in the current project. */
+  selectCircuit(name: string): void {
+    if (this.project !== null && this.project.circuit(name) !== null) {
+      this.applyProject(this.project, name, '已切换电路');
+      this.redraw();
+    }
   }
 
   /** Opens a .circ document through CircFileStore's system picker. */
@@ -257,9 +267,16 @@ export struct CircDocumentPanel {
     try {
       const result: SimulationResult = simulator.run();
       this.simulation = result;
-      const s: string = CircDocumentPanel.probeText(mapping, 'S', result);
-      const c: string = CircDocumentPanel.probeText(mapping, 'C', result);
-      this.outputText = 'S = ' + s + '   C = ' + c;
+      let text: string = '';
+      for (let i: number = 0; i < mapping.probes.length; i++) {
+        const probe: ProbeBinding = mapping.probes[i];
+        if (text.length > 0) {
+          text += '   ';
+        }
+        text += (probe.label.length > 0 ? probe.label : probe.componentId) + ' = ' +
+          mapping.readSimulatedProbe(probe.label, result).toBinaryString();
+      }
+      this.outputText = text;
       const a: string = CircDocumentPanel.pinText(mapping, 'A');
       const b: string = CircDocumentPanel.pinText(mapping, 'B');
       if (result.oscillatingNetIds.length > 0) {
@@ -311,6 +328,8 @@ export struct CircDocumentPanel {
         CircuitSimulationMapper.mapProject(project, circuitName);
       const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
       this.project = project;
+      this.circuitNames = project.circuitNames();
+      this.circuitChooser = false;
       this.circuit = project.circuit(circuitName.length > 0 ? circuitName : project.mainName);
       if (this.circuit === null) {
         this.circuit = project.mainCircuit();
@@ -376,15 +395,6 @@ export struct CircDocumentPanel {
       }
     }
     return this.store;
-  }
-
-  private static probeText(mapping: CircuitMappingResult, label: string,
-    result: SimulationResult): string {
-    const probe: ProbeBinding | null = mapping.findProbe(label);
-    if (probe === null) {
-      return '-';
-    }
-    return mapping.readSimulatedProbe(label, result).toBinaryString();
   }
 
   private static pinText(mapping: CircuitMappingResult, label: string): string {
@@ -814,18 +824,37 @@ export struct CircDocumentPanel {
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 6 })
 
-      Canvas(this.canvasCtx)
-        .width('100%')
+      if (this.circuitChooser) {
+        Scroll() {
+          Column() {
+            ForEach(this.circuitNames, (name: string) => {
+              Text(name)
+                .fontSize(16)
+                .fontColor('#dbeafe')
+                .width('100%')
+                .padding(14)
+                .onClick(() => {
+                  this.selectCircuit(name);
+                })
+            }, (name: string) => name)
+          }
+          .width('100%')
+        }
         .layoutWeight(1)
-        .backgroundColor(BACKGROUND_COLOR)
-        .onReady(() => {
-          this.ready = true;
-          this.fitView();
-          this.redraw();
-        })
-        .onTouch((event: TouchEvent) => {
-          this.handleTouch(event);
-        })
+      } else {
+        Canvas(this.canvasCtx)
+          .width('100%')
+          .layoutWeight(1)
+          .backgroundColor(BACKGROUND_COLOR)
+          .onReady(() => {
+            this.ready = true;
+            this.fitView();
+            this.redraw();
+          })
+          .onTouch((event: TouchEvent) => {
+            this.handleTouch(event);
+          })
+      }
 
       Row({ space: 8 }) {
         Text('打开')
@@ -860,6 +889,17 @@ export struct CircDocumentPanel {
           .borderRadius(9)
           .onClick(() => {
             this.fitView();
+          })
+        Text('电路')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .padding({ top: 9, bottom: 9 })
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .onClick(() => {
+            this.circuitChooser = !this.circuitChooser;
           })
         Text('返回')
           .fontSize(13)
