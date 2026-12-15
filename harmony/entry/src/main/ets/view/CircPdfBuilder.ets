@@ -15,8 +15,42 @@ export interface CircPdfBuildResult {
   landscape: boolean;
 }
 
+export enum CircPrintPaper {
+  A4 = 'A4',
+  LETTER = 'Letter'
+}
+
+export enum CircPrintOrientation {
+  AUTO = 'auto',
+  PORTRAIT = 'portrait',
+  LANDSCAPE = 'landscape'
+}
+
+export enum CircPrintScaleMode {
+  FIT_PAGE = 'fit',
+  ACTUAL_SIZE = 'actual'
+}
+
+export interface CircPdfOptions {
+  paper: CircPrintPaper;
+  orientation: CircPrintOrientation;
+  scaleMode: CircPrintScaleMode;
+}
+
+export function defaultCircPdfOptions(): CircPdfOptions {
+  return {
+    paper: CircPrintPaper.A4,
+    orientation: CircPrintOrientation.AUTO,
+    scaleMode: CircPrintScaleMode.FIT_PAGE
+  };
+}
+
 const A4_SHORT: number = 595;
 const A4_LONG: number = 842;
+const LETTER_SHORT: number = 612;
+const LETTER_LONG: number = 792;
+/** At 96 dpi one bitmap pixel maps to 0.75 PDF points for actual-size printing. */
+const ACTUAL_SIZE_PT_PER_PX: number = 0.75;
 const PAGE_MARGIN: number = 24;
 const PDF_HEADER: string = '%PDF-1.4\n';
 const PDF_BINARY_COMMENT: number[] = [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A];
@@ -28,6 +62,16 @@ export class CircPdfBuilder {
    * image is taller than it is wide and landscape otherwise.
    */
   static buildJpegPdf(jpeg: Uint8Array, imageWidth: number, imageHeight: number): CircPdfBuildResult {
+    return CircPdfBuilder.buildJpegPdfWithOptions(jpeg, imageWidth, imageHeight,
+      defaultCircPdfOptions());
+  }
+
+  /**
+   * Builds a one-page PDF that contains the given JPEG image using the chosen
+   * paper, orientation and scale options.
+   */
+  static buildJpegPdfWithOptions(jpeg: Uint8Array, imageWidth: number, imageHeight: number,
+    options: CircPdfOptions): CircPdfBuildResult {
     if (jpeg === null || jpeg === undefined || jpeg.length === 0) {
       throw new Error('PDF 图像数据为空');
     }
@@ -37,16 +81,36 @@ export class CircPdfBuilder {
       throw new Error('PDF 图像尺寸无效');
     }
 
-    const landscape: boolean = imgW > imgH;
-    const pageWidth: number = landscape ? A4_LONG : A4_SHORT;
-    const pageHeight: number = landscape ? A4_SHORT : A4_LONG;
-    const availW: number = pageWidth - PAGE_MARGIN * 2;
-    const availH: number = pageHeight - PAGE_MARGIN * 2;
-    const scale: number = Math.min(availW / imgW, availH / imgH);
-    const drawW: number = imgW * scale;
-    const drawH: number = imgH * scale;
-    const drawX: number = (pageWidth - drawW) / 2;
-    const drawY: number = (pageHeight - drawH) / 2;
+    const resolved: CircPdfOptions = options === null || options === undefined ?
+      defaultCircPdfOptions() : options;
+    const shortSide: number = resolved.paper === CircPrintPaper.LETTER ? LETTER_SHORT : A4_SHORT;
+    const longSide: number = resolved.paper === CircPrintPaper.LETTER ? LETTER_LONG : A4_LONG;
+    let landscape: boolean = imgW > imgH;
+    if (resolved.orientation === CircPrintOrientation.LANDSCAPE) {
+      landscape = true;
+    } else if (resolved.orientation === CircPrintOrientation.PORTRAIT) {
+      landscape = false;
+    }
+    const pageWidth: number = landscape ? longSide : shortSide;
+    const pageHeight: number = landscape ? shortSide : longSide;
+    let drawW: number;
+    let drawH: number;
+    let drawX: number;
+    let drawY: number;
+    if (resolved.scaleMode === CircPrintScaleMode.ACTUAL_SIZE) {
+      drawW = imgW * ACTUAL_SIZE_PT_PER_PX;
+      drawH = imgH * ACTUAL_SIZE_PT_PER_PX;
+      drawX = (pageWidth - drawW) / 2;
+      drawY = (pageHeight - drawH) / 2;
+    } else {
+      const availW: number = pageWidth - PAGE_MARGIN * 2;
+      const availH: number = pageHeight - PAGE_MARGIN * 2;
+      const scale: number = Math.min(availW / imgW, availH / imgH);
+      drawW = imgW * scale;
+      drawH = imgH * scale;
+      drawX = (pageWidth - drawW) / 2;
+      drawY = (pageHeight - drawH) / 2;
+    }
 
     const content: string = 'q\n' + CircPdfBuilder.num(drawW) + ' 0 0 ' + CircPdfBuilder.num(drawH) +
       ' ' + CircPdfBuilder.num(drawX) + ' ' + CircPdfBuilder.num(drawY) + ' cm\n/Im0 Do\nQ\n';

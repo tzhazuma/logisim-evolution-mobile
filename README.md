@@ -19,7 +19,8 @@
 - SVG 与 TikZ 矢量电路导出、项目仿真选项（步数上限、未定义输入策略、随机种子、存储器初始未知值）及选项对话框。
 - 偏好设置界面（主题、语言、默认速度、显示开关、工具路径）、JPEG/GIF/批量 ZIP 导出，以及 FPGA 网表与 VHDL/Verilog 导出。
 - 画布多选/框选/对齐/分布、批量属性编辑、导线绘制/拆分/合并/端点移动与网络诊断。
-- BLIF `.latch`、`.subckt` 层次展开与顺序仿真，扩展的项目仿真选项与偏好存储。
+- BLIF `.latch`/`.subckt`/`.clock` 层次展开与顺序仿真，VHDL 子集解析/生成/仿真核心，RV32IM SoC 汇编器/反汇编器/参考 CPU 核心。
+- 系统打印与打印选项（纸张/方向/缩放/灰度）、扩展的项目仿真选项与偏好存储。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
 共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准；Java 核心器件验收记录见 [`docs/device-acceptance-java.md`](docs/device-acceptance-java.md)。

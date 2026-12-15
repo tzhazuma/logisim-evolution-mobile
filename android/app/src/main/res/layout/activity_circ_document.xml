@@ -258,6 +258,12 @@
                 android:text="@string/circ_pdf" />
 
             <Button
+                android:id="@+id/btn_circ_print"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_print" />
+
+            <Button
                 android:id="@+id/btn_circ_svg"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

@@ -8,7 +8,12 @@
  *   .names [<input>...] <output>
  *     <input-pattern> <output-bit>
  *   .latch <input> <output> <type> <control> [<init>]
+ *   .mlatch <input> <output> <type> <control> [<init>]   (alias of .latch)
  *   .subckt <model> <formal>=<actual>...
+ *   .clock <name> <period>                              (clock metadata)
+ *   .gate <name> <inputs...> <output>                   (gate metadata)
+ *   .start_kiss ... .end_kiss                           (preserved FSM block)
+ *   .exdc / .encode / .code / .default_input_arrangement / .i/.o/.p/.s/.r
  *   .end
  *
  * Comments start with '#' and run to the end of a physical line and are
@@ -96,10 +101,11 @@ export class BlifLatch {
   readonly init: string;
   readonly hasControl: boolean;
   readonly hasInit: boolean;
+  readonly mlatch: boolean;
   readonly line: number;
 
   constructor(input: string, output: string, type: string, control: string,
-    init: string, hasControl: boolean, hasInit: boolean, line: number) {
+    init: string, hasControl: boolean, hasInit: boolean, mlatch: boolean, line: number) {
     this.input = input;
     this.output = output;
     this.type = type;
@@ -107,6 +113,7 @@ export class BlifLatch {
     this.init = init;
     this.hasControl = hasControl;
     this.hasInit = hasInit;
+    this.mlatch = mlatch;
     this.line = line;
   }
 
@@ -125,7 +132,8 @@ export class BlifLatch {
   }
 
   text(): string {
-    let line: string = '.latch ' + this.input + ' ' + this.output + ' ' + this.type;
+    let line: string = (this.mlatch ? '.mlatch ' : '.latch ') +
+      this.input + ' ' + this.output + ' ' + this.type;
     if (this.hasControl) {
       line += ' ' + this.control;
     } else if (this.hasInit) {
@@ -182,6 +190,78 @@ export class BlifSubckt {
       line += ' ' + pairs[i];
     }
     return line;
+  }
+}
+
+export class BlifClock {
+  readonly name: string;
+  readonly period: number;
+  readonly line: number;
+
+  constructor(name: string, period: number, line: number) {
+    this.name = name;
+    this.period = period;
+    this.line = line;
+  }
+
+  text(): string {
+    return '.clock ' + this.name + ' ' + String(this.period);
+  }
+}
+
+export class BlifGate {
+  readonly name: string;
+  readonly inputs: string[];
+  readonly output: string;
+  readonly line: number;
+
+  constructor(name: string, inputs: string[], output: string, line: number) {
+    this.name = name;
+    this.inputs = inputs.slice();
+    this.output = output;
+    this.line = line;
+  }
+
+  text(): string {
+    let line: string = '.gate ' + this.name;
+    for (let i: number = 0; i < this.inputs.length; i++) {
+      line += ' ' + this.inputs[i];
+    }
+    line += ' ' + this.output;
+    return line;
+  }
+}
+
+export class BlifFsmItem {
+  readonly command: string;
+  readonly args: string[];
+  readonly bodyLines: string[];
+  readonly block: boolean;
+  readonly line: number;
+
+  constructor(command: string, args: string[], bodyLines: string[], block: boolean,
+    line: number) {
+    this.command = command;
+    this.args = args.slice();
+    this.bodyLines = bodyLines.slice();
+    this.block = block;
+    this.line = line;
+  }
+
+  text(): string {
+    let out: string = this.command;
+    for (let i: number = 0; i < this.args.length; i++) {
+      out += ' ' + this.args[i];
+    }
+    if (!this.block) {
+      return out;
+    }
+    out += '\n';
+    for (let i: number = 0; i < this.bodyLines.length; i++) {
+      out += this.bodyLines[i] + '\n';
+    }
+    out += '.end_kiss';
+    return out;
   }
 }
 
@@ -309,6 +389,9 @@ export class BlifModel {
   readonly nodes: BlifNamesNode[];
   readonly latches: BlifLatch[];
   readonly subckts: BlifSubckt[];
+  readonly clocks: BlifClock[];
+  readonly gates: BlifGate[];
+  readonly fsmItems: BlifFsmItem[];
   readonly unknownDirectives: BlifDirective[];
   readonly comments: string[];
   private readonly evaluationOrder: BlifNamesNode[];
@@ -316,6 +399,7 @@ export class BlifModel {
   private constructor(name: string, inputNets: string[], outputNets: string[],
     nodes: BlifNamesNode[], evaluationOrder: BlifNamesNode[],
     latches: BlifLatch[], subckts: BlifSubckt[],
+    clocks: BlifClock[], gates: BlifGate[], fsmItems: BlifFsmItem[],
     unknownDirectives: BlifDirective[], comments: string[]) {
     this.name = name;
     this.inputNets = inputNets.slice();
@@ -323,6 +407,9 @@ export class BlifModel {
     this.nodes = nodes.slice();
     this.latches = latches.slice();
     this.subckts = subckts.slice();
+    this.clocks = clocks.slice();
+    this.gates = gates.slice();
+    this.fsmItems = fsmItems.slice();
     this.unknownDirectives = unknownDirectives.slice();
     this.comments = comments.slice();
     this.evaluationOrder = evaluationOrder.slice();
@@ -345,7 +432,16 @@ export class BlifModel {
     const latches: BlifLatch[] = [];
     const latchOutputs: Set<string> = new Set<string>();
     const subckts: BlifSubckt[] = [];
+    const clocks: BlifClock[] = [];
+    const gates: BlifGate[] = [];
+    const fsmItems: BlifFsmItem[] = [];
+    const clockNames: Set<string> = new Set<string>();
     const unknownDirectives: BlifDirective[] = [];
+    let inKiss: boolean = false;
+    let kissCommand: string = '';
+    let kissLine: number = 0;
+    let kissArgs: string[] = [];
+    let kissBody: string[] = [];
 
     let modelName: string = '';
     let modelSeen: boolean = false;
@@ -360,6 +456,29 @@ export class BlifModel {
       const text: string = logical.text;
       if (endSeen) {
         throw new Error('BLIF line ' + String(lineNo) + ': content after .end');
+      }
+      if (inKiss) {
+        const kissWords: string[] = BlifModel.tokenize(text);
+        const kissHead: string = kissWords.length > 0 ? kissWords[0].toLowerCase() : '';
+        if (kissHead === '.end_kiss') {
+          if (kissWords.length !== 1) {
+            throw new Error('BLIF line ' + String(lineNo) +
+              ': .end_kiss takes no arguments');
+          }
+          fsmItems.push(new BlifFsmItem(kissCommand, kissArgs, kissBody, true, kissLine));
+          inKiss = false;
+          kissArgs = [];
+          kissBody = [];
+          i++;
+          continue;
+        }
+        if (kissHead === '.start_kiss') {
+          throw new Error('BLIF line ' + String(lineNo) +
+            ': nested .start_kiss inside .start_kiss block');
+        }
+        kissBody.push(text);
+        i++;
+        continue;
       }
       if (!text.startsWith('.')) {
         throw new Error('BLIF line ' + String(lineNo) +
@@ -515,7 +634,7 @@ export class BlifModel {
         nodeOutputs.add(outputNet);
         nodes.push(new BlifNamesNode(outputNet, inputNames, rows, lineNo));
       } else if (command === '.latch') {
-        const latch: BlifLatch = BlifModel.parseLatch(words, lineNo);
+        const latch: BlifLatch = BlifModel.parseLatch(words, lineNo, false);
         if (inputSet.has(latch.output)) {
           throw new Error('BLIF line ' + String(lineNo) +
             ': .latch cannot drive declared input net "' + latch.output + '"');
@@ -530,6 +649,54 @@ export class BlifModel {
       } else if (command === '.subckt') {
         subckts.push(BlifModel.parseSubckt(words, lineNo));
         i++;
+      } else if (command === '.mlatch') {
+        const latch: BlifLatch = BlifModel.parseLatch(words, lineNo, true);
+        if (inputSet.has(latch.output)) {
+          throw new Error('BLIF line ' + String(lineNo) +
+            ': .mlatch cannot drive declared input net "' + latch.output + '"');
+        }
+        if (nodeOutputs.has(latch.output) || latchOutputs.has(latch.output)) {
+          throw new Error('BLIF line ' + String(lineNo) +
+            ': duplicate driver for net "' + latch.output + '"');
+        }
+        latchOutputs.add(latch.output);
+        latches.push(latch);
+        i++;
+      } else if (command === '.clock') {
+        const clock: BlifClock = BlifModel.parseClock(words, lineNo);
+        if (clockNames.has(clock.name)) {
+          throw new Error('BLIF line ' + String(lineNo) +
+            ': duplicate .clock declaration for "' + clock.name + '"');
+        }
+        clockNames.add(clock.name);
+        clocks.push(clock);
+        i++;
+      } else if (command === '.gate') {
+        gates.push(BlifModel.parseGate(words, lineNo));
+        i++;
+      } else if (command === '.start_kiss') {
+        inKiss = true;
+        kissCommand = command.toLowerCase();
+        kissLine = lineNo;
+        kissArgs = [];
+        for (let w: number = 1; w < words.length; w++) {
+          kissArgs.push(words[w]);
+        }
+        kissBody = [];
+        i++;
+      } else if (command === '.end_kiss') {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .end_kiss without matching .start_kiss');
+      } else if (command === '.exdc' || command === '.encode' || command === '.code' ||
+        command === '.default_input_arrangement' || command === '.i' || command === '.o' ||
+        command === '.p' || command === '.s' || command === '.r') {
+        const args: string[] = [];
+        for (let w: number = 1; w < words.length; w++) {
+          args.push(words[w]);
+        }
+        BlifModel.validateFsmDirective(command.toLowerCase(), args, lineNo);
+        fsmItems.push(new BlifFsmItem(command.toLowerCase(), args, [], false, lineNo));
+        i++;
       } else if (command === '.end') {
         if (words.length !== 1) {
           throw new Error('BLIF line ' + String(lineNo) + ': .end takes no arguments');
@@ -542,6 +709,10 @@ export class BlifModel {
       }
     }
 
+    if (inKiss) {
+      throw new Error('BLIF line ' + String(kissLine) +
+        ': unterminated .start_kiss block (missing .end_kiss)');
+    }
     if (!modelSeen) {
       throw new Error('BLIF: missing .model statement');
     }
@@ -554,6 +725,12 @@ export class BlifModel {
           ': .latch cannot drive declared input net "' + latches[l].output + '"');
       }
     }
+    for (let g: number = 0; g < gates.length; g++) {
+      if (inputSet.has(gates[g].output)) {
+        throw new Error('BLIF line ' + String(gates[g].line) +
+          ': .gate cannot drive declared input net "' + gates[g].output + '"');
+      }
+    }
     const inputNets: string[] = BlifModel.sortedStrings(declaredInputs);
     const outputNets: string[] = BlifModel.sortedStrings(declaredOutputs);
     const producerByNet: Map<string, BlifNamesNode> = new Map<string, BlifNamesNode>();
@@ -562,10 +739,11 @@ export class BlifModel {
     }
     const order: BlifNamesNode[] = BlifModel.buildEvaluationOrder(nodes, producerByNet, inputSet);
     return new BlifModel(modelName, inputNets, outputNets, nodes, order, latches, subckts,
-      unknownDirectives, comments);
+      clocks, gates, fsmItems, unknownDirectives, comments);
   }
 
-  private static parseLatch(words: string[], lineNo: number): BlifLatch {
+  private static parseLatch(words: string[], lineNo: number,
+    mlatch: boolean): BlifLatch {
     if (words.length < 4) {
       throw new Error('BLIF line ' + String(lineNo) +
         ': .latch requires <input> <output> <type> <control> [<init>]');
@@ -621,7 +799,76 @@ export class BlifModel {
         hasInit = true;
       }
     }
-    return new BlifLatch(input, output, type, control, init, hasControl, hasInit, lineNo);
+    return new BlifLatch(input, output, type, control, init, hasControl, hasInit,
+      mlatch, lineNo);
+  }
+
+  private static parseClock(words: string[], lineNo: number): BlifClock {
+    if (words.length !== 3) {
+      throw new Error('BLIF line ' + String(lineNo) +
+        ': .clock requires <name> <period>');
+    }
+    BlifModel.validateName(words[1], lineNo, 'clock name');
+    const period: number = Number(words[2]);
+    if (!Number.isFinite(period) || period <= 0) {
+      throw new Error('BLIF line ' + String(lineNo) +
+        ': invalid .clock period "' + words[2] + '" (expected a positive number)');
+    }
+    return new BlifClock(words[1], period, lineNo);
+  }
+
+  private static parseGate(words: string[], lineNo: number): BlifGate {
+    if (words.length < 4) {
+      throw new Error('BLIF line ' + String(lineNo) +
+        ': .gate requires <name> <inputs...> <output>');
+    }
+    const name: string = words[1];
+    BlifModel.validateName(name, lineNo, 'gate name');
+    const output: string = words[words.length - 1];
+    BlifModel.validateOutputNet(output, lineNo);
+    const inputs: string[] = [];
+    for (let w: number = 2; w < words.length - 1; w++) {
+      BlifModel.validateName(words[w], lineNo, 'gate input');
+      inputs.push(words[w]);
+    }
+    return new BlifGate(name, inputs, output, lineNo);
+  }
+
+  private static validateFsmDirective(command: string, args: string[],
+    lineNo: number): void {
+    if (command === '.i' || command === '.o' || command === '.p' || command === '.s') {
+      if (args.length !== 1 || !/^[0-9]+$/.test(args[0])) {
+        throw new Error('BLIF line ' + String(lineNo) + ': ' + command +
+          ' requires exactly one non-negative integer');
+      }
+    } else if (command === '.r') {
+      if (args.length === 0) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .r requires at least one state name');
+      }
+      for (let a: number = 0; a < args.length; a++) {
+        BlifModel.validateName(args[a], lineNo, 'state name');
+      }
+    } else if (command === '.encode') {
+      if (args.length < 2) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .encode requires at least two arguments');
+      }
+    } else if (command === '.code') {
+      if (args.length === 0) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .code requires at least one argument');
+      }
+    } else if (command === '.default_input_arrangement') {
+      if (args.length !== 1) {
+        throw new Error('BLIF line ' + String(lineNo) +
+          ': .default_input_arrangement requires exactly one argument');
+      }
+    } else if (command === '.exdc') {
+      for (let a: number = 0; a < args.length; a++) {
+        BlifModel.validateName(args[a], lineNo, 'exdc name');
+      }
+    }
   }
 
   private static parseInit(token: string, lineNo: number): string {
@@ -714,6 +961,30 @@ export class BlifModel {
     for (let i: number = 0; i < latches.length; i++) {
       lines.push(latches[i].text());
     }
+    const clocks: BlifClock[] = this.clocks.slice();
+    clocks.sort((left: BlifClock, right: BlifClock): number =>
+      BlifModel.compareStrings(left.name, right.name));
+    for (let i: number = 0; i < clocks.length; i++) {
+      lines.push(clocks[i].text());
+    }
+    const gates: BlifGate[] = this.gates.slice();
+    gates.sort((left: BlifGate, right: BlifGate): number => {
+      let cmp: number = BlifModel.compareStrings(left.name, right.name);
+      if (cmp !== 0) {
+        return cmp;
+      }
+      cmp = BlifModel.compareStrings(left.output, right.output);
+      if (cmp !== 0) {
+        return cmp;
+      }
+      return BlifModel.compareStrings(left.inputs.join(' '), right.inputs.join(' '));
+    });
+    for (let i: number = 0; i < gates.length; i++) {
+      lines.push(gates[i].text());
+    }
+    for (let i: number = 0; i < this.fsmItems.length; i++) {
+      lines.push(this.fsmItems[i].text());
+    }
     const subckts: BlifSubckt[] = this.subckts.slice();
     subckts.sort((left: BlifSubckt, right: BlifSubckt): number =>
       BlifModel.compareStrings(left.sortKey(), right.sortKey()));
@@ -770,12 +1041,109 @@ export class BlifModel {
     if (!BlifModel.stringArraysEqual(subLeft, subRight)) {
       return false;
     }
+    if (!BlifModel.stringArraysEqual(BlifModel.canonicalClocks(this.clocks),
+      BlifModel.canonicalClocks(other.clocks))) {
+      return false;
+    }
+    if (!BlifModel.stringArraysEqual(BlifModel.canonicalGates(this.gates),
+      BlifModel.canonicalGates(other.gates))) {
+      return false;
+    }
+    if (!BlifModel.stringArraysEqual(BlifModel.canonicalFsmItems(this.fsmItems),
+      BlifModel.canonicalFsmItems(other.fsmItems))) {
+      return false;
+    }
     const dirLeft: string[] = BlifModel.canonicalDirectives(this.unknownDirectives);
     const dirRight: string[] = BlifModel.canonicalDirectives(other.unknownDirectives);
     if (!BlifModel.stringArraysEqual(dirLeft, dirRight)) {
       return false;
     }
     return BlifModel.stringArraysEqual(this.comments, other.comments);
+  }
+
+  fsmBlocks(): BlifFsmItem[] {
+    const result: BlifFsmItem[] = [];
+    for (let i: number = 0; i < this.fsmItems.length; i++) {
+      if (this.fsmItems[i].block) {
+        result.push(this.fsmItems[i]);
+      }
+    }
+    return result;
+  }
+
+  fsmDirectives(): BlifFsmItem[] {
+    const result: BlifFsmItem[] = [];
+    for (let i: number = 0; i < this.fsmItems.length; i++) {
+      if (!this.fsmItems[i].block) {
+        result.push(this.fsmItems[i]);
+      }
+    }
+    return result;
+  }
+
+  exdcDirectives(): BlifFsmItem[] {
+    const result: BlifFsmItem[] = [];
+    for (let i: number = 0; i < this.fsmItems.length; i++) {
+      if (!this.fsmItems[i].block && this.fsmItems[i].command === '.exdc') {
+        result.push(this.fsmItems[i]);
+      }
+    }
+    return result;
+  }
+
+  clock(clockName: string): BlifClock | null {
+    for (let i: number = 0; i < this.clocks.length; i++) {
+      if (this.clocks[i].name === clockName) {
+        return this.clocks[i];
+      }
+    }
+    return null;
+  }
+
+  hasClock(): boolean {
+    return this.clocks.length > 0;
+  }
+
+  hasGates(): boolean {
+    return this.gates.length > 0;
+  }
+
+  hasFsm(): boolean {
+    return this.fsmItems.length > 0;
+  }
+
+  signalNames(): string[] {
+    const names: Set<string> = new Set<string>();
+    for (let i: number = 0; i < this.inputNets.length; i++) {
+      names.add(this.inputNets[i]);
+    }
+    for (let i: number = 0; i < this.outputNets.length; i++) {
+      names.add(this.outputNets[i]);
+    }
+    for (let n: number = 0; n < this.nodes.length; n++) {
+      names.add(this.nodes[n].output);
+      for (let k: number = 0; k < this.nodes[n].inputs.length; k++) {
+        names.add(this.nodes[n].inputs[k]);
+      }
+    }
+    for (let l: number = 0; l < this.latches.length; l++) {
+      names.add(this.latches[l].input);
+      names.add(this.latches[l].output);
+      if (this.latches[l].hasControl &&
+        this.latches[l].control.toUpperCase() !== 'NIL') {
+        names.add(this.latches[l].control);
+      }
+    }
+    for (let c: number = 0; c < this.clocks.length; c++) {
+      names.add(this.clocks[c].name);
+    }
+    for (let g: number = 0; g < this.gates.length; g++) {
+      names.add(this.gates[g].output);
+      for (let k: number = 0; k < this.gates[g].inputs.length; k++) {
+        names.add(this.gates[g].inputs[k]);
+      }
+    }
+    return Array.from(names.values());
   }
 
   evaluate(inputs: Value[]): Value[] {
@@ -845,12 +1213,41 @@ export class BlifModel {
   }
 
   step(inputs: Value[], state: BlifSequentialState, clock: Sig): Value[] {
+    return this.stepInternal(inputs, state, clock, '', BLIF_STATE_UNKNOWN);
+  }
+
+  /**
+   * Advances one deterministic full cycle of the single `.clock` declared clock:
+   * one step with the clock low, then one step with the clock high (rising edge).
+   * The declared clock net is injected into level evaluation at each half-step.
+   */
+  stepClock(state: BlifSequentialState, inputs?: Value[]): Value[] {
+    if (this.clocks.length !== 1) {
+      throw new Error('BLIF stepClock requires exactly one .clock declaration, found ' +
+        String(this.clocks.length));
+    }
+    const clockName: string = this.clocks[0].name;
+    let values: Value[] = [];
+    if (inputs !== undefined) {
+      values = inputs;
+    } else {
+      for (let i: number = 0; i < this.inputs.length; i++) {
+        values.push(Value.UNKNOWN);
+      }
+    }
+    this.stepInternal(values, state, Sig.ZERO, clockName, BLIF_STATE_ZERO);
+    return this.stepInternal(values, state, Sig.ONE, clockName, BLIF_STATE_ONE);
+  }
+
+  private stepInternal(inputs: Value[], state: BlifSequentialState, clock: Sig,
+    clockNet: string, clockLevel: number): Value[] {
     this.ensureFlat();
     if (inputs.length !== this.inputs.length) {
       throw new Error('BLIF model "' + this.name + '" expects ' +
         String(this.inputs.length) + ' input values, got ' + String(inputs.length));
     }
-    const levels: Map<string, number> = this.evaluateLevels(inputs, state);
+    const levels: Map<string, number> =
+      this.evaluateLevels(inputs, state, clockNet, clockLevel);
     const nextValues: Map<string, number> = new Map<string, number>();
     const nextControls: Map<string, number> = new Map<string, number>();
     for (let i: number = 0; i < this.latches.length; i++) {
@@ -875,7 +1272,8 @@ export class BlifModel {
       state.setLatchState(output, level,
         control === undefined ? BLIF_STATE_UNKNOWN : control);
     });
-    const nextLevels: Map<string, number> = this.evaluateLevels(inputs, state);
+    const nextLevels: Map<string, number> =
+      this.evaluateLevels(inputs, state, clockNet, clockLevel);
     return this.translateOutputs(nextLevels);
   }
 
@@ -906,7 +1304,8 @@ export class BlifModel {
     const order: BlifNamesNode[] = BlifModel.buildEvaluationOrder(ctx.nodes,
       producerByNet, inputSet);
     return new BlifModel(this.name, this.inputNets, this.outputNets, ctx.nodes, order,
-      ctx.latches, [], this.unknownDirectives, this.comments);
+      ctx.latches, [], this.clocks, this.gates, this.fsmItems, this.unknownDirectives,
+      this.comments);
   }
 
   private expandInto(ctx: BlifFlattenContext, source: BlifModel,
@@ -937,7 +1336,7 @@ export class BlifModel {
         control = BlifModel.renameNet(control, rename, prefix);
       }
       ctx.latches.push(new BlifLatch(input, out, latch.type, control, latch.init,
-        latch.hasControl, latch.hasInit, latch.line));
+        latch.hasControl, latch.hasInit, latch.mlatch, latch.line));
     }
     for (let s: number = 0; s < source.subckts.length; s++) {
       const sub: BlifSubckt = source.subckts[s];
@@ -980,7 +1379,8 @@ export class BlifModel {
     }
   }
 
-  private evaluateLevels(inputs: Value[], state: BlifSequentialState): Map<string, number> {
+  private evaluateLevels(inputs: Value[], state: BlifSequentialState,
+    clockNet: string = '', clockLevel: number = BLIF_STATE_UNKNOWN): Map<string, number> {
     const levels: Map<string, number> = new Map<string, number>();
     levels.set('$false', BLIF_STATE_ZERO);
     levels.set('$true', BLIF_STATE_ONE);
@@ -1002,6 +1402,9 @@ export class BlifModel {
         level = this.effectiveInitialLevel(latch);
       }
       levels.set(latch.output, level as number);
+    }
+    if (clockNet.length > 0) {
+      levels.set(clockNet, clockLevel);
     }
     for (let k: number = 0; k < this.evaluationOrder.length; k++) {
       const node: BlifNamesNode = this.evaluationOrder[k];
@@ -1219,6 +1622,34 @@ export class BlifModel {
     }
     out.sort((left: string, right: string): number =>
       BlifModel.compareStrings(left, right));
+    return out;
+  }
+
+  private static canonicalClocks(clocks: BlifClock[]): string[] {
+    const out: string[] = new Array<string>(clocks.length);
+    for (let i: number = 0; i < clocks.length; i++) {
+      out[i] = clocks[i].text();
+    }
+    out.sort((left: string, right: string): number =>
+      BlifModel.compareStrings(left, right));
+    return out;
+  }
+
+  private static canonicalGates(gates: BlifGate[]): string[] {
+    const out: string[] = new Array<string>(gates.length);
+    for (let i: number = 0; i < gates.length; i++) {
+      out[i] = gates[i].text();
+    }
+    out.sort((left: string, right: string): number =>
+      BlifModel.compareStrings(left, right));
+    return out;
+  }
+
+  private static canonicalFsmItems(items: BlifFsmItem[]): string[] {
+    const out: string[] = new Array<string>(items.length);
+    for (let i: number = 0; i < items.length; i++) {
+      out[i] = items[i].text();
+    }
     return out;
   }
 

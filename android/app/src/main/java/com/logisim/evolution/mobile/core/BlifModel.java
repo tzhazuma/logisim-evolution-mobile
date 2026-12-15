@@ -25,12 +25,20 @@ import java.util.function.UnaryOperator;
  * output UNKNOWN, and ERROR propagates with definite mismatch dominating error and a definite 1
  * dominating error at the cover output.
  *
- * <p>Sequential elements are {@code .latch <input> <output> <type> <control> [<init>]} with
- * types {@code re} (rising edge), {@code fe} (falling edge), {@code ah} (active high level),
- * {@code al} (active low level), {@code as} (asynchronous, transparent to input), {@code high}
- * and {@code low} (constant devices). Hierarchical instantiations are
+ * <p>Sequential elements are {@code .latch <input> <output> <type> <control> [<init>]} (and its
+ * alias {@code .mlatch}) with types {@code re} (rising edge), {@code fe} (falling edge), {@code ah}
+ * (active high level), {@code al} (active low level), {@code as} (asynchronous, transparent to
+ * input), {@code high} and {@code low} (constant devices). Hierarchical instantiations are
  * {@code .subckt <model> <formal>=<actual>...} and are resolved/flattened through a
  * {@link ModelResolver}, a model map, or {@link #flatten()}.
+ *
+ * <p>Declared clock metadata is {@code .clock <name> <period>} and is used by
+ * {@link #stepClock(Map, SequentialState)} to perform a deterministic low-then-high clock cycle.
+ * {@code .gate <name> <inputs...> <output>} is parsed, validated and exposed as metadata (no
+ * logic synthesis). FSM directives ({@code .exdc}, {@code .encode}, {@code .code},
+ * {@code .default_input_arrangement}, {@code .i/.o/.p/.s/.r} outside a block, and
+ * {@code .start_kiss} ... {@code .end_kiss} blocks) are validated, represented and preserved
+ * verbatim for round-tripping.
  */
 public final class BlifModel {
 
@@ -40,8 +48,13 @@ public final class BlifModel {
             "re", "fe", "ah", "al", "as", "high", "low");
 
     public static final List<String> LIMITATIONS = List.of(
-            "BLIF: supported commands are .model/.inputs/.outputs/.names/.latch/.subckt/.end; "
-                    + "unknown dot directives and comments are preserved",
+            "BLIF: supported commands are .model/.inputs/.outputs/.names/.latch/.mlatch/.subckt/.end; "
+                    + ".clock and .gate are recorded as metadata, FSM directives and .start_kiss/.end_kiss "
+                    + "blocks are validated and preserved, and unknown dot directives and comments are preserved",
+            "BLIF: .clock drives stepClock(Map, SequentialState) which runs one low-then-high cycle; "
+                    + "multiple .clock declarations require using step(...) directly",
+            "BLIF: .gate is metadata only (name, inputs, output) and is not synthesized or evaluated; "
+                    + ".exdc blocks are preserved as directives and are not merged into a don't-care set",
             "BLIF: .latch types are re, fe, ah, al, as, high and low; edge latches evolve only "
                     + "when step() sees a definite control transition",
             "BLIF: .subckt instances reference other parsed BlifModel values and must be "
@@ -180,10 +193,11 @@ public final class BlifModel {
         private final char init;
         private final boolean hasControl;
         private final boolean hasInit;
+        private final boolean mlatch;
         private final int line;
 
         Latch(String input, String output, String type, String control, char init,
-                boolean hasControl, boolean hasInit, int line) {
+                boolean hasControl, boolean hasInit, boolean mlatch, int line) {
             this.input = input;
             this.output = output;
             this.type = type;
@@ -191,6 +205,7 @@ public final class BlifModel {
             this.init = init;
             this.hasControl = hasControl;
             this.hasInit = hasInit;
+            this.mlatch = mlatch;
             this.line = line;
         }
 
@@ -222,6 +237,11 @@ public final class BlifModel {
             return hasInit;
         }
 
+        /** True when declared with the {@code .mlatch} alias of {@code .latch}. */
+        public boolean isMlatch() {
+            return mlatch;
+        }
+
         public int line() {
             return line;
         }
@@ -243,7 +263,7 @@ public final class BlifModel {
 
         @Override
         public String toString() {
-            return ".latch " + input + " " + output + " " + type
+            return (mlatch ? ".mlatch " : ".latch ") + input + " " + output + " " + type
                     + (hasControl ? " " + control : "")
                     + (hasInit ? " " + init : "");
         }
@@ -297,6 +317,152 @@ public final class BlifModel {
                 out.append(' ').append(formals.get(i)).append('=').append(actuals.get(i));
             }
             return out.toString();
+        }
+    }
+
+    /** A declared clock: {@code .clock <name> <period>}. */
+    public static final class Clock {
+        private final String name;
+        private final double period;
+        private final int line;
+
+        Clock(String name, double period, int line) {
+            this.name = name;
+            this.period = period;
+            this.line = line;
+        }
+
+        public String name() {
+            return name;
+        }
+
+        public double period() {
+            return period;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        public String text() {
+            final var periodText = period == Math.rint(period)
+                    && Math.abs(period) < 1e15
+                    ? Long.toString((long) period) : Double.toString(period);
+            return ".clock " + name + " " + periodText;
+        }
+
+        @Override
+        public String toString() {
+            return text();
+        }
+    }
+
+    /** A declared gate: {@code .gate <name> <inputs...> <output>} (metadata only). */
+    public static final class Gate {
+        private final String name;
+        private final List<String> inputs;
+        private final String output;
+        private final int line;
+
+        Gate(String name, List<String> inputs, String output, int line) {
+            this.name = name;
+            this.inputs = List.copyOf(inputs);
+            this.output = output;
+            this.line = line;
+        }
+
+        public String name() {
+            return name;
+        }
+
+        public List<String> inputs() {
+            return inputs;
+        }
+
+        public String output() {
+            return output;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        public String text() {
+            final var out = new StringBuilder(".gate ").append(name);
+            for (final var input : inputs) {
+                out.append(' ').append(input);
+            }
+            out.append(' ').append(output);
+            return out.toString();
+        }
+
+        @Override
+        public String toString() {
+            return text();
+        }
+    }
+
+    /**
+     * One FSM-related directive or block. Block items represent {@code .start_kiss} ...
+     * {@code .end_kiss}; directives represent {@code .exdc}, {@code .encode}, {@code .code},
+     * {@code .default_input_arrangement}, or {@code .i/.o/.p/.s/.r} outside a kiss block.
+     */
+    public static final class FsmItem {
+        private final String command;
+        private final List<String> args;
+        private final List<String> bodyLines;
+        private final boolean block;
+        private final int line;
+
+        FsmItem(String command, List<String> args, List<String> bodyLines, boolean block,
+                int line) {
+            this.command = command;
+            this.args = List.copyOf(args);
+            this.bodyLines = List.copyOf(bodyLines);
+            this.block = block;
+            this.line = line;
+        }
+
+        /** Lower-case command including the leading dot. */
+        public String command() {
+            return command;
+        }
+
+        public List<String> args() {
+            return args;
+        }
+
+        public List<String> bodyLines() {
+            return bodyLines;
+        }
+
+        public boolean isBlock() {
+            return block;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        public String text() {
+            final var out = new StringBuilder(command);
+            for (final var arg : args) {
+                out.append(' ').append(arg);
+            }
+            if (!block) {
+                return out.toString();
+            }
+            out.append('\n');
+            for (final var bodyLine : bodyLines) {
+                out.append(bodyLine).append('\n');
+            }
+            out.append(".end_kiss");
+            return out.toString();
+        }
+
+        @Override
+        public String toString() {
+            return text();
         }
     }
 
@@ -365,13 +531,17 @@ public final class BlifModel {
     private final List<Node> nodes;
     private final List<Latch> latches;
     private final List<Subcircuit> subcircuits;
+    private final List<Clock> clocks;
+    private final List<Gate> gates;
+    private final List<FsmItem> fsmItems;
     private final List<UnknownDirective> unknownDirectives;
     private final List<String> comments;
     private final String parseError;
 
     private BlifModel(String modelName, List<String> inputNames, List<String> outputNames,
             List<String> nodeOrder, List<Node> nodes, List<Latch> latches,
-            List<Subcircuit> subcircuits, List<UnknownDirective> unknownDirectives,
+            List<Subcircuit> subcircuits, List<Clock> clocks, List<Gate> gates,
+            List<FsmItem> fsmItems, List<UnknownDirective> unknownDirectives,
             List<String> comments, String parseError) {
         this.modelName = modelName == null ? "" : modelName;
         this.inputNames = List.copyOf(inputNames);
@@ -380,6 +550,9 @@ public final class BlifModel {
         this.nodes = List.copyOf(nodes);
         this.latches = List.copyOf(latches);
         this.subcircuits = List.copyOf(subcircuits);
+        this.clocks = List.copyOf(clocks);
+        this.gates = List.copyOf(gates);
+        this.fsmItems = List.copyOf(fsmItems);
         this.unknownDirectives = List.copyOf(unknownDirectives);
         this.comments = List.copyOf(comments);
         this.parseError = parseError;
@@ -387,7 +560,7 @@ public final class BlifModel {
 
     private static BlifModel invalid(String message) {
         return new BlifModel("", List.of(), List.of(), List.of(), List.of(), List.of(),
-                List.of(), List.of(), List.of(), message);
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), message);
     }
 
     /**
@@ -438,6 +611,61 @@ public final class BlifModel {
         return subcircuits;
     }
 
+    public List<Clock> clocks() {
+        return clocks;
+    }
+
+    /** Returns the clock with the given signal name, or null when none is declared. */
+    public Clock clock(String clockName) {
+        for (final var clock : clocks) {
+            if (clock.name.equals(clockName)) {
+                return clock;
+            }
+        }
+        return null;
+    }
+
+    public List<Gate> gates() {
+        return gates;
+    }
+
+    /** All FSM directives and kiss blocks in source order. */
+    public List<FsmItem> fsmItems() {
+        return fsmItems;
+    }
+
+    /** Only {@code .start_kiss} ... {@code .end_kiss} blocks. */
+    public List<FsmItem> fsmBlocks() {
+        final var blocks = new ArrayList<FsmItem>();
+        for (final var item : fsmItems) {
+            if (item.isBlock()) {
+                blocks.add(item);
+            }
+        }
+        return Collections.unmodifiableList(blocks);
+    }
+
+    /** Only standalone FSM directives (including {@code .exdc}). */
+    public List<FsmItem> fsmDirectives() {
+        final var directives = new ArrayList<FsmItem>();
+        for (final var item : fsmItems) {
+            if (!item.isBlock()) {
+                directives.add(item);
+            }
+        }
+        return Collections.unmodifiableList(directives);
+    }
+
+    public List<FsmItem> exdcDirectives() {
+        final var result = new ArrayList<FsmItem>();
+        for (final var item : fsmItems) {
+            if (!item.isBlock() && ".exdc".equals(item.command)) {
+                result.add(item);
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
     public List<UnknownDirective> unknownDirectives() {
         return unknownDirectives;
     }
@@ -448,6 +676,18 @@ public final class BlifModel {
 
     public boolean hasLatches() {
         return !latches.isEmpty();
+    }
+
+    public boolean hasClock() {
+        return !clocks.isEmpty();
+    }
+
+    public boolean hasGates() {
+        return !gates.isEmpty();
+    }
+
+    public boolean hasFsm() {
+        return !fsmItems.isEmpty();
     }
 
     public boolean hasSubcircuits() {
@@ -487,6 +727,13 @@ public final class BlifModel {
         }
         for (final var sub : subcircuits) {
             names.addAll(sub.actuals);
+        }
+        for (final var clock : clocks) {
+            names.add(clock.name);
+        }
+        for (final var gate : gates) {
+            names.addAll(gate.inputs);
+            names.add(gate.output);
         }
         return Collections.unmodifiableSet(names);
     }
@@ -596,6 +843,35 @@ public final class BlifModel {
             SequentialState state, boolean clockHigh) {
         return step(inputValues, state,
                 clockHigh ? Value.Signal.TRUE : Value.Signal.FALSE);
+    }
+
+    /**
+     * Advances the model by one deterministic full cycle of the single clock declared with
+     * {@code .clock <name> <period>}. The declared clock net is driven low for one step and then
+     * high for one step (rising edge at the second step); both explicit clock values and the
+     * declared clock signal net are supplied to latches controlled by that clock.
+     */
+    public Map<String, Value.Signal> stepClock(Map<String, Value.Signal> inputValues,
+            SequentialState state) {
+        if (clocks.size() != 1) {
+            throw new IllegalStateException("stepClock requires exactly one .clock declaration, found "
+                    + clocks.size());
+        }
+        final var clockName = clocks.get(0).name;
+        final var lowInputs = new LinkedHashMap<String, Value.Signal>();
+        if (inputValues != null) {
+            lowInputs.putAll(inputValues);
+        }
+        lowInputs.put(clockName, Value.Signal.FALSE);
+        step(lowInputs, state, Value.Signal.FALSE);
+        final var highInputs = new LinkedHashMap<String, Value.Signal>(lowInputs);
+        highInputs.put(clockName, Value.Signal.TRUE);
+        return step(highInputs, state, Value.Signal.TRUE);
+    }
+
+    /** Convenience overload of {@link #stepClock(Map, SequentialState)} with no input values. */
+    public Map<String, Value.Signal> stepClock(SequentialState state) {
+        return stepClock(Map.of(), state);
     }
 
     private static Value.Signal resolveControl(Latch latch, Map<String, Value.Signal> env,
@@ -718,7 +994,8 @@ public final class BlifModel {
             order.add(node.output);
         }
         return new BlifModel(modelName, inputNames, outputNames, order, ctx.nodes,
-                ctx.latches, List.of(), unknownDirectives, comments, null);
+                ctx.latches, List.of(), clocks, gates, fsmItems, unknownDirectives, comments,
+                null);
     }
 
     private static final class FlattenContext {
@@ -761,7 +1038,7 @@ public final class BlifModel {
             final var control = latch.hasControl && !"NIL".equalsIgnoreCase(latch.control)
                     ? renameNet(latch.control, rename) : latch.control;
             ctx.latches.add(new Latch(in, out, latch.type, control, latch.init,
-                    latch.hasControl, latch.hasInit, latch.line));
+                    latch.hasControl, latch.hasInit, latch.mlatch, latch.line));
         }
         for (var index = 0; index < source.subcircuits.size(); index++) {
             final var sub = source.subcircuits.get(index);
@@ -853,7 +1130,8 @@ public final class BlifModel {
                 .thenComparing(Latch::input)
                 .thenComparing(Latch::control));
         for (final var latch : sortedLatches) {
-            out.append(".latch ").append(latch.input).append(' ').append(latch.output)
+            out.append(latch.mlatch ? ".mlatch " : ".latch ")
+                    .append(latch.input).append(' ').append(latch.output)
                     .append(' ').append(latch.type);
             if (latch.hasControl) {
                 out.append(' ').append(latch.control);
@@ -866,6 +1144,30 @@ public final class BlifModel {
             out.append('\n');
         }
         if (!sortedLatches.isEmpty()) {
+            out.append('\n');
+        }
+        final var sortedClocks = new ArrayList<Clock>(clocks);
+        sortedClocks.sort(Comparator.comparing(Clock::name));
+        for (final var clock : sortedClocks) {
+            out.append(clock.text()).append('\n');
+        }
+        if (!sortedClocks.isEmpty()) {
+            out.append('\n');
+        }
+        final var sortedGates = new ArrayList<Gate>(gates);
+        sortedGates.sort(Comparator.comparing(Gate::name)
+                .thenComparing(Gate::output)
+                .thenComparing(gate -> String.join(" ", gate.inputs)));
+        for (final var gate : sortedGates) {
+            out.append(gate.text()).append('\n');
+        }
+        if (!sortedGates.isEmpty()) {
+            out.append('\n');
+        }
+        for (final var item : fsmItems) {
+            out.append(item.text()).append('\n');
+        }
+        if (!fsmItems.isEmpty()) {
             out.append('\n');
         }
         final var sortedSubckts = new ArrayList<Subcircuit>(subcircuits);
@@ -957,9 +1259,18 @@ public final class BlifModel {
         final var nodes = new ArrayList<Node>();
         final var latches = new ArrayList<Latch>();
         final var subcircuits = new ArrayList<Subcircuit>();
+        final var clocks = new ArrayList<Clock>();
+        final var gates = new ArrayList<Gate>();
+        final var fsmItems = new ArrayList<FsmItem>();
+        final var clockNames = new LinkedHashSet<String>();
         final var unknownDirectives = new ArrayList<UnknownDirective>();
         final var driven = new LinkedHashSet<String>();
         NodeBuilder current = null;
+        var inKiss = false;
+        final var kissLines = new ArrayList<String>();
+        var kissCommand = "";
+        final var kissArgs = new ArrayList<String>();
+        var kissLine = 0;
         for (final var logical : lines) {
             final var text = logical.text.trim();
             if (text.isEmpty()) {
@@ -967,6 +1278,24 @@ public final class BlifModel {
             }
             if (sawEnd) {
                 throw error(logical.line, "content after .end");
+            }
+            if (inKiss) {
+                final var kissWords = text.split("\\s+");
+                if (".end_kiss".equals(kissWords[0].toLowerCase(java.util.Locale.ROOT))) {
+                    if (kissWords.length != 1) {
+                        throw error(logical.line, ".end_kiss takes no arguments");
+                    }
+                    fsmItems.add(new FsmItem(kissCommand, kissArgs, kissLines, true,
+                            kissLine));
+                    kissLines.clear();
+                    kissArgs.clear();
+                    inKiss = false;
+                } else if (".start_kiss".equals(kissWords[0].toLowerCase(java.util.Locale.ROOT))) {
+                    throw error(logical.line, "nested .start_kiss inside .start_kiss block");
+                } else {
+                    kissLines.add(text);
+                }
+                continue;
             }
             if (!text.startsWith(".")) {
                 if (current == null) {
@@ -1045,7 +1374,7 @@ public final class BlifModel {
                     current = new NodeBuilder(output, nodeInputs, logical.line);
                 }
                 case ".latch" -> {
-                    final var latch = parseLatch(words, logical.line);
+                    final var latch = parseLatch(words, logical.line, false);
                     if (!driven.add(latch.output)) {
                         throw error(logical.line, "duplicate driver for signal '"
                                 + latch.output + "'");
@@ -1054,6 +1383,47 @@ public final class BlifModel {
                 }
                 case ".subckt" -> {
                     subcircuits.add(parseSubcircuit(words, logical.line));
+                }
+                case ".mlatch" -> {
+                    final var latch = parseLatch(words, logical.line, true);
+                    if (!driven.add(latch.output)) {
+                        throw error(logical.line, "duplicate driver for signal '"
+                                + latch.output + "'");
+                    }
+                    latches.add(latch);
+                }
+                case ".clock" -> {
+                    final var clock = parseClock(words, logical.line);
+                    if (!clockNames.add(clock.name)) {
+                        throw error(logical.line, "duplicate .clock declaration for '"
+                                + clock.name + "'");
+                    }
+                    clocks.add(clock);
+                }
+                case ".gate" -> {
+                    gates.add(parseGate(words, logical.line));
+                }
+                case ".start_kiss" -> {
+                    inKiss = true;
+                    kissCommand = command;
+                    kissLine = logical.line;
+                    kissArgs.clear();
+                    for (var k = 1; k < words.length; k++) {
+                        kissArgs.add(words[k]);
+                    }
+                    kissLines.clear();
+                }
+                case ".end_kiss" -> throw error(logical.line,
+                        ".end_kiss without matching .start_kiss");
+                case ".exdc", ".encode", ".code", ".default_input_arrangement",
+                        ".i", ".o", ".p", ".s", ".r" -> {
+                    final var args = new ArrayList<String>();
+                    for (var k = 1; k < words.length; k++) {
+                        args.add(words[k]);
+                    }
+                    validateFsmDirective(command, args, logical.line);
+                    fsmItems.add(new FsmItem(command, args, List.of(), false,
+                            logical.line));
                 }
                 case ".end" -> {
                     if (words.length != 1) {
@@ -1065,6 +1435,9 @@ public final class BlifModel {
                     unknownDirectives.add(new UnknownDirective(text, logical.line));
                 }
             }
+        }
+        if (inKiss) {
+            throw error(kissLine, "unterminated .start_kiss block (missing .end_kiss)");
         }
         if (current != null) {
             final var node = current.finish();
@@ -1100,11 +1473,17 @@ public final class BlifModel {
                         + latch.output + "'");
             }
         }
+        for (final var gate : gates) {
+            if (inputSet.contains(gate.output)) {
+                throw error(gate.line, ".gate drives declared input signal '"
+                        + gate.output + "'");
+            }
+        }
         return new BlifModel(modelName, inputNames, outputNames, nodeOrder, nodes, latches,
-                subcircuits, unknownDirectives, comments, null);
+                subcircuits, clocks, gates, fsmItems, unknownDirectives, comments, null);
     }
 
-    private static Latch parseLatch(String[] words, int line) {
+    private static Latch parseLatch(String[] words, int line, boolean mlatch) {
         if (words.length < 4) {
             throw error(line, ".latch requires <input> <output> <type> <control> [<init>]");
         }
@@ -1154,7 +1533,80 @@ public final class BlifModel {
                 hasInit = true;
             }
         }
-        return new Latch(input, output, type, control, init, hasControl, hasInit, line);
+        return new Latch(input, output, type, control, init, hasControl, hasInit, mlatch, line);
+    }
+
+    private static Clock parseClock(String[] words, int line) {
+        if (words.length != 3) {
+            throw error(line, ".clock requires <name> <period>");
+        }
+        final var name = checkSignalName(words[1], line);
+        final double period;
+        try {
+            period = Double.parseDouble(words[2]);
+        } catch (NumberFormatException exception) {
+            throw error(line, "invalid .clock period '" + words[2]
+                    + "' (expected a positive number)");
+        }
+        if (Double.isNaN(period) || Double.isInfinite(period) || period <= 0) {
+            throw error(line, "invalid .clock period '" + words[2]
+                    + "' (expected a positive number)");
+        }
+        return new Clock(name, period, line);
+    }
+
+    private static Gate parseGate(String[] words, int line) {
+        if (words.length < 4) {
+            throw error(line, ".gate requires <name> <inputs...> <output>");
+        }
+        final var name = checkSignalName(words[1], line);
+        final var output = checkSignalName(words[words.length - 1], line);
+        final var inputs = new ArrayList<String>();
+        for (var k = 2; k < words.length - 1; k++) {
+            inputs.add(checkSignalName(words[k], line));
+        }
+        return new Gate(name, inputs, output, line);
+    }
+
+    private static void validateFsmDirective(String command, List<String> args, int line) {
+        switch (command) {
+            case ".i", ".o", ".p", ".s" -> {
+                if (args.size() != 1 || !args.get(0).matches("[0-9]+")) {
+                    throw error(line, command + " requires exactly one non-negative integer");
+                }
+            }
+            case ".r" -> {
+                if (args.isEmpty()) {
+                    throw error(line, ".r requires at least one state name");
+                }
+                for (final var arg : args) {
+                    checkSignalName(arg, line);
+                }
+            }
+            case ".encode" -> {
+                if (args.size() < 2) {
+                    throw error(line, ".encode requires at least two arguments");
+                }
+            }
+            case ".code" -> {
+                if (args.isEmpty()) {
+                    throw error(line, ".code requires at least one argument");
+                }
+            }
+            case ".default_input_arrangement" -> {
+                if (args.size() != 1) {
+                    throw error(line,
+                            ".default_input_arrangement requires exactly one argument");
+                }
+            }
+            case ".exdc" -> {
+                for (final var arg : args) {
+                    checkSignalName(arg, line);
+                }
+            }
+            default -> {
+            }
+        }
     }
 
     private static char parseInit(String token, int line) {

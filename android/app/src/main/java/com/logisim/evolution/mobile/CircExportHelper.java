@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.pdf.PdfDocument;
@@ -38,21 +40,89 @@ final class CircExportHelper {
     static final int PDF_MAX_BITMAP_PIXELS = 2_500_000;
 
     static final String SHARE_DIR = "circ-exports";
+    static final String PDF_FILE_SUFFIX = ".pdf";
+    /** At 96 dpi one bitmap pixel maps to 0.75 PDF points for actual-size printing. */
+    static final float ACTUAL_SIZE_PT_PER_PX = 0.75f;
+
+    /** Paper sizes supported by PDF export and printing. */
+    enum PaperSize {
+        A4(PDF_PAGE_SHORT_SIDE, PDF_PAGE_LONG_SIDE),
+        LETTER(612, 792);
+
+        final int shortSide;
+        final int longSide;
+
+        PaperSize(int shortSide, int longSide) {
+            this.shortSide = shortSide;
+            this.longSide = longSide;
+        }
+    }
+
+    /** Page orientation for PDF export and printing. */
+    enum PdfOrientation {
+        AUTO,
+        PORTRAIT,
+        LANDSCAPE
+    }
+
+    /** How the circuit image is sized on the PDF page. */
+    enum PdfScaleMode {
+        FIT_PAGE,
+        ACTUAL_SIZE
+    }
+
+    /** Print/export formatting options. */
+    static final class PdfOptions {
+        final PaperSize paper;
+        final PdfOrientation orientation;
+        final PdfScaleMode scaleMode;
+        final boolean grayscale;
+
+        PdfOptions(PaperSize paper, PdfOrientation orientation, PdfScaleMode scaleMode,
+                boolean grayscale) {
+            this.paper = paper == null ? PaperSize.A4 : paper;
+            this.orientation = orientation == null ? PdfOrientation.AUTO : orientation;
+            this.scaleMode = scaleMode == null ? PdfScaleMode.FIT_PAGE : scaleMode;
+            this.grayscale = grayscale;
+        }
+
+        static PdfOptions defaults() {
+            return new PdfOptions(PaperSize.A4, PdfOrientation.AUTO, PdfScaleMode.FIT_PAGE,
+                    false);
+        }
+
+        boolean isLandscape(int imageWidth, int imageHeight) {
+            if (orientation == PdfOrientation.LANDSCAPE) {
+                return true;
+            }
+            if (orientation == PdfOrientation.PORTRAIT) {
+                return false;
+            }
+            return imageWidth >= imageHeight;
+        }
+    }
 
     private CircExportHelper() {
     }
 
     /** Writes the rendered circuit bitmap onto one A4 landscape or portrait PDF page. */
     static void writePdf(Bitmap bitmap, OutputStream output) throws IOException {
+        writePdf(bitmap, output, PdfOptions.defaults());
+    }
+
+    /** Writes the rendered circuit bitmap onto one PDF page using the given options. */
+    static void writePdf(Bitmap bitmap, OutputStream output, PdfOptions options)
+            throws IOException {
         if (bitmap == null) {
             throw new IllegalArgumentException("bitmap is null");
         }
         if (output == null) {
             throw new IOException("Cannot open output stream");
         }
-        final boolean landscape = bitmap.getWidth() >= bitmap.getHeight();
-        final int pageWidth = landscape ? PDF_PAGE_LONG_SIDE : PDF_PAGE_SHORT_SIDE;
-        final int pageHeight = landscape ? PDF_PAGE_SHORT_SIDE : PDF_PAGE_LONG_SIDE;
+        final PdfOptions resolved = options == null ? PdfOptions.defaults() : options;
+        final boolean landscape = resolved.isLandscape(bitmap.getWidth(), bitmap.getHeight());
+        final int pageWidth = landscape ? resolved.paper.longSide : resolved.paper.shortSide;
+        final int pageHeight = landscape ? resolved.paper.shortSide : resolved.paper.longSide;
         final PdfDocument document = new PdfDocument();
         try {
             final PdfDocument.PageInfo info =
@@ -60,10 +130,27 @@ final class CircExportHelper {
             final PdfDocument.Page page = document.startPage(info);
             final Canvas canvas = page.getCanvas();
             canvas.drawColor(Color.WHITE);
-            final RectF destination = fitRect(bitmap.getWidth(), bitmap.getHeight(),
-                    pageWidth, pageHeight, PDF_PAGE_MARGIN);
+            final RectF destination;
+            if (resolved.scaleMode == PdfScaleMode.ACTUAL_SIZE) {
+                final float width = bitmap.getWidth() * ACTUAL_SIZE_PT_PER_PX;
+                final float height = bitmap.getHeight() * ACTUAL_SIZE_PT_PER_PX;
+                final float left = (pageWidth - width) / 2f;
+                final float top = (pageHeight - height) / 2f;
+                destination = new RectF(left, top, left + width, top + height);
+            } else {
+                destination = fitRect(bitmap.getWidth(), bitmap.getHeight(),
+                        pageWidth, pageHeight, PDF_PAGE_MARGIN);
+            }
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            if (resolved.grayscale) {
+                final ColorMatrix matrix = new ColorMatrix();
+                matrix.setSaturation(0f);
+                paint.setColorFilter(new ColorMatrixColorFilter(matrix));
+            }
+            canvas.save();
+            canvas.clipRect(0, 0, pageWidth, pageHeight);
             canvas.drawBitmap(bitmap, null, destination, paint);
+            canvas.restore();
             document.finishPage(page);
             document.writeTo(output);
             output.flush();

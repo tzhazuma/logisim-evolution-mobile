@@ -13,13 +13,17 @@
 
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, print } from '@kit.BasicServicesKit';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { systemShare } from '@kit.ShareKit';
 import { CircPngExporter } from './CircImageExport';
-import { CircPdfBuilder, CircPdfBuildResult } from './CircPdfBuilder';
+import {
+  CircPdfBuilder,
+  CircPdfBuildResult,
+  CircPdfOptions
+} from './CircPdfBuilder';
 
 const PDF_SUFFIX: string = '.pdf';
 const DEFAULT_PDF_NAME: string = 'circuit.pdf';
@@ -83,7 +87,7 @@ export class CircPdfExporter {
     return uri;
   }
 
-  private static async encodeJpeg(ctx: OffscreenCanvasRenderingContext2D, width: number,
+  static async encodeJpeg(ctx: OffscreenCanvasRenderingContext2D, width: number,
     height: number): Promise<Uint8Array> {
     let pixelMap: image.PixelMap | null = null;
     let packer: image.ImagePacker | null = null;
@@ -142,6 +146,177 @@ export class CircPdfExporter {
         error.message : 'error code ' + String(error.code);
       throw new Error('选择 PDF 保存位置失败：' + message);
     }
+  }
+}
+
+export interface PrintedPdfFile {
+  path: string;
+  displayName: string;
+}
+
+export class CircPdfPrinter {
+  private static readonly PRINT_DIR_NAME: string = 'circuit-print';
+
+  /**
+   * Renders the offscreen circuit canvas to a single-page print-ready PDF with
+   * the chosen paper/orientation/scale options and stores it in the app cache.
+   */
+  static async buildPrintPdf(context: common.Context, ctx: OffscreenCanvasRenderingContext2D,
+    width: number, height: number, suggestedName: string,
+    options: CircPdfOptions): Promise<PrintedPdfFile> {
+    const jpeg: Uint8Array = await CircPdfExporter.encodeJpeg(ctx, width, height);
+    const pdf: CircPdfBuildResult = CircPdfBuilder.buildJpegPdfWithOptions(jpeg, width, height,
+      options);
+    const dir: string = context.cacheDir + '/' + CircPdfPrinter.PRINT_DIR_NAME;
+    CircPdfPrinter.ensureDir(dir);
+    CircPdfPrinter.cleanupDir(dir);
+    const displayName: string = CircPdfExporter.fileName(suggestedName);
+    const path: string = dir + '/print-' + String(Date.now()) + '-' + displayName;
+    const bytes: Uint8Array = pdf.bytes;
+    const buffer: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength);
+    let file: fileIo.File | null = null;
+    try {
+      const mode: number = fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE |
+        fileIo.OpenMode.TRUNC;
+      file = await fileIo.open(path, mode);
+      await fileIo.write(file.fd, buffer);
+    } catch (err) {
+      CircPdfPrinter.unlinkQuietly(path);
+      throw err as Error;
+    } finally {
+      if (file !== null) {
+        try {
+          await fileIo.close(file);
+        } catch (err) {
+          // Content has been written; close failure cannot be acted on here.
+        }
+      }
+    }
+    return { path: path, displayName: displayName };
+  }
+
+  /**
+   * Opens the system print preview dialog for the sandbox PDF file. Print job
+   * state changes are reported through onState with values: blocked, succeed,
+   * fail, cancel.
+   */
+  static async printPdfFile(context: common.UIAbilityContext, path: string,
+    onState: (state: string) => void): Promise<void> {
+    const uri: string = fileUri.getUriFromPath(path);
+    const task: print.PrintTask = await print.print([uri], context);
+    task.on('block', (): void => {
+      onState('blocked');
+    });
+    task.on('succeed', (): void => {
+      onState('succeed');
+    });
+    task.on('fail', (): void => {
+      onState('fail');
+    });
+    task.on('cancel', (): void => {
+      onState('cancel');
+    });
+  }
+
+  /**
+   * Opens the system share panel with the print-ready PDF so it can be sent to
+   * a print service or another app. onClosed runs when the panel closes.
+   * Resolves to true while the panel is still open.
+   */
+  static async sharePdfFile(context: common.UIAbilityContext, path: string, displayName: string,
+    onClosed: () => void): Promise<boolean> {
+    const uri: string = fileUri.getUriFromPath(path);
+    const record: systemShare.SharedRecord = {
+      utd: uniformTypeDescriptor.UniformDataType.PDF,
+      uri: uri,
+      title: displayName,
+      label: 'PDF',
+      description: 'Logisim 电路图 PDF'
+    };
+    const data: systemShare.SharedData = new systemShare.SharedData(record);
+    const options: systemShare.ShareControllerOptions = {
+      selectionMode: systemShare.SelectionMode.SINGLE,
+      previewMode: systemShare.SharePreviewMode.DETAIL
+    };
+    let controller: systemShare.ShareController;
+    try {
+      controller = new systemShare.ShareController(data);
+    } catch (err) {
+      throw new Error('无法创建系统分享面板：' + CircPdfPrinter.describe(err as Object));
+    }
+    let closed: boolean = false;
+    let dismissHandler: () => void = (): void => {};
+    dismissHandler = (): void => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      try {
+        controller.off('dismiss', dismissHandler);
+      } catch (err) {
+        // Listener cleanup failure does not affect the closed panel.
+      }
+      onClosed();
+    };
+    try {
+      controller.on('dismiss', dismissHandler);
+      await controller.show(context, options);
+    } catch (err) {
+      closed = true;
+      try {
+        controller.off('dismiss', dismissHandler);
+      } catch (offErr) {
+        // Listener cleanup failure does not affect the error path.
+      }
+      throw new Error('无法打开系统分享面板，可能没有可用的接收应用：' +
+        CircPdfPrinter.describe(err as Object));
+    }
+    return !closed;
+  }
+
+  static describeError(err: Object): string {
+    return CircPdfPrinter.describe(err);
+  }
+
+  private static ensureDir(dir: string): void {
+    try {
+      fileIo.mkdirSync(dir, true);
+    } catch (err) {
+      if (!fileIo.accessSync(dir)) {
+        throw err as Error;
+      }
+    }
+  }
+
+  private static cleanupDir(dir: string): void {
+    try {
+      const names: string[] = fileIo.listFileSync(dir);
+      for (let i: number = 0; i < names.length; i++) {
+        if (names[i].toLowerCase().endsWith('.pdf')) {
+          CircPdfPrinter.unlinkQuietly(dir + '/' + names[i]);
+        }
+      }
+    } catch (err) {
+      // Old print copies are best-effort cleanup only.
+    }
+  }
+
+  private static unlinkQuietly(path: string): void {
+    try {
+      fileIo.unlinkSync(path);
+    } catch (err) {
+      // Temporary print file may already be gone.
+    }
+  }
+
+  private static describe(err: Object): string {
+    const error: BusinessError = err as BusinessError;
+    if (error !== null && error !== undefined && error.message !== undefined &&
+      error.message.length > 0) {
+      return error.message;
+    }
+    return String(err);
   }
 }
 

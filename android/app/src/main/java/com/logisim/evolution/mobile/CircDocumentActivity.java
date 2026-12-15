@@ -11,18 +11,25 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -273,6 +280,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
         findViewById(R.id.btn_circ_image).setOnClickListener(view -> exportImageDocument());
         findViewById(R.id.btn_circ_pdf).setOnClickListener(view -> exportPdfDocument());
+        findViewById(R.id.btn_circ_print).setOnClickListener(view -> showPrintOptionsDialog());
         findViewById(R.id.btn_circ_svg).setOnClickListener(view -> exportSvgDocument());
         findViewById(R.id.btn_circ_tikz).setOnClickListener(view -> exportTikzDocument());
         findViewById(R.id.btn_circ_jpeg).setOnClickListener(view -> exportJpegDocument());
@@ -2302,6 +2310,151 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .setType("application/pdf")
                 .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".pdf");
         startActivityForResult(intent, REQUEST_EXPORT_PDF);
+    }
+
+    private void showPrintOptionsDialog() {
+        if (!requireExportableCircuit()) {
+            return;
+        }
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        final int padding = Math.round(20 * getResources().getDisplayMetrics().density);
+        content.setPadding(padding, padding / 2, padding, padding / 2);
+        final RadioGroup paperGroup = addPrintOptionGroup(content, R.string.circ_print_paper,
+                new int[] {R.string.circ_print_paper_a4, R.string.circ_print_paper_letter});
+        final RadioGroup orientationGroup = addPrintOptionGroup(content,
+                R.string.circ_print_orientation, new int[] {
+                        R.string.circ_print_orientation_auto,
+                        R.string.circ_print_orientation_portrait,
+                        R.string.circ_print_orientation_landscape
+                });
+        final RadioGroup scaleGroup = addPrintOptionGroup(content, R.string.circ_print_scale,
+                new int[] {R.string.circ_print_scale_fit, R.string.circ_print_scale_actual});
+        final CheckBox grayscale = new CheckBox(this);
+        grayscale.setText(R.string.circ_print_grayscale);
+        content.addView(grayscale);
+        final ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.circ_print_title)
+                .setView(scroll)
+                .setPositiveButton(R.string.circ_print_action, (dialog, which) -> {
+                    final int paperIndex = paperGroup.indexOfChild(
+                            paperGroup.findViewById(paperGroup.getCheckedRadioButtonId()));
+                    final int orientationIndex = orientationGroup.indexOfChild(
+                            orientationGroup.findViewById(
+                                    orientationGroup.getCheckedRadioButtonId()));
+                    final int scaleIndex = scaleGroup.indexOfChild(
+                            scaleGroup.findViewById(scaleGroup.getCheckedRadioButtonId()));
+                    final CircExportHelper.PaperSize paper =
+                            paperIndex == 1 ? CircExportHelper.PaperSize.LETTER
+                                    : CircExportHelper.PaperSize.A4;
+                    final CircExportHelper.PdfOrientation orientation;
+                    if (orientationIndex == 1) {
+                        orientation = CircExportHelper.PdfOrientation.PORTRAIT;
+                    } else if (orientationIndex == 2) {
+                        orientation = CircExportHelper.PdfOrientation.LANDSCAPE;
+                    } else {
+                        orientation = CircExportHelper.PdfOrientation.AUTO;
+                    }
+                    final CircExportHelper.PdfScaleMode scaleMode = scaleIndex == 1
+                            ? CircExportHelper.PdfScaleMode.ACTUAL_SIZE
+                            : CircExportHelper.PdfScaleMode.FIT_PAGE;
+                    startPrint(new CircExportHelper.PdfOptions(paper, orientation, scaleMode,
+                            grayscale.isChecked()));
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private RadioGroup addPrintOptionGroup(LinearLayout parent, int titleRes, int[] labelRes) {
+        final TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextSize(13);
+        parent.addView(title);
+        final RadioGroup group = new RadioGroup(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < labelRes.length; i++) {
+            final RadioButton button = new RadioButton(this);
+            button.setId(View.generateViewId());
+            button.setText(labelRes[i]);
+            group.addView(button);
+            if (i == 0) {
+                group.check(button.getId());
+            }
+        }
+        parent.addView(group);
+        return group;
+    }
+
+    private void startPrint(CircExportHelper.PdfOptions options) {
+        if (!requireExportableCircuit()) {
+            return;
+        }
+        final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport(
+                CircExportHelper.PDF_MAX_BITMAP_SIDE, CircExportHelper.PDF_MAX_BITMAP_PIXELS);
+        if (snapshot == null) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String circuitName = circuit.name();
+        final String jobName = (circuitName == null || circuitName.trim().isEmpty()
+                ? getString(R.string.circ_print_job_default) : circuitName.trim())
+                + CircExportHelper.PDF_FILE_SUFFIX;
+        final CircExportHelper.PdfOptions printOptions = options;
+        status.setText(R.string.circ_print_preparing);
+        io.execute(() -> {
+            try {
+                final Bitmap bitmap = snapshot.render();
+                final File file;
+                final PrintAttributes attributes;
+                try {
+                    file = CircPrintHelper.createPrintPdf(getApplicationContext(), circuitName,
+                            bitmap, printOptions);
+                    attributes = CircPrintHelper.createPrintAttributes(bitmap, printOptions);
+                } finally {
+                    bitmap.recycle();
+                }
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        launchPrint(jobName, file, attributes);
+                    }
+                });
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                showExportError(R.string.circ_print_error, error, true);
+            }
+        });
+    }
+
+    private void launchPrint(String jobName, File file, PrintAttributes attributes) {
+        if (!isAlive()) {
+            return;
+        }
+        final Object service = getSystemService(PRINT_SERVICE);
+        final PrintManager manager = service instanceof PrintManager ? (PrintManager) service : null;
+        if (manager == null) {
+            showExportError(R.string.circ_print_error,
+                    new IllegalStateException("Print service unavailable"), true);
+            return;
+        }
+        try {
+            manager.print(jobName,
+                    new CircPrintHelper.PdfPrintDocumentAdapter(file, jobName, message ->
+                            runOnUiThread(() -> {
+                                if (!isAlive()) {
+                                    return;
+                                }
+                                final String text = getString(R.string.circ_print_failed,
+                                        message);
+                                status.setText(text);
+                                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                            })),
+                    attributes);
+            status.setText(R.string.circ_print_started);
+            Toast.makeText(this, R.string.circ_print_started, Toast.LENGTH_SHORT).show();
+        } catch (RuntimeException error) {
+            showExportError(R.string.circ_print_error, error, true);
+        }
     }
 
     private void exportSvgDocument() {

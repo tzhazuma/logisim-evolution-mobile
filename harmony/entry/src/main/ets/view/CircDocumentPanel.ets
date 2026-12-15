@@ -89,7 +89,19 @@ import { ClockState } from '../core/WiringStateComponents';
 import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ChronogramPanel } from './ChronogramPanel';
 import { CircPngExporter } from './CircImageExport';
-import { CircPdfExporter, CircPngSharer, CircTextExporter } from './CircDocumentExport';
+import {
+  CircPdfExporter,
+  CircPngSharer,
+  CircPdfPrinter,
+  CircTextExporter
+} from './CircDocumentExport';
+import type { PrintedPdfFile } from './CircDocumentExport';
+import {
+  CircPdfOptions,
+  CircPrintOrientation,
+  CircPrintPaper,
+  CircPrintScaleMode
+} from './CircPdfBuilder';
 import { CircJpegExporter } from './JpegCircuitExporter';
 import { CircGifExporter } from './GifCircuitExporter';
 import {
@@ -231,6 +243,10 @@ export struct CircDocumentPanel {
   @State recentItems: RecentProject[] = [];
   @State optionsOpen: boolean = false;
   private optionsInitial: SimulationOptionsConfig = defaultSimulationOptions();
+  @State printPanelOpen: boolean = false;
+  @State printPaper: CircPrintPaper = CircPrintPaper.A4;
+  @State printOrientation: CircPrintOrientation = CircPrintOrientation.AUTO;
+  @State printScale: CircPrintScaleMode = CircPrintScaleMode.FIT_PAGE;
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -291,6 +307,7 @@ export struct CircDocumentPanel {
   private exportingGif: boolean = false;
   private exportingBatch: boolean = false;
   private sharingPng: boolean = false;
+  private printingPdf: boolean = false;
 
   private zoom: number = 1;
   private panX: number = 0;
@@ -717,6 +734,7 @@ export struct CircDocumentPanel {
   }
 
   private openSimulationOptions(): void {
+    this.printPanelOpen = false;
     if (this.project === null || this.circuit === null) {
       this.status = '没有可用的电路工程';
       return;
@@ -2222,6 +2240,166 @@ export struct CircDocumentPanel {
       this.status = 'PDF 导出失败：' + CircDocumentPanel.describe(err);
     } finally {
       this.exportingPdf = false;
+    }
+  }
+
+  /** Opens the compact print options panel for the current circuit. */
+  openPrintPanel(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (this.project === null || circuit === null) {
+      this.status = '没有可打印的电路';
+      return;
+    }
+    if (circuit.components.length === 0 && circuit.wires.length === 0) {
+      this.status = '电路为空，没有可打印的内容';
+      return;
+    }
+    this.optionsOpen = false;
+    this.showRecent = false;
+    this.catalogOpen = false;
+    this.circuitChooser = false;
+    this.printPanelOpen = true;
+    this.status = '选择打印选项';
+  }
+
+  closePrintPanel(): void {
+    this.printPanelOpen = false;
+  }
+
+  private currentPrintOptions(): CircPdfOptions {
+    return {
+      paper: this.printPaper,
+      orientation: this.printOrientation,
+      scaleMode: this.printScale
+    };
+  }
+
+  private printBusy(): boolean {
+    return this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.exportingBatch || this.sharingPng ||
+      this.printingPdf;
+  }
+
+  private canPrintCircuit(): boolean {
+    if (this.project === null) {
+      this.status = '没有可打印的电路';
+      return false;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可打印的 PDF';
+      return false;
+    }
+    if (this.printBusy()) {
+      this.status = '正在导出、分享或打印，请稍候';
+      return false;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return false;
+    }
+    return true;
+  }
+
+  private async buildPrintReadyPdf(): Promise<PrintedPdfFile | null> {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      this.status = '电路为空，没有可打印的 PDF';
+      return null;
+    }
+    const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    return await CircPdfPrinter.buildPrintPdf(context, canvas.ctx, canvas.width, canvas.height,
+      CircDocumentPanel.exportName(circuit), this.currentPrintOptions());
+  }
+
+  /**
+   * Generates a print-ready PDF with the chosen options and opens the system
+   * print preview. When the print service is unavailable, falls back to the
+   * system share panel so the PDF can still be printed or saved.
+   */
+  async printPdf(): Promise<void> {
+    if (!this.canPrintCircuit()) {
+      return;
+    }
+    this.printingPdf = true;
+    this.status = '正在生成打印 PDF…';
+    let file: PrintedPdfFile | null = null;
+    try {
+      file = await this.buildPrintReadyPdf();
+    } catch (err) {
+      this.printingPdf = false;
+      this.status = '生成打印 PDF 失败：' + CircDocumentPanel.describe(err);
+      return;
+    }
+    if (file === null) {
+      this.printingPdf = false;
+      return;
+    }
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const pdfFile: PrintedPdfFile = file;
+    this.status = '正在打开系统打印预览…';
+    try {
+      await CircPdfPrinter.printPdfFile(context, pdfFile.path, (state: string): void => {
+        if (state === 'succeed') {
+          this.status = '打印完成';
+        } else if (state === 'fail') {
+          this.status = '打印失败';
+        } else if (state === 'cancel') {
+          this.status = '已取消打印';
+        } else if (state === 'blocked') {
+          this.status = '打印任务被阻塞，请检查打印服务';
+        }
+        if (state === 'succeed' || state === 'fail' || state === 'cancel') {
+          this.printingPdf = false;
+        }
+      });
+      this.status = '已打开系统打印预览，请选择打印机并确认';
+    } catch (err) {
+      // Native print service rejected the job (permission, no print service, ...).
+      const reason: string = CircPdfPrinter.describeError(err as Object);
+      try {
+        const stillOpen: boolean = await CircPdfPrinter.sharePdfFile(context, pdfFile.path,
+          pdfFile.displayName, (): void => {
+            this.status = '已关闭 PDF 分享面板';
+            this.printingPdf = false;
+          });
+        this.status = stillOpen ?
+          '系统打印不可用（' + reason + '），已打开分享面板发送 PDF' :
+          '已关闭 PDF 分享面板';
+      } catch (shareErr) {
+        this.printingPdf = false;
+        this.status = '系统打印不可用（' + reason + '），分享 PDF 失败：' +
+          CircDocumentPanel.describe(shareErr);
+      }
+    }
+  }
+
+  /** Generates the print-ready PDF and opens the system share panel for it. */
+  async sharePrintPdf(): Promise<void> {
+    if (!this.canPrintCircuit()) {
+      return;
+    }
+    this.printingPdf = true;
+    this.status = '正在生成打印 PDF…';
+    try {
+      const file: PrintedPdfFile | null = await this.buildPrintReadyPdf();
+      if (file === null) {
+        this.printingPdf = false;
+        return;
+      }
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const stillOpen: boolean = await CircPdfPrinter.sharePdfFile(context, file.path,
+        file.displayName, (): void => {
+          this.status = '已关闭 PDF 分享面板';
+          this.printingPdf = false;
+        });
+      if (stillOpen) {
+        this.status = '已打开 PDF 分享面板，可选择打印服务或其他应用';
+      }
+    } catch (err) {
+      this.printingPdf = false;
+      this.status = '分享打印 PDF 失败：' + CircDocumentPanel.describe(err);
     }
   }
 
@@ -3806,6 +3984,133 @@ export struct CircDocumentPanel {
         }
         .width('100%')
         .layoutWeight(1)
+      } else if (this.printPanelOpen) {
+        Scroll() {
+          Column({ space: 10 }) {
+            Row() {
+              Text('打印设置')
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor('#e2e8f0')
+                .layoutWeight(1)
+              Text('关闭')
+                .fontSize(12)
+                .fontColor('#94a3b8')
+                .padding(8)
+                .onClick(() => {
+                  this.closePrintPanel();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text('纸张')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: 'A4',
+                highlighted: this.printPaper === CircPrintPaper.A4,
+                onTap: (): void => {
+                  this.printPaper = CircPrintPaper.A4;
+                }
+              })
+              CircActionButton({
+                label: 'Letter',
+                highlighted: this.printPaper === CircPrintPaper.LETTER,
+                onTap: (): void => {
+                  this.printPaper = CircPrintPaper.LETTER;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('方向')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '自动',
+                highlighted: this.printOrientation === CircPrintOrientation.AUTO,
+                onTap: (): void => {
+                  this.printOrientation = CircPrintOrientation.AUTO;
+                }
+              })
+              CircActionButton({
+                label: '纵向',
+                highlighted: this.printOrientation === CircPrintOrientation.PORTRAIT,
+                onTap: (): void => {
+                  this.printOrientation = CircPrintOrientation.PORTRAIT;
+                }
+              })
+              CircActionButton({
+                label: '横向',
+                highlighted: this.printOrientation === CircPrintOrientation.LANDSCAPE,
+                onTap: (): void => {
+                  this.printOrientation = CircPrintOrientation.LANDSCAPE;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('缩放')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '适应页面',
+                highlighted: this.printScale === CircPrintScaleMode.FIT_PAGE,
+                onTap: (): void => {
+                  this.printScale = CircPrintScaleMode.FIT_PAGE;
+                }
+              })
+              CircActionButton({
+                label: '实际大小',
+                highlighted: this.printScale === CircPrintScaleMode.ACTUAL_SIZE,
+                onTap: (): void => {
+                  this.printScale = CircPrintScaleMode.ACTUAL_SIZE;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('打印将生成单页 PDF 并调用系统打印服务；若设备不支持打印，可改用分享 PDF。')
+              .fontSize(11)
+              .fontColor('#64748b')
+              .width('100%')
+
+            Row({ space: 8 }) {
+              Text('打印')
+                .fontSize(13)
+                .fontColor('#0b1220')
+                .fontWeight(700)
+                .backgroundColor('#38bdf8')
+                .borderRadius(9)
+                .padding({ left: 16, right: 16, top: 9, bottom: 9 })
+                .onClick(() => {
+                  this.printPdf();
+                })
+              Text('分享 PDF')
+                .fontSize(13)
+                .fontColor('#cbd5e1')
+                .backgroundColor('#152238')
+                .borderRadius(9)
+                .padding({ left: 16, right: 16, top: 9, bottom: 9 })
+                .onClick(() => {
+                  this.sharePrintPdf();
+                })
+            }
+            .width('100%')
+            .padding({ top: 4 })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        }
+        .width('100%')
+        .layoutWeight(1)
       } else if (this.optionsOpen) {
         SimulationOptionsPanel({
           initial: this.optionsInitial,
@@ -4370,6 +4675,17 @@ export struct CircDocumentPanel {
           label: 'PDF',
           onTap: (): void => {
             this.exportPdf();
+          }
+        })
+        CircActionButton({
+          label: '打印',
+          highlighted: this.printPanelOpen,
+          onTap: (): void => {
+            if (this.printPanelOpen) {
+              this.closePrintPanel();
+            } else {
+              this.openPrintPanel();
+            }
           }
         })
         CircActionButton({
