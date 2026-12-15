@@ -127,7 +127,7 @@ export class CircPdfExporter {
     }
   }
 
-  private static async pickPdfUri(context: common.Context, suggestedName: string): Promise<string | null> {
+  static async pickPdfUri(context: common.Context, suggestedName: string): Promise<string | null> {
     const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
     options.newFileNames = [CircPdfExporter.fileName(suggestedName)];
     options.fileSuffixChoices = PDF_SUFFIX_CHOICES;
@@ -194,6 +194,41 @@ export class CircPdfPrinter {
       }
     }
     return { path: path, displayName: displayName };
+  }
+
+  /**
+   * Builds a print-ready PDF with the chosen options and saves it through the
+   * system document picker. Resolves to the written URI, or null on cancel.
+   */
+  static async savePrintPdf(context: common.Context, ctx: OffscreenCanvasRenderingContext2D,
+    width: number, height: number, suggestedName: string,
+    options: CircPdfOptions): Promise<string | null> {
+    const jpeg: Uint8Array = await CircPdfExporter.encodeJpeg(ctx, width, height);
+    const pdf: CircPdfBuildResult = CircPdfBuilder.buildJpegPdfWithOptions(jpeg, width, height,
+      options);
+    const uri: string | null = await CircPdfExporter.pickPdfUri(context, suggestedName);
+    if (uri === null) {
+      return null;
+    }
+    const bytes: Uint8Array = pdf.bytes;
+    const buffer: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength);
+    let file: fileIo.File | null = null;
+    try {
+      const mode: number = fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE |
+        fileIo.OpenMode.TRUNC;
+      file = await fileIo.open(uri, mode);
+      await fileIo.write(file.fd, buffer);
+    } finally {
+      if (file !== null) {
+        try {
+          await fileIo.close(file);
+        } catch (err) {
+          // Content has been written; close failure cannot be acted on here.
+        }
+      }
+    }
+    return uri;
   }
 
   /**

@@ -45,6 +45,46 @@ export function defaultCircPdfOptions(): CircPdfOptions {
   };
 }
 
+export interface CircPdfPageInfo {
+  pageWidth: number;
+  pageHeight: number;
+  landscape: boolean;
+  paperLabel: string;
+  orientationLabel: string;
+  scaleLabel: string;
+  margin: number;
+}
+
+/** Computes the page geometry/orientation labels shown in the print preview panel. */
+export function circPdfPageInfo(imageWidth: number, imageHeight: number,
+  options: CircPdfOptions): CircPdfPageInfo {
+  const resolved: CircPdfOptions = options === null || options === undefined ?
+    defaultCircPdfOptions() : options;
+  const w: number = Number.isFinite(imageWidth) && imageWidth > 0 ? imageWidth : 1;
+  const h: number = Number.isFinite(imageHeight) && imageHeight > 0 ? imageHeight : 1;
+  const shortSide: number = resolved.paper === CircPrintPaper.LETTER ? LETTER_SHORT : A4_SHORT;
+  const longSide: number = resolved.paper === CircPrintPaper.LETTER ? LETTER_LONG : A4_LONG;
+  let landscape: boolean = w > h;
+  if (resolved.orientation === CircPrintOrientation.LANDSCAPE) {
+    landscape = true;
+  } else if (resolved.orientation === CircPrintOrientation.PORTRAIT) {
+    landscape = false;
+  }
+  const paperLabel: string = resolved.paper === CircPrintPaper.LETTER ? 'Letter' : 'A4';
+  const orientationLabel: string = landscape ? '横向' : '纵向';
+  const scaleLabel: string = resolved.scaleMode === CircPrintScaleMode.ACTUAL_SIZE ?
+    '实际大小' : '适应页面';
+  return {
+    pageWidth: landscape ? longSide : shortSide,
+    pageHeight: landscape ? shortSide : longSide,
+    landscape: landscape,
+    paperLabel: paperLabel,
+    orientationLabel: orientationLabel,
+    scaleLabel: scaleLabel,
+    margin: PAGE_MARGIN
+  };
+}
+
 const A4_SHORT: number = 595;
 const A4_LONG: number = 842;
 const LETTER_SHORT: number = 612;

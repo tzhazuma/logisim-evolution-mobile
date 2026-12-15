@@ -61,6 +61,12 @@
                 android:text="@string/fpga_run_drc" />
 
             <Button
+                android:id="@+id/btn_fpga_report"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_report_action" />
+
+            <Button
                 android:id="@+id/btn_fpga_export_text"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

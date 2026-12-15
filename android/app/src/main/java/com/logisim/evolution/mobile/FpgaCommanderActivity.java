@@ -12,6 +12,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,12 +33,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * FPGA Commander UI over the FPGA core: board selection from assets, circuit port extraction,
@@ -51,6 +55,7 @@ public final class FpgaCommanderActivity extends Activity {
 
     private static final int REQUEST_EXPORT_TEXT = 51;
     private static final int REQUEST_EXPORT_CSV = 52;
+    private static final int REQUEST_EXPORT_REPORT = 53;
     private static final int REQUEST_EXPORT_VHDL = 54;
     private static final int REQUEST_EXPORT_VERILOG = 55;
     private static final String BOARDS_DIR = "boards";
@@ -72,6 +77,7 @@ public final class FpgaCommanderActivity extends Activity {
     }
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService reportIo = Executors.newSingleThreadExecutor();
     private TextView status;
     private TextView boardInfo;
     private TextView drcReport;
@@ -88,6 +94,20 @@ public final class FpgaCommanderActivity extends Activity {
     private String pendingExportText;
     private String pendingExportName;
     private String pendingExportNote = "";
+
+    private AlertDialog reportProgressDialog;
+    private Future<?> reportTask;
+    private volatile int activeReportGeneration = 0;
+    private String lastReportText = "";
+
+    private FpgaDrc.Report lastDrcReport;
+    private String lastDrcError = "";
+    private int autoAssignRuns = 0;
+    private int lastAutoAssignedPorts = -1;
+    private int lastAutoAssignedPins = 0;
+    private String lastConstraintExportName = "";
+    private String lastHdlExportName = "";
+    private String lastReportExportName = "";
 
     private static final class AssetSource implements FpgaBoardCatalog.AssetSource {
         private final AssetManager assets;
@@ -143,6 +163,7 @@ public final class FpgaCommanderActivity extends Activity {
         findViewById(R.id.btn_fpga_extract).setOnClickListener(view -> extractPortsAsync(true));
         findViewById(R.id.btn_fpga_auto).setOnClickListener(view -> autoAssignPins());
         findViewById(R.id.btn_fpga_drc).setOnClickListener(view -> runDrc(true));
+        findViewById(R.id.btn_fpga_report).setOnClickListener(view -> generateReport());
         findViewById(R.id.btn_fpga_export_text)
                 .setOnClickListener(view -> requestExport(false));
         findViewById(R.id.btn_fpga_export_csv)
@@ -161,7 +182,13 @@ public final class FpgaCommanderActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        activeReportGeneration++;
+        if (reportTask != null) {
+            reportTask.cancel(true);
+        }
+        dismissReportProgress();
         io.shutdownNow();
+        reportIo.shutdownNow();
     }
 
     private boolean isAlive() {
@@ -258,6 +285,8 @@ public final class FpgaCommanderActivity extends Activity {
                             + " · " + getString(R.string.fpga_project_loaded, finalPorts.size()),
                             false);
                 }
+                lastDrcReport = null;
+                lastDrcError = "";
                 renderAssignments();
                 drcReport.setText("");
             });
@@ -336,6 +365,7 @@ public final class FpgaCommanderActivity extends Activity {
                     return;
                 }
                 if (finalError != null) {
+                    lastDrcError = finalError;
                     setStatus(getString(R.string.fpga_ports_failed, finalError), true);
                     return;
                 }
@@ -395,6 +425,8 @@ public final class FpgaCommanderActivity extends Activity {
     private void selectBoard(FpgaBoard board) {
         selectedBoard = board;
         assignments = new ArrayList<>();
+        lastDrcReport = null;
+        lastDrcError = "";
         boardInfo.setText(boardSummary(board));
         boardInfo.setTextColor(COLOR_TEXT);
         if (ports.isEmpty()) {
@@ -450,6 +482,9 @@ public final class FpgaCommanderActivity extends Activity {
         try {
             final FpgaConstraints constraints = FpgaConstraints.autoAssign(selectedBoard, ports);
             assignments = new ArrayList<>(constraints.assignments());
+            autoAssignRuns++;
+            lastAutoAssignedPorts = assignments.size();
+            lastAutoAssignedPins = countPins();
             renderAssignments();
             runDrcInternal(false);
             return assignments.size();
@@ -463,6 +498,8 @@ public final class FpgaCommanderActivity extends Activity {
         assignments = new ArrayList<>();
         renderAssignments();
         drcReport.setText("");
+        lastDrcReport = null;
+        lastDrcError = "";
         setStatus(getString(R.string.fpga_cleared_all), false);
     }
 
@@ -731,6 +768,8 @@ public final class FpgaCommanderActivity extends Activity {
             final FpgaConstraints constraints = FpgaConstraints.fromAssignments(
                     selectedBoard, ports, assignments);
             final FpgaDrc.Report report = constraints.drc();
+            lastDrcReport = report;
+            lastDrcError = "";
             drcReport.setText(report.toText());
             if (updateStatus) {
                 if (report.violations().isEmpty()) {
@@ -742,8 +781,9 @@ public final class FpgaCommanderActivity extends Activity {
                 }
             }
         } catch (RuntimeException error) {
+            lastDrcError = describe(error);
             if (updateStatus) {
-                setStatus(getString(R.string.fpga_drc_failed, describe(error)), true);
+                setStatus(getString(R.string.fpga_drc_failed, lastDrcError), true);
             }
         }
     }
@@ -836,16 +876,21 @@ public final class FpgaCommanderActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_EXPORT_TEXT && requestCode != REQUEST_EXPORT_CSV
-                && requestCode != REQUEST_EXPORT_VHDL && requestCode != REQUEST_EXPORT_VERILOG) {
+                && requestCode != REQUEST_EXPORT_VHDL && requestCode != REQUEST_EXPORT_VERILOG
+                && requestCode != REQUEST_EXPORT_REPORT) {
             return;
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             pendingExportText = null;
             pendingExportName = null;
             pendingExportNote = "";
+            if (requestCode == REQUEST_EXPORT_REPORT) {
+                setStatus(getString(R.string.fpga_report_cancelled_export), false);
+            }
             return;
         }
         final Uri uri = data.getData();
+        final int completedRequest = requestCode;
         final String content = pendingExportText;
         final String name = pendingExportName;
         final String note = pendingExportNote == null ? "" : pendingExportNote;
@@ -866,6 +911,15 @@ public final class FpgaCommanderActivity extends Activity {
                     if (!isAlive()) {
                         return;
                     }
+                    if (completedRequest == REQUEST_EXPORT_REPORT) {
+                        lastReportExportName = name;
+                    } else if (completedRequest == REQUEST_EXPORT_TEXT
+                            || completedRequest == REQUEST_EXPORT_CSV) {
+                        lastConstraintExportName = name;
+                    } else if (completedRequest == REQUEST_EXPORT_VHDL
+                            || completedRequest == REQUEST_EXPORT_VERILOG) {
+                        lastHdlExportName = name;
+                    }
                     final String message = getString(R.string.fpga_export_done, name) + note;
                     setStatus(message, false);
                     showToast(message);
@@ -880,6 +934,502 @@ public final class FpgaCommanderActivity extends Activity {
                 });
             }
         });
+    }
+
+
+    // ---------------------------------------------------------------------------------------------
+    // Flow report
+
+    private static String safeFileBase(String raw) {
+        final String trimmed = raw == null ? "" : raw.trim();
+        final StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < trimmed.length(); i++) {
+            final char ch = trimmed.charAt(i);
+            if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?'
+                    || ch == '"' || ch == '<' || ch == '>' || ch == '|') {
+                builder.append('_');
+            } else {
+                builder.append(ch);
+            }
+        }
+        final String safe = builder.toString().trim();
+        return safe.isEmpty() ? "fpga" : safe;
+    }
+
+    private void dismissReportProgress() {
+        final AlertDialog dialog = reportProgressDialog;
+        reportProgressDialog = null;
+        if (dialog != null && dialog.isShowing() && !isFinishing() && !isDestroyed()) {
+            try {
+                dialog.dismiss();
+            } catch (RuntimeException ignored) {
+                // Dialog already detached.
+            }
+        }
+    }
+
+    private void cancelReportGeneration() {
+        activeReportGeneration++;
+        if (reportTask != null) {
+            reportTask.cancel(true);
+            reportTask = null;
+        }
+        dismissReportProgress();
+        setStatus(getString(R.string.fpga_report_cancelled), false);
+        showToast(getString(R.string.fpga_report_cancelled));
+    }
+
+    private void generateReport() {
+        final int generation = ++activeReportGeneration;
+        if (reportTask != null) {
+            reportTask.cancel(true);
+        }
+        dismissReportProgress();
+
+        final FpgaBoard board = selectedBoard;
+        final List<FpgaPort> portsSnapshot = new ArrayList<>(ports);
+        final List<FpgaPinAssignment> assignmentsSnapshot = new ArrayList<>(assignments);
+        final CircProject projectSnapshot = project;
+        final String circuitSnapshot = circuitName;
+        final FpgaDrc.Report drcSnapshot = lastDrcReport;
+        final String drcErrorSnapshot = lastDrcError;
+        final int autoRunsSnapshot = autoAssignRuns;
+        final int autoPortsSnapshot = lastAutoAssignedPorts;
+        final int autoPinsSnapshot = lastAutoAssignedPins;
+        final String lastHdlSnapshot = lastHdlExportName;
+        final String lastConstraintsSnapshot = lastConstraintExportName;
+        final String lastReportSnapshot = lastReportExportName;
+
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle(R.string.fpga_report_title)
+                .setMessage(R.string.fpga_report_generating)
+                .setNegativeButton(R.string.fpga_report_cancel,
+                        (dialog, which) -> cancelReportGeneration())
+                .setOnCancelListener(dialog -> cancelReportGeneration())
+                .create();
+        reportProgressDialog = progress;
+        progress.show();
+
+        reportTask = reportIo.submit(() -> {
+            if (Thread.currentThread().isInterrupted() || generation != activeReportGeneration) {
+                return;
+            }
+            String report = null;
+            String failure = null;
+            try {
+                report = buildFlowReport(board, portsSnapshot, assignmentsSnapshot,
+                        projectSnapshot, circuitSnapshot, drcSnapshot, drcErrorSnapshot,
+                        autoRunsSnapshot, autoPortsSnapshot, autoPinsSnapshot,
+                        lastHdlSnapshot, lastConstraintsSnapshot, lastReportSnapshot,
+                        generation);
+            } catch (RuntimeException error) {
+                failure = describe(error);
+            }
+            if (failure == null && report == null) {
+                return;
+            }
+            final String finalReport = report;
+            final String finalFailure = failure;
+            runOnUiThread(() -> {
+                if (!isAlive() || generation != activeReportGeneration) {
+                    return;
+                }
+                reportTask = null;
+                dismissReportProgress();
+                if (finalFailure != null || finalReport == null) {
+                    final String message = getString(R.string.fpga_report_generate_failed,
+                            finalFailure == null ? "unknown" : finalFailure);
+                    setStatus(message, true);
+                    showToast(message);
+                    return;
+                }
+                lastReportText = finalReport;
+                showReportDialog(finalReport);
+            });
+        });
+    }
+
+    private boolean isReportCancelled(int generation) {
+        return Thread.currentThread().isInterrupted() || generation != activeReportGeneration;
+    }
+
+    private String buildFlowReport(FpgaBoard board, List<FpgaPort> portsSnapshot,
+            List<FpgaPinAssignment> assignmentsSnapshot, CircProject projectSnapshot,
+            String circuitSnapshot, FpgaDrc.Report drcSnapshot, String drcErrorSnapshot,
+            int autoRunsSnapshot, int autoPortsSnapshot, int autoPinsSnapshot,
+            String lastHdlSnapshot, String lastConstraintsSnapshot, String lastReportSnapshot,
+            int generation) {
+        final StringBuilder out = new StringBuilder();
+        final String timestamp =
+                new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
+        out.append(getString(R.string.fpga_report_header)).append('\n');
+        out.append(getString(R.string.fpga_report_time, timestamp)).append('\n');
+        if (board != null) {
+            out.append(getString(R.string.fpga_report_board_line, board.name(), board.id()))
+                    .append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_board_none)).append('\n');
+        }
+        if (circuitSnapshot != null && !circuitSnapshot.trim().isEmpty()) {
+            out.append(getString(R.string.fpga_report_circuit_line, circuitSnapshot)).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_circuit_none)).append('\n');
+        }
+        out.append('\n');
+
+        out.append('[').append(getString(R.string.fpga_report_sec_board)).append("]\n");
+        if (board == null) {
+            out.append(getString(R.string.fpga_report_board_none)).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_board_id, board.id())).append('\n');
+            out.append(getString(R.string.fpga_report_board_name, board.name())).append('\n');
+            out.append(getString(R.string.fpga_report_vendor, board.vendor())).append('\n');
+            out.append(getString(R.string.fpga_report_family, board.family())).append('\n');
+            out.append(getString(R.string.fpga_report_part, board.part())).append('\n');
+            out.append(getString(R.string.fpga_report_package, board.packageName())).append('\n');
+            out.append(getString(R.string.fpga_report_speed, board.speedGrade())).append('\n');
+            out.append(getString(R.string.fpga_report_clock, board.clock().pin(),
+                    String.format(Locale.ROOT, "%.2f", board.clock().frequencyMHz()),
+                    board.clock().ioStandard(), board.clock().pullBehavior())).append('\n');
+            out.append(getString(R.string.fpga_report_resources, board.componentCount(),
+                    board.totalPins(), board.uniquePinCount())).append('\n');
+            final String standards = board.ioStandards().isEmpty()
+                    ? getString(R.string.fpga_report_dash)
+                    : String.join(", ", board.ioStandards());
+            out.append(getString(R.string.fpga_report_io_standards, standards)).append('\n');
+            if (!board.warnings().isEmpty()) {
+                out.append(getString(R.string.fpga_report_board_warnings,
+                        String.join("; ", board.warnings()))).append('\n');
+            }
+        }
+        out.append('\n');
+        if (isReportCancelled(generation)) {
+            return null;
+        }
+
+        out.append('[').append(getString(R.string.fpga_report_sec_ports)).append("]\n");
+        int assignedPorts = 0;
+        int assignedPins = 0;
+        for (final FpgaPinAssignment assignment : assignmentsSnapshot) {
+            assignedPorts++;
+            assignedPins += assignment.size();
+        }
+        if (portsSnapshot.isEmpty()) {
+            out.append(getString(R.string.fpga_report_ports_none)).append('\n');
+        } else {
+            for (final FpgaPort port : portsSnapshot) {
+                FpgaPinAssignment found = null;
+                for (final FpgaPinAssignment candidate : assignmentsSnapshot) {
+                    if (candidate.portName().equals(port.name())) {
+                        found = candidate;
+                        break;
+                    }
+                }
+                final String pins = found == null || found.pins().isEmpty()
+                        ? getString(R.string.fpga_report_port_unassigned)
+                        : String.join(", ", found.pins());
+                out.append(getString(R.string.fpga_report_port_line, port.name(),
+                        directionText(port.direction()), port.width(), pins)).append('\n');
+            }
+            final int unassignedPorts = Math.max(0, portsSnapshot.size() - assignedPorts);
+            out.append(getString(R.string.fpga_report_assignment_count, assignedPorts,
+                    portsSnapshot.size(), unassignedPorts, assignedPins)).append('\n');
+        }
+        String constraintsText = null;
+        String constraintsCsv = null;
+        String constraintsError = null;
+        if (board != null && !portsSnapshot.isEmpty()) {
+            try {
+                final FpgaConstraints constraints = FpgaConstraints.fromAssignments(
+                        board, portsSnapshot, assignmentsSnapshot);
+                constraintsText = constraints.exportText();
+                constraintsCsv = constraints.exportCsv();
+            } catch (RuntimeException error) {
+                constraintsError = describe(error);
+            }
+        }
+        if (constraintsError != null) {
+            out.append(getString(R.string.fpga_report_constraints_error, constraintsError))
+                    .append('\n');
+        } else if (constraintsText == null || constraintsCsv == null) {
+            out.append(getString(R.string.fpga_report_constraints_none)).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_constraints_text)).append('\n');
+            out.append(constraintsText);
+            if (!constraintsText.endsWith("\n")) {
+                out.append('\n');
+            }
+            out.append(getString(R.string.fpga_report_constraints_csv)).append('\n');
+            out.append(constraintsCsv);
+            if (!constraintsCsv.endsWith("\n")) {
+                out.append('\n');
+            }
+        }
+        out.append('\n');
+        if (isReportCancelled(generation)) {
+            return null;
+        }
+
+        out.append('[').append(getString(R.string.fpga_report_sec_auto)).append("]\n");
+        out.append(getString(R.string.fpga_report_auto_runs, autoRunsSnapshot)).append('\n');
+        if (autoPortsSnapshot >= 0) {
+            out.append(getString(R.string.fpga_report_auto_last, autoPortsSnapshot,
+                    autoPinsSnapshot)).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_auto_never)).append('\n');
+        }
+        final int currentUnassigned = Math.max(0, portsSnapshot.size() - assignedPorts);
+        out.append(getString(R.string.fpga_report_auto_unassigned, currentUnassigned)).append('\n');
+        out.append('\n');
+
+        out.append('[').append(getString(R.string.fpga_report_sec_drc)).append("]\n");
+        final FpgaDrc.Report drc = drcSnapshot;
+        if (drcErrorSnapshot != null && !drcErrorSnapshot.isEmpty()) {
+            out.append(getString(R.string.fpga_report_drc_failed, drcErrorSnapshot)).append('\n');
+        }
+        if (drc == null) {
+            out.append(getString(R.string.fpga_report_drc_status,
+                    getString(R.string.fpga_report_drc_none))).append('\n');
+        } else {
+            final String status;
+            if (drc.hasErrors()) {
+                status = getString(R.string.fpga_report_drc_errors,
+                        drc.errors().size(), drc.warnings().size());
+            } else if (drc.hasWarnings()) {
+                status = getString(R.string.fpga_report_drc_warnings,
+                        drc.warnings().size());
+            } else {
+                status = getString(R.string.fpga_report_drc_clean);
+            }
+            out.append(getString(R.string.fpga_report_drc_status, status)).append('\n');
+            out.append(getString(R.string.fpga_report_drc_list)).append('\n');
+            if (drc.violations().isEmpty()) {
+                out.append(getString(R.string.fpga_report_drc_no_violations)).append('\n');
+            } else {
+                for (final FpgaDrc.Violation violation : drc.violations()) {
+                    out.append("  ").append(violation).append('\n');
+                }
+            }
+        }
+        out.append('\n');
+        if (isReportCancelled(generation)) {
+            return null;
+        }
+
+        out.append('[').append(getString(R.string.fpga_report_sec_netlist)).append("]\n");
+        boolean hdlPossible = false;
+        boolean netlistKnown = false;
+        boolean netlistValid = false;
+        String netlistError = null;
+        if (projectSnapshot == null) {
+            out.append(getString(R.string.fpga_report_netlist_none)).append('\n');
+        } else {
+            try {
+                final FpgaNetlist netlist = FpgaNetlist.build(projectSnapshot,
+                        circuitSnapshot == null || circuitSnapshot.trim().isEmpty()
+                                ? null : circuitSnapshot);
+                final FpgaNetlist.Analysis analysis = netlist.analysis();
+                netlistKnown = true;
+                netlistValid = analysis.isValid();
+                hdlPossible = netlistValid;
+                out.append(getString(R.string.fpga_report_netlist_counts,
+                        analysis.cellCount(), analysis.netCount(),
+                        analysis.portCount())).append('\n');
+                out.append(getString(R.string.fpga_report_netlist_diag,
+                        analysis.unsupported().size(), analysis.warnings().size(),
+                        analysis.errors().size())).append('\n');
+                out.append(getString(netlistValid
+                        ? R.string.fpga_report_netlist_valid
+                        : R.string.fpga_report_netlist_invalid)).append('\n');
+                out.append(getString(R.string.fpga_report_netlist_detail)).append('\n');
+                final String analysisText = analysis.toText();
+                out.append(analysisText);
+                if (!analysisText.endsWith("\n")) {
+                    out.append('\n');
+                }
+            } catch (RuntimeException error) {
+                netlistError = describe(error);
+                out.append(getString(R.string.fpga_report_netlist_failed, netlistError))
+                        .append('\n');
+            }
+        }
+        out.append('\n');
+        if (isReportCancelled(generation)) {
+            return null;
+        }
+
+        out.append('[').append(getString(R.string.fpga_report_sec_hdl)).append("]\n");
+        final String hdlStatus;
+        if (!netlistKnown) {
+            hdlStatus = getString(R.string.fpga_report_hdl_unknown);
+        } else if (hdlPossible) {
+            hdlStatus = getString(R.string.fpga_report_hdl_yes);
+        } else {
+            hdlStatus = getString(R.string.fpga_report_hdl_no);
+        }
+        out.append(getString(R.string.fpga_report_hdl_available, hdlStatus)).append('\n');
+        out.append(getString(R.string.fpga_report_last_hdl,
+                lastHdlSnapshot == null || lastHdlSnapshot.isEmpty()
+                        ? getString(R.string.fpga_report_none_exported)
+                        : lastHdlSnapshot)).append('\n');
+        out.append(getString(R.string.fpga_report_last_constraints,
+                lastConstraintsSnapshot == null || lastConstraintsSnapshot.isEmpty()
+                        ? getString(R.string.fpga_report_none_exported)
+                        : lastConstraintsSnapshot)).append('\n');
+        out.append(getString(R.string.fpga_report_last_report,
+                lastReportSnapshot == null || lastReportSnapshot.isEmpty()
+                        ? getString(R.string.fpga_report_none_exported)
+                        : lastReportSnapshot)).append('\n');
+        out.append('\n');
+
+        out.append('[').append(getString(R.string.fpga_report_sec_steps)).append("]\n");
+        final String markDone = getString(R.string.fpga_report_mark_done);
+        final String markPending = getString(R.string.fpga_report_mark_pending);
+        final String markError = getString(R.string.fpga_report_mark_error);
+
+        if (board != null) {
+            out.append(getString(R.string.fpga_report_step_line, markDone,
+                    getString(R.string.fpga_report_step_board),
+                    getString(R.string.fpga_report_step_ok))).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_board),
+                    getString(R.string.fpga_report_step_board_todo))).append('\n');
+        }
+        if (!portsSnapshot.isEmpty()) {
+            out.append(getString(R.string.fpga_report_step_line, markDone,
+                    getString(R.string.fpga_report_step_ports),
+                    getString(R.string.fpga_report_step_ports_ok,
+                            portsSnapshot.size()))).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_ports),
+                    getString(R.string.fpga_report_step_ports_todo))).append('\n');
+        }
+        if (!portsSnapshot.isEmpty()) {
+            if (currentUnassigned == 0) {
+                out.append(getString(R.string.fpga_report_step_line, markDone,
+                        getString(R.string.fpga_report_step_assign),
+                        getString(R.string.fpga_report_step_assign_ok,
+                                portsSnapshot.size()))).append('\n');
+            } else {
+                out.append(getString(R.string.fpga_report_step_line, markPending,
+                        getString(R.string.fpga_report_step_assign),
+                        getString(R.string.fpga_report_step_assign_todo,
+                                currentUnassigned))).append('\n');
+            }
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_assign),
+                    getString(R.string.fpga_report_step_todo))).append('\n');
+        }
+        if (drc == null) {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_drc),
+                    getString(R.string.fpga_report_drc_none))).append('\n');
+        } else if (drc.hasErrors()) {
+            out.append(getString(R.string.fpga_report_step_line, markError,
+                    getString(R.string.fpga_report_step_drc),
+                    getString(R.string.fpga_report_step_drc_errors,
+                            drc.errors().size(), drc.warnings().size()))).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markDone,
+                    getString(R.string.fpga_report_step_drc),
+                    drc.hasWarnings()
+                            ? getString(R.string.fpga_report_drc_warnings,
+                                    drc.warnings().size())
+                            : getString(R.string.fpga_report_drc_clean))).append('\n');
+        }
+        if (projectSnapshot == null) {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_netlist),
+                    getString(R.string.fpga_report_netlist_none))).append('\n');
+        } else if (netlistError != null) {
+            out.append(getString(R.string.fpga_report_step_line, markError,
+                    getString(R.string.fpga_report_step_netlist),
+                    getString(R.string.fpga_report_netlist_failed, netlistError))).append('\n');
+        } else if (netlistValid) {
+            out.append(getString(R.string.fpga_report_step_line, markDone,
+                    getString(R.string.fpga_report_step_netlist),
+                    getString(R.string.fpga_report_step_netlist_ok))).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markError,
+                    getString(R.string.fpga_report_step_netlist),
+                    getString(R.string.fpga_report_step_netlist_invalid))).append('\n');
+        }
+        if (lastHdlSnapshot != null && !lastHdlSnapshot.isEmpty()) {
+            out.append(getString(R.string.fpga_report_step_line, markDone,
+                    getString(R.string.fpga_report_step_hdl),
+                    getString(R.string.fpga_report_step_hdl_ok,
+                            lastHdlSnapshot))).append('\n');
+        } else if (hdlPossible) {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_hdl),
+                    getString(R.string.fpga_report_step_hdl_todo))).append('\n');
+        } else if (netlistKnown) {
+            out.append(getString(R.string.fpga_report_step_line, markError,
+                    getString(R.string.fpga_report_step_hdl),
+                    getString(R.string.fpga_report_step_hdl_todo))).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_hdl),
+                    getString(R.string.fpga_report_hdl_unknown))).append('\n');
+        }
+        final String exported = lastConstraintsSnapshot != null
+                && !lastConstraintsSnapshot.isEmpty() ? lastConstraintsSnapshot
+                : (lastReportSnapshot != null && !lastReportSnapshot.isEmpty()
+                        ? lastReportSnapshot : "");
+        if (!exported.isEmpty()) {
+            out.append(getString(R.string.fpga_report_step_line, markDone,
+                    getString(R.string.fpga_report_step_exports),
+                    getString(R.string.fpga_report_step_exports_ok, exported))).append('\n');
+        } else {
+            out.append(getString(R.string.fpga_report_step_line, markPending,
+                    getString(R.string.fpga_report_step_exports),
+                    getString(R.string.fpga_report_step_exports_todo))).append('\n');
+        }
+        return out.toString();
+    }
+
+    private void showReportDialog(String report) {
+        final ScrollView scroll = new ScrollView(this);
+        final TextView view = new TextView(this);
+        view.setText(report);
+        view.setTextColor(COLOR_TEXT);
+        view.setTextSize(12f);
+        view.setTypeface(Typeface.MONOSPACE);
+        view.setTextIsSelectable(true);
+        view.setPadding(dp(12), dp(8), dp(12), dp(8));
+        scroll.addView(view);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.fpga_report_title)
+                .setView(scroll)
+                .setPositiveButton(R.string.fpga_report_close, null)
+                .setNeutralButton(R.string.fpga_report_export,
+                        (dialog, which) -> requestReportExport())
+                .setNegativeButton(R.string.fpga_report_refresh,
+                        (dialog, which) -> generateReport())
+                .show();
+    }
+
+    private void requestReportExport() {
+        if (lastReportText == null || lastReportText.isEmpty()) {
+            setStatus(getString(R.string.fpga_report_none_available), true);
+            showToast(getString(R.string.fpga_report_none_available));
+            return;
+        }
+        final String base = selectedBoard != null
+                ? selectedBoard.id()
+                : (circuitName != null && !circuitName.trim().isEmpty()
+                        ? circuitName : "fpga");
+        pendingExportText = lastReportText;
+        pendingExportName = safeFileBase(base) + "_fpga_flow_report.txt";
+        pendingExportNote = "";
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, pendingExportName);
+        startActivityForResult(intent, REQUEST_EXPORT_REPORT);
     }
 
     private int dp(int value) {

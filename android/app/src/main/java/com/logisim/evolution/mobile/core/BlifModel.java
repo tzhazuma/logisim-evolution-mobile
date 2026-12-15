@@ -34,11 +34,24 @@ import java.util.function.UnaryOperator;
  *
  * <p>Declared clock metadata is {@code .clock <name> <period>} and is used by
  * {@link #stepClock(Map, SequentialState)} to perform a deterministic low-then-high clock cycle.
- * {@code .gate <name> <inputs...> <output>} is parsed, validated and exposed as metadata (no
- * logic synthesis). FSM directives ({@code .exdc}, {@code .encode}, {@code .code},
- * {@code .default_input_arrangement}, {@code .i/.o/.p/.s/.r} outside a block, and
- * {@code .start_kiss} ... {@code .end_kiss} blocks) are validated, represented and preserved
- * verbatim for round-tripping.
+ * {@code .gate <name> <inputs...> <output>} is parsed, validated, exposed as metadata and
+ * synthesized into {@code .names} nodes when {@code <name>} matches a known primitive
+ * ({@code AND/OR/XOR/NAND/NOR/XNOR/NOT/BUF} plus the aliases {@code and/or/xor/nand/nor/xnor/inv/buf},
+ * case-insensitive). Unknown gate names and unsupported arities produce diagnostics instead of
+ * silently doing nothing. The synthesized nodes participate in evaluation, stepping, flattening
+ * and round-trip output alongside the preserved {@code .gate} line.
+ *
+ * <p>{@code .exdc [<args...>]} starts a don't-care context that owns subsequent {@code .names}
+ * networks (and their truth rows) until the next non-{@code .names} dot directive. Each block is
+ * exposed through {@link #exdcBlocks()} and its output names through {@link #exdcOutputs()}.
+ * {@link #minimizeWithExdc()} (alias {@link #synthesize()}) simplifies each primary node whose
+ * output has a matching exdc network over the union of their inputs (bounded to 12 inputs) using
+ * Quine-McCluskey with the exdc on-set as don't-cares. FSM directives ({@code .exdc},
+ * {@code .encode}, {@code .code}, {@code .default_input_arrangement}, {@code .i/.o/.p/.s/.r}
+ * outside a block, and {@code .start_kiss} ... {@code .end_kiss} blocks) are validated,
+ * represented and preserved verbatim for round-tripping. KISS blocks are parsed into structured
+ * {@link FsmSpec} values by {@link #extractFsm()}; {@link #synthesizeFsm()} produces a bounded
+ * binary-state-encoded sequential {@link BlifModel}.
  */
 public final class BlifModel {
 
@@ -48,13 +61,20 @@ public final class BlifModel {
             "re", "fe", "ah", "al", "as", "high", "low");
 
     public static final List<String> LIMITATIONS = List.of(
-            "BLIF: supported commands are .model/.inputs/.outputs/.names/.latch/.mlatch/.subckt/.end; "
-                    + ".clock and .gate are recorded as metadata, FSM directives and .start_kiss/.end_kiss "
-                    + "blocks are validated and preserved, and unknown dot directives and comments are preserved",
+            "BLIF: supported commands are .model/.inputs/.outputs/.names/.latch/.mlatch/.subckt/.gate/.exdc/.end; "
+                    + "known .gate primitives are synthesized into .names nodes, FSM directives and "
+                    + ".start_kiss/.end_kiss blocks are validated and preserved, and unknown dot directives "
+                    + "and comments are preserved",
             "BLIF: .clock drives stepClock(Map, SequentialState) which runs one low-then-high cycle; "
                     + "multiple .clock declarations require using step(...) directly",
-            "BLIF: .gate is metadata only (name, inputs, output) and is not synthesized or evaluated; "
-                    + ".exdc blocks are preserved as directives and are not merged into a don't-care set",
+            "BLIF: .gate AND/OR/XOR/NAND/NOR/XNOR/NOT/BUF (case-insensitive plus inv alias) are "
+                    + "synthesized; unknown gate names or wrong arities produce diagnostics and are skipped",
+            "BLIF: .exdc blocks scope .names networks until the next non-.names directive; "
+                    + "minimizeWithExdc() simplifies matching outputs with Quine-McCluskey over up to "
+                    + "12 union inputs and keeps the original node with a diagnostic above that bound",
+            "BLIF: extractFsm() parses .start_kiss blocks; synthesizeFsm() emits binary-encoded "
+                    + "state bits (one-bit minimum, re latches controlled by NIL) and next-state/output "
+                    + "covers from KISS transition rows; incomplete or overlapping rows rely on default-0 semantics",
             "BLIF: .latch types are re, fe, ah, al, as, high and low; edge latches evolve only "
                     + "when step() sees a definite control transition",
             "BLIF: .subckt instances reference other parsed BlifModel values and must be "
@@ -466,6 +486,210 @@ public final class BlifModel {
         }
     }
 
+    /** One {@code .exdc [<args...>]} don't-care context with its scoped {@code .names} networks. */
+    public static final class ExdcBlock {
+        private final List<String> args;
+        private final List<Node> nodes;
+        private final int line;
+
+        ExdcBlock(List<String> args, List<Node> nodes, int line) {
+            this.args = List.copyOf(args);
+            this.nodes = List.copyOf(nodes);
+            this.line = line;
+        }
+
+        public List<String> args() {
+            return args;
+        }
+
+        public List<Node> nodes() {
+            return nodes;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        public List<String> outputs() {
+            final var out = new ArrayList<String>();
+            for (final var node : nodes) {
+                if (!out.contains(node.output)) {
+                    out.add(node.output);
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+
+        public String text() {
+            final var out = new StringBuilder(".exdc");
+            for (final var arg : args) {
+                out.append(' ').append(arg);
+            }
+            for (final var node : nodes) {
+                out.append('\n');
+                out.append(".names");
+                for (final var input : node.inputs) {
+                    out.append(' ').append(input);
+                }
+                out.append(' ').append(node.output).append('\n');
+                final var cubes = new ArrayList<Cube>(node.cubes);
+                cubes.sort(Comparator.comparing(Cube::pattern)
+                        .thenComparing(Cube::outputChar));
+                for (final var cube : cubes) {
+                    if (node.inputs.isEmpty()) {
+                        out.append(cube.outputChar()).append('\n');
+                    } else {
+                        out.append(cube.pattern()).append(' ')
+                                .append(cube.outputChar()).append('\n');
+                    }
+                }
+            }
+            return out.toString();
+        }
+
+        @Override
+        public String toString() {
+            return text();
+        }
+    }
+
+    /** One row of a KISS transition table. */
+    public static final class FsmTransition {
+        private final String inputPattern;
+        private final String currentState;
+        private final String nextState;
+        private final String outputPattern;
+        private final int line;
+
+        FsmTransition(String inputPattern, String currentState, String nextState,
+                String outputPattern, int line) {
+            this.inputPattern = inputPattern;
+            this.currentState = currentState;
+            this.nextState = nextState;
+            this.outputPattern = outputPattern;
+            this.line = line;
+        }
+
+        public String inputPattern() {
+            return inputPattern;
+        }
+
+        public String currentState() {
+            return currentState;
+        }
+
+        public String nextState() {
+            return nextState;
+        }
+
+        public String outputPattern() {
+            return outputPattern;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public String toString() {
+            return inputPattern + " " + currentState + " " + nextState + " "
+                    + outputPattern;
+        }
+    }
+
+    /** Structured representation of one {@code .start_kiss} ... {@code .end_kiss} block. */
+    public static final class FsmSpec {
+        private final int inputCount;
+        private final int outputCount;
+        private final int declaredProductCount;
+        private final int declaredStateCount;
+        private final boolean hasProductCount;
+        private final boolean hasStateCount;
+        private final List<String> resetStates;
+        private final List<String> inputSignals;
+        private final List<String> outputSignals;
+        private final List<String> stateNames;
+        private final List<FsmTransition> transitions;
+        private final int line;
+        private String error;
+
+        FsmSpec(int inputCount, int outputCount, int declaredProductCount,
+                int declaredStateCount, boolean hasProductCount, boolean hasStateCount,
+                List<String> resetStates, List<String> inputSignals,
+                List<String> outputSignals, List<String> stateNames,
+                List<FsmTransition> transitions, int line, String error) {
+            this.inputCount = inputCount;
+            this.outputCount = outputCount;
+            this.declaredProductCount = declaredProductCount;
+            this.declaredStateCount = declaredStateCount;
+            this.hasProductCount = hasProductCount;
+            this.hasStateCount = hasStateCount;
+            this.resetStates = List.copyOf(resetStates);
+            this.inputSignals = List.copyOf(inputSignals);
+            this.outputSignals = List.copyOf(outputSignals);
+            this.stateNames = List.copyOf(stateNames);
+            this.transitions = List.copyOf(transitions);
+            this.line = line;
+            this.error = error;
+        }
+
+        public int inputCount() {
+            return inputCount;
+        }
+
+        public int outputCount() {
+            return outputCount;
+        }
+
+        public int declaredProductCount() {
+            return declaredProductCount;
+        }
+
+        public int declaredStateCount() {
+            return declaredStateCount;
+        }
+
+        public boolean hasProductCount() {
+            return hasProductCount;
+        }
+
+        public boolean hasStateCount() {
+            return hasStateCount;
+        }
+
+        public List<String> resetStates() {
+            return resetStates;
+        }
+
+        public List<String> inputSignals() {
+            return inputSignals;
+        }
+
+        public List<String> outputSignals() {
+            return outputSignals;
+        }
+
+        public List<String> stateNames() {
+            return stateNames;
+        }
+
+        public List<FsmTransition> transitions() {
+            return transitions;
+        }
+
+        public int line() {
+            return line;
+        }
+
+        public String error() {
+            return error;
+        }
+
+        public boolean valid() {
+            return error == null;
+        }
+    }
+
     /** An unrecognized dot directive preserved verbatim for round-tripping. */
     public static final class UnknownDirective {
         private final String text;
@@ -534,15 +758,18 @@ public final class BlifModel {
     private final List<Clock> clocks;
     private final List<Gate> gates;
     private final List<FsmItem> fsmItems;
+    private final List<ExdcBlock> exdcBlocks;
     private final List<UnknownDirective> unknownDirectives;
     private final List<String> comments;
+    private final List<String> diagnostics;
     private final String parseError;
 
     private BlifModel(String modelName, List<String> inputNames, List<String> outputNames,
             List<String> nodeOrder, List<Node> nodes, List<Latch> latches,
             List<Subcircuit> subcircuits, List<Clock> clocks, List<Gate> gates,
-            List<FsmItem> fsmItems, List<UnknownDirective> unknownDirectives,
-            List<String> comments, String parseError) {
+            List<FsmItem> fsmItems, List<ExdcBlock> exdcBlocks,
+            List<UnknownDirective> unknownDirectives, List<String> comments,
+            List<String> diagnostics, String parseError) {
         this.modelName = modelName == null ? "" : modelName;
         this.inputNames = List.copyOf(inputNames);
         this.outputNames = List.copyOf(outputNames);
@@ -553,14 +780,17 @@ public final class BlifModel {
         this.clocks = List.copyOf(clocks);
         this.gates = List.copyOf(gates);
         this.fsmItems = List.copyOf(fsmItems);
+        this.exdcBlocks = List.copyOf(exdcBlocks);
         this.unknownDirectives = List.copyOf(unknownDirectives);
         this.comments = List.copyOf(comments);
+        this.diagnostics = List.copyOf(diagnostics);
         this.parseError = parseError;
     }
 
     private static BlifModel invalid(String message) {
         return new BlifModel("", List.of(), List.of(), List.of(), List.of(), List.of(),
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), message);
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(message), message);
     }
 
     /**
@@ -666,6 +896,34 @@ public final class BlifModel {
         return Collections.unmodifiableList(result);
     }
 
+    /** Parsed {@code .exdc} blocks in source order. */
+    public List<ExdcBlock> exdcBlocks() {
+        return exdcBlocks;
+    }
+
+    /** Unique output signal names of all parsed exdc networks, in source order. */
+    public List<String> exdcOutputs() {
+        final var result = new ArrayList<String>();
+        for (final var block : exdcBlocks) {
+            for (final var output : block.outputs()) {
+                if (!result.contains(output)) {
+                    result.add(output);
+                }
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** Synthesis/evaluation diagnostics gathered during parsing or synthesis. */
+    public List<String> diagnostics() {
+        return diagnostics;
+    }
+
+    /** Alias of {@link #diagnostics()}. */
+    public List<String> warnings() {
+        return diagnostics;
+    }
+
     public List<UnknownDirective> unknownDirectives() {
         return unknownDirectives;
     }
@@ -734,6 +992,12 @@ public final class BlifModel {
         for (final var gate : gates) {
             names.addAll(gate.inputs);
             names.add(gate.output);
+        }
+        for (final var block : exdcBlocks) {
+            for (final var node : block.nodes) {
+                names.add(node.output);
+                names.addAll(node.inputs);
+            }
         }
         return Collections.unmodifiableSet(names);
     }
@@ -952,6 +1216,363 @@ public final class BlifModel {
         return env;
     }
 
+    /** Extracts the first {@code .start_kiss} block as a structured {@link FsmSpec}, or null. */
+    public FsmSpec extractFsm() {
+        for (final var item : fsmItems) {
+            if (item.isBlock()) {
+                return parseFsmSpec(item);
+            }
+        }
+        return null;
+    }
+
+    /** Extracts every {@code .start_kiss} block as structured {@link FsmSpec} values. */
+    public List<FsmSpec> extractFsms() {
+        final var result = new ArrayList<FsmSpec>();
+        for (final var item : fsmItems) {
+            if (item.isBlock()) {
+                result.add(parseFsmSpec(item));
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    private static FsmSpec parseFsmSpec(FsmItem item) {
+        var inputCount = 0;
+        var outputCount = 0;
+        var productCount = 0;
+        var stateCount = 0;
+        var hasProductCount = false;
+        var hasStateCount = false;
+        var sawInputs = false;
+        var sawOutputs = false;
+        final var resetStates = new ArrayList<String>();
+        final var inputSignals = new ArrayList<String>();
+        final var outputSignals = new ArrayList<String>();
+        final var transitions = new ArrayList<FsmTransition>();
+        final var stateNames = new ArrayList<String>();
+        final var stateSet = new LinkedHashSet<String>();
+        final var seenRows = new LinkedHashSet<String>();
+        String error = null;
+        for (final var bodyLine : item.bodyLines) {
+            final var tokens = bodyLine.trim().split("\\s+");
+            if (tokens.length == 0 || tokens[0].isEmpty()) {
+                continue;
+            }
+            if (tokens[0].startsWith(".")) {
+                final var cmd = tokens[0].toLowerCase(java.util.Locale.ROOT);
+                switch (cmd) {
+                    case ".i" -> {
+                        if (tokens.length != 2 || !tokens[1].matches("[0-9]+")) {
+                            if (error == null) {
+                                error = ".i requires one non-negative integer";
+                            }
+                        } else {
+                            inputCount = Integer.parseInt(tokens[1]);
+                            sawInputs = true;
+                        }
+                    }
+                    case ".o" -> {
+                        if (tokens.length != 2 || !tokens[1].matches("[0-9]+")) {
+                            if (error == null) {
+                                error = ".o requires one non-negative integer";
+                            }
+                        } else {
+                            outputCount = Integer.parseInt(tokens[1]);
+                            sawOutputs = true;
+                        }
+                    }
+                    case ".p" -> {
+                        if (tokens.length != 2 || !tokens[1].matches("[0-9]+")) {
+                            if (error == null) {
+                                error = ".p requires one non-negative integer";
+                            }
+                        } else {
+                            productCount = Integer.parseInt(tokens[1]);
+                            hasProductCount = true;
+                        }
+                    }
+                    case ".s" -> {
+                        if (tokens.length != 2 || !tokens[1].matches("[0-9]+")) {
+                            if (error == null) {
+                                error = ".s requires one non-negative integer";
+                            }
+                        } else {
+                            stateCount = Integer.parseInt(tokens[1]);
+                            hasStateCount = true;
+                        }
+                    }
+                    case ".r" -> {
+                        if (tokens.length < 2) {
+                            if (error == null) {
+                                error = ".r requires at least one state name";
+                            }
+                        } else {
+                            for (var t = 1; t < tokens.length; t++) {
+                                resetStates.add(tokens[t]);
+                            }
+                        }
+                    }
+                    case ".ilb" -> {
+                        inputSignals.clear();
+                        for (var t = 1; t < tokens.length; t++) {
+                            inputSignals.add(tokens[t]);
+                        }
+                    }
+                    case ".ob" -> {
+                        outputSignals.clear();
+                        for (var t = 1; t < tokens.length; t++) {
+                            outputSignals.add(tokens[t]);
+                        }
+                    }
+                    case ".end_kiss" -> {
+                    }
+                    default -> {
+                        if (error == null) {
+                            error = "unsupported KISS directive '" + tokens[0] + "'";
+                        }
+                    }
+                }
+                continue;
+            }
+            if (tokens.length != 4) {
+                if (error == null) {
+                    error = "KISS transition row must have 4 fields "
+                            + "(<input> <present-state> <next-state> <output>): " + bodyLine;
+                }
+                continue;
+            }
+            final var inputPattern = tokens[0];
+            final var currentState = tokens[1];
+            final var nextState = tokens[2];
+            final var outputPattern = tokens[3];
+            if (sawInputs && inputPattern.length() != inputCount) {
+                if (error == null) {
+                    error = "KISS input pattern '" + inputPattern + "' has width "
+                            + inputPattern.length() + ", expected " + inputCount;
+                }
+            }
+            for (var c = 0; c < inputPattern.length(); c++) {
+                final char ch = inputPattern.charAt(c);
+                if (ch != '0' && ch != '1' && ch != '-') {
+                    if (error == null) {
+                        error = "KISS input pattern '" + inputPattern
+                                + "' contains invalid character '" + ch + "'";
+                    }
+                }
+            }
+            if (sawOutputs && outputPattern.length() != outputCount) {
+                if (error == null) {
+                    error = "KISS output pattern '" + outputPattern + "' has width "
+                            + outputPattern.length() + ", expected " + outputCount;
+                }
+            }
+            for (var c = 0; c < outputPattern.length(); c++) {
+                final char ch = outputPattern.charAt(c);
+                if (ch != '0' && ch != '1' && ch != '-') {
+                    if (error == null) {
+                        error = "KISS output pattern '" + outputPattern
+                                + "' contains invalid character '" + ch + "'";
+                    }
+                }
+            }
+            final var rowKey = inputPattern + "|" + currentState;
+            if (!seenRows.add(rowKey) && error == null) {
+                error = "duplicate KISS transition for input '" + inputPattern
+                        + "' in state '" + currentState + "'";
+            }
+            if (stateSet.add(currentState)) {
+                stateNames.add(currentState);
+            }
+            if (stateSet.add(nextState)) {
+                stateNames.add(nextState);
+            }
+            transitions.add(new FsmTransition(inputPattern, currentState, nextState,
+                    outputPattern, item.line()));
+        }
+        if (!sawInputs && error == null) {
+            error = "KISS block is missing .i <inputs>";
+        }
+        if (!sawOutputs && error == null) {
+            error = "KISS block is missing .o <outputs>";
+        }
+        if (hasProductCount && transitions.size() != productCount && error == null) {
+            error = ".p declares " + productCount + " transitions but "
+                    + transitions.size() + " rows were found";
+        }
+        for (final var reset : resetStates) {
+            if (stateSet.add(reset)) {
+                stateNames.add(reset);
+            }
+        }
+        if (hasStateCount && stateNames.size() != stateCount && error == null) {
+            error = ".s declares " + stateCount + " states but "
+                    + stateNames.size() + " states were found";
+        }
+        if (stateNames.isEmpty() && error == null) {
+            error = "KISS block has no states or transitions";
+        }
+        if (inputSignals.size() > 0 && sawInputs && inputSignals.size() != inputCount
+                && error == null) {
+            error = ".ilb lists " + inputSignals.size() + " inputs, expected " + inputCount;
+        }
+        if (outputSignals.size() > 0 && sawOutputs && outputSignals.size() != outputCount
+                && error == null) {
+            error = ".ob lists " + outputSignals.size() + " outputs, expected "
+                    + outputCount;
+        }
+        return new FsmSpec(inputCount, outputCount, productCount, stateCount,
+                hasProductCount, hasStateCount, resetStates, inputSignals,
+                outputSignals, stateNames, transitions, item.line(), error);
+    }
+
+    private static String uniqueSignal(String base, Set<String> used) {
+        var candidate = base;
+        var suffix = 0;
+        while (!used.add(candidate)) {
+            suffix++;
+            candidate = base + suffix;
+        }
+        return candidate;
+    }
+
+    private static String stateCode(int index, int width) {
+        final var bits = new StringBuilder();
+        for (var b = width - 1; b >= 0; b--) {
+            bits.append(((index >> b) & 1) != 0 ? '1' : '0');
+        }
+        return bits.toString();
+    }
+
+    /**
+     * Synthesizes the first {@code .start_kiss} block into a binary-state-encoded sequential
+     * model: one {@code re} latch per state bit (control NIL, reset state as initial value),
+     * and {@code .names} covers for each next-state bit and each output bit derived from the
+     * KISS transition rows. Inputs are the FSM input signals and outputs are the FSM output
+     * signals. Throws when the block is missing or invalid.
+     */
+    public BlifModel synthesizeFsm() {
+        if (parseError != null) {
+            throw new IllegalStateException("cannot synthesize FSM from invalid model: "
+                    + parseError);
+        }
+        final var spec = extractFsm();
+        if (spec == null) {
+            throw new IllegalArgumentException("model '" + modelName
+                    + "' has no .start_kiss block to synthesize");
+        }
+        if (!spec.valid()) {
+            throw new IllegalArgumentException("invalid .start_kiss block: " + spec.error());
+        }
+        final var newDiagnostics = new ArrayList<String>(diagnostics);
+        final var states = spec.stateNames;
+        final var stateCount = states.size();
+        final var width = stateCount <= 1 ? 1 : 32 - Integer.numberOfLeadingZeros(stateCount - 1);
+        if (width > 16) {
+            throw new IllegalArgumentException("FSM has " + stateCount
+                    + " states, exceeding the supported 65536-state synthesis bound");
+        }
+        final var stateIndex = new LinkedHashMap<String, Integer>();
+        for (var i = 0; i < stateCount; i++) {
+            stateIndex.put(states.get(i), i);
+        }
+        final var usedNets = new LinkedHashSet<String>();
+        final var fsmInputs = new ArrayList<String>();
+        for (var i = 0; i < spec.inputCount; i++) {
+            final String base = i < spec.inputSignals.size()
+                    ? spec.inputSignals.get(i) : "in" + i;
+            fsmInputs.add(uniqueSignal(base, usedNets));
+        }
+        final var fsmOutputs = new ArrayList<String>();
+        for (var i = 0; i < spec.outputCount; i++) {
+            final String base = i < spec.outputSignals.size()
+                    ? spec.outputSignals.get(i) : "out" + i;
+            fsmOutputs.add(uniqueSignal(base, usedNets));
+        }
+        final var stateNets = new ArrayList<String>();
+        final var nextStateNets = new ArrayList<String>();
+        for (var b = 0; b < width; b++) {
+            stateNets.add(uniqueSignal("$state" + b, usedNets));
+        }
+        for (var b = 0; b < width; b++) {
+            nextStateNets.add(uniqueSignal("$next_state" + b, usedNets));
+        }
+        final var coverInputs = new ArrayList<String>(fsmInputs);
+        coverInputs.addAll(stateNets);
+        final var nextPatterns = new ArrayList<List<String>>();
+        final var outputPatterns = new ArrayList<List<String>>();
+        for (var b = 0; b < width; b++) {
+            nextPatterns.add(new ArrayList<String>());
+        }
+        for (var o = 0; o < spec.outputCount; o++) {
+            outputPatterns.add(new ArrayList<String>());
+        }
+        for (final var transition : spec.transitions) {
+            final Integer currentIndex = stateIndex.get(transition.currentState());
+            final Integer nextIndex = stateIndex.get(transition.nextState());
+            if (currentIndex == null || nextIndex == null) {
+                continue;
+            }
+            final var stateBits = stateCode(currentIndex, width);
+            final var nextBits = stateCode(nextIndex, width);
+            final var pattern = transition.inputPattern() + stateBits;
+            for (var b = 0; b < width; b++) {
+                if (nextBits.charAt(b) == '1'
+                        && !nextPatterns.get(b).contains(pattern)) {
+                    nextPatterns.get(b).add(pattern);
+                }
+            }
+            for (var o = 0; o < spec.outputCount; o++) {
+                if (transition.outputPattern().charAt(o) == '1'
+                        && !outputPatterns.get(o).contains(pattern)) {
+                    outputPatterns.get(o).add(pattern);
+                }
+            }
+        }
+        final var newNodes = new ArrayList<Node>();
+        final var newOrder = new ArrayList<String>();
+        for (var b = 0; b < width; b++) {
+            final var cubes = new ArrayList<Cube>();
+            for (final var pattern : nextPatterns.get(b)) {
+                cubes.add(new Cube(pattern, '1'));
+            }
+            newNodes.add(new Node(nextStateNets.get(b), coverInputs, cubes));
+            newOrder.add(nextStateNets.get(b));
+        }
+        for (var o = 0; o < spec.outputCount; o++) {
+            final var cubes = new ArrayList<Cube>();
+            for (final var pattern : outputPatterns.get(o)) {
+                cubes.add(new Cube(pattern, '1'));
+            }
+            newNodes.add(new Node(fsmOutputs.get(o), coverInputs, cubes));
+            newOrder.add(fsmOutputs.get(o));
+        }
+        final var resetName = spec.resetStates.isEmpty()
+                ? states.get(0) : spec.resetStates.get(0);
+        var resetIndex = 0;
+        final Integer resolvedReset = stateIndex.get(resetName);
+        if (resolvedReset != null) {
+            resetIndex = resolvedReset;
+        }
+        final var resetBits = stateCode(resetIndex, width);
+        final var newLatches = new ArrayList<Latch>();
+        for (var b = 0; b < width; b++) {
+            newLatches.add(new Latch(nextStateNets.get(b), stateNets.get(b), "re", "NIL",
+                    resetBits.charAt(b), true, true, false, spec.line()));
+        }
+        final var clockUsed = new LinkedHashSet<String>(usedNets);
+        final var clockName = uniqueSignal("clk", clockUsed);
+        final var newClocks = new ArrayList<Clock>();
+        newClocks.add(new Clock(clockName, 1, spec.line()));
+        newDiagnostics.add("fsm: synthesized " + stateCount + " state(s) using " + width
+                + " binary state bit(s), reset state '" + resetName
+                + "' (no one-hot encoding; incomplete/overlapping rows use default-0 semantics)");
+        final var synthName = modelName.isEmpty() ? "fsm" : modelName;
+        return new BlifModel(synthName, fsmInputs, fsmOutputs, newOrder, newNodes,
+                newLatches, List.of(), newClocks, List.of(), fsmItems, exdcBlocks,
+                unknownDirectives, comments, newDiagnostics, null);
+    }
+
     /**
      * Resolves and flattens this model when it has no {@code .subckt} references. Models with
      * subcircuits require {@link #flatten(Map)} or {@link #flatten(ModelResolver)}.
@@ -994,8 +1615,8 @@ public final class BlifModel {
             order.add(node.output);
         }
         return new BlifModel(modelName, inputNames, outputNames, order, ctx.nodes,
-                ctx.latches, List.of(), clocks, gates, fsmItems, unknownDirectives, comments,
-                null);
+                ctx.latches, List.of(), clocks, gates, fsmItems, exdcBlocks,
+                unknownDirectives, comments, diagnostics, null);
     }
 
     private static final class FlattenContext {
@@ -1164,8 +1785,15 @@ public final class BlifModel {
         if (!sortedGates.isEmpty()) {
             out.append('\n');
         }
+        var exdcIndex = 0;
         for (final var item : fsmItems) {
-            out.append(item.text()).append('\n');
+            if (!item.isBlock() && ".exdc".equals(item.command)
+                    && exdcIndex < exdcBlocks.size()) {
+                out.append(exdcBlocks.get(exdcIndex).text()).append('\n');
+                exdcIndex++;
+            } else {
+                out.append(item.text()).append('\n');
+            }
         }
         if (!fsmItems.isEmpty()) {
             out.append('\n');
@@ -1204,6 +1832,312 @@ public final class BlifModel {
         }
         pairs.sort(Comparator.naturalOrder());
         return sub.modelName + " " + String.join(" ", pairs);
+    }
+
+    /**
+     * Returns a model whose primary {@code .names} nodes with a matching exdc output network are
+     * re-synthesized by Quine-McCluskey using the exdc on-set as don't-cares. Nodes whose union
+     * of inputs exceeds 12 variables, or that contain explicit X rows, are kept unchanged with a
+     * diagnostic. The original model is not mutated.
+     */
+    public BlifModel minimizeWithExdc() {
+        if (parseError != null) {
+            throw new IllegalStateException("cannot synthesize invalid model: " + parseError);
+        }
+        if (exdcBlocks.isEmpty()) {
+            return this;
+        }
+        final var extraDiagnostics = new ArrayList<String>(diagnostics);
+        final var exdcByOutput = new LinkedHashMap<String, Node>();
+        for (final var block : exdcBlocks) {
+            for (final var exdcNode : block.nodes) {
+                if (!exdcByOutput.containsKey(exdcNode.output)) {
+                    exdcByOutput.put(exdcNode.output, exdcNode);
+                } else {
+                    extraDiagnostics.add("exdc: duplicate don't-care network for output '"
+                            + exdcNode.output + "'; first network used");
+                }
+            }
+        }
+        final var newNodes = new ArrayList<Node>();
+        var changed = false;
+        for (final var node : nodes) {
+            final var exdcNode = exdcByOutput.get(node.output);
+            if (exdcNode == null) {
+                newNodes.add(node);
+                continue;
+            }
+            final var simplified = minimizeNodeWithExdc(node, exdcNode, extraDiagnostics);
+            if (simplified == null) {
+                newNodes.add(node);
+            } else {
+                newNodes.add(simplified);
+                changed = true;
+            }
+        }
+        if (!changed) {
+            if (extraDiagnostics.size() == diagnostics.size()) {
+                return this;
+            }
+            return new BlifModel(modelName, inputNames, outputNames, nodeOrder, nodes,
+                    latches, subcircuits, clocks, gates, fsmItems, exdcBlocks,
+                    unknownDirectives, comments, extraDiagnostics, null);
+        }
+        final var newOrder = new ArrayList<String>();
+        for (final var node : newNodes) {
+            newOrder.add(node.output);
+        }
+        return new BlifModel(modelName, inputNames, outputNames, newOrder, newNodes,
+                latches, subcircuits, clocks, gates, fsmItems, exdcBlocks,
+                unknownDirectives, comments, extraDiagnostics, null);
+    }
+
+    /** Alias of {@link #minimizeWithExdc()}. */
+    public BlifModel synthesize() {
+        return minimizeWithExdc();
+    }
+
+    private static final class QmImplicant {
+        final int value;
+        final int mask;
+
+        QmImplicant(int value, int mask) {
+            this.value = value;
+            this.mask = mask;
+        }
+
+        String key() {
+            return mask + ":" + value;
+        }
+
+        boolean covers(int minterm) {
+            return (minterm & mask) == value;
+        }
+    }
+
+    private static boolean cubeMatches(Cube cube, int[] positions, int minterm) {
+        for (var i = 0; i < positions.length; i++) {
+            final char want = cube.pattern.charAt(i);
+            if (want == '-') {
+                continue;
+            }
+            final boolean bit = ((minterm >> positions[i]) & 1) != 0;
+            if ((want == '1') != bit) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Node minimizeNodeWithExdc(Node node, Node exdcNode,
+            List<String> diagnostics) {
+        for (final var cube : node.cubes) {
+            if (cube.outputChar() == 'X') {
+                diagnostics.add("exdc: node '" + node.output
+                        + "' contains explicit X rows; kept unchanged");
+                return null;
+            }
+        }
+        final var variables = new LinkedHashSet<String>();
+        variables.addAll(node.inputs);
+        variables.addAll(exdcNode.inputs);
+        if (variables.size() > 12) {
+            diagnostics.add("exdc: node '" + node.output + "' has " + variables.size()
+                    + " union inputs, exceeding the 12-input minimization bound; kept unchanged");
+            return null;
+        }
+        final var varList = new ArrayList<String>(variables);
+        final var indexByVar = new LinkedHashMap<String, Integer>();
+        for (var i = 0; i < varList.size(); i++) {
+            indexByVar.put(varList.get(i), i);
+        }
+        final var nodePos = new int[node.inputs.size()];
+        for (var i = 0; i < node.inputs.size(); i++) {
+            nodePos[i] = indexByVar.get(node.inputs.get(i));
+        }
+        final var exdcPos = new int[exdcNode.inputs.size()];
+        for (var i = 0; i < exdcNode.inputs.size(); i++) {
+            exdcPos[i] = indexByVar.get(exdcNode.inputs.get(i));
+        }
+        final var n = varList.size();
+        final var size = 1 << n;
+        final var on = new boolean[size];
+        final var dc = new boolean[size];
+        for (var m = 0; m < size; m++) {
+            var isOn = false;
+            for (final var cube : node.cubes) {
+                if (cube.outputChar() == '1' && cubeMatches(cube, nodePos, m)) {
+                    isOn = true;
+                    break;
+                }
+            }
+            on[m] = isOn;
+            if (!isOn) {
+                var isDc = false;
+                for (final var cube : exdcNode.cubes) {
+                    if (cube.outputChar() == '1' && cubeMatches(cube, exdcPos, m)) {
+                        isDc = true;
+                        break;
+                    }
+                }
+                dc[m] = isDc;
+            }
+        }
+        final var primes = quineMcCluskey(on, dc, n);
+        final var required = new ArrayList<Integer>();
+        for (var m = 0; m < size; m++) {
+            if (on[m]) {
+                required.add(m);
+            }
+        }
+        final var selected = new boolean[primes.size()];
+        if (!required.isEmpty()) {
+            for (final var minterm : required) {
+                var coverCount = 0;
+                var coverIndex = -1;
+                for (var p = 0; p < primes.size(); p++) {
+                    if (primes.get(p).covers(minterm)) {
+                        coverCount++;
+                        coverIndex = p;
+                    }
+                }
+                if (coverCount == 1) {
+                    selected[coverIndex] = true;
+                }
+            }
+            while (true) {
+                var allCovered = true;
+                for (final var minterm : required) {
+                    var covered = false;
+                    for (var p = 0; p < primes.size(); p++) {
+                        if (selected[p] && primes.get(p).covers(minterm)) {
+                            covered = true;
+                            break;
+                        }
+                    }
+                    if (!covered) {
+                        allCovered = false;
+                        break;
+                    }
+                }
+                if (allCovered) {
+                    break;
+                }
+                var best = -1;
+                var bestUncovered = -1;
+                var bestLiterals = -1;
+                for (var p = 0; p < primes.size(); p++) {
+                    if (selected[p]) {
+                        continue;
+                    }
+                    var uncovered = 0;
+                    for (final var minterm : required) {
+                        if (!primes.get(p).covers(minterm)) {
+                            continue;
+                        }
+                        var already = false;
+                        for (var q = 0; q < primes.size(); q++) {
+                            if (selected[q] && primes.get(q).covers(minterm)) {
+                                already = true;
+                                break;
+                            }
+                        }
+                        if (!already) {
+                            uncovered++;
+                        }
+                    }
+                    final var literals = Integer.bitCount(primes.get(p).mask);
+                    if (uncovered > bestUncovered
+                            || (uncovered == bestUncovered && literals > bestLiterals)) {
+                        best = p;
+                        bestUncovered = uncovered;
+                        bestLiterals = literals;
+                    }
+                }
+                if (best < 0 || bestUncovered <= 0) {
+                    break;
+                }
+                selected[best] = true;
+            }
+        }
+        final var cubes = new ArrayList<Cube>();
+        final var seen = new LinkedHashSet<String>();
+        for (var p = 0; p < primes.size(); p++) {
+            if (!selected[p]) {
+                continue;
+            }
+            final var imp = primes.get(p);
+            final var pattern = new StringBuilder();
+            for (var i = 0; i < n; i++) {
+                if ((imp.mask & (1 << i)) == 0) {
+                    pattern.append('-');
+                } else {
+                    pattern.append((imp.value & (1 << i)) != 0 ? '1' : '0');
+                }
+            }
+            if (seen.add(pattern.toString())) {
+                cubes.add(new Cube(pattern.toString(), '1'));
+            }
+        }
+        return new Node(node.output, varList, cubes);
+    }
+
+    private static List<QmImplicant> quineMcCluskey(boolean[] on, boolean[] dc, int n) {
+        final var fullMask = (1 << n) - 1;
+        final var current = new ArrayList<QmImplicant>();
+        for (var m = 0; m < on.length; m++) {
+            if (on[m] || dc[m]) {
+                current.add(new QmImplicant(m, fullMask));
+            }
+        }
+        final var primes = new ArrayList<QmImplicant>();
+        final var primeKeys = new LinkedHashSet<String>();
+        while (!current.isEmpty()) {
+            final var groups = new LinkedHashMap<Integer, List<QmImplicant>>();
+            for (final var imp : current) {
+                groups.computeIfAbsent(imp.mask, k -> new ArrayList<QmImplicant>())
+                        .add(imp);
+            }
+            final var nextMap = new LinkedHashMap<String, QmImplicant>();
+            final var combined = new boolean[current.size()];
+            final var byIndex = new LinkedHashMap<QmImplicant, Integer>();
+            for (var i = 0; i < current.size(); i++) {
+                byIndex.put(current.get(i), i);
+            }
+            for (final var entry : groups.entrySet()) {
+                final var group = entry.getValue();
+                for (var i = 0; i < group.size(); i++) {
+                    for (var j = i + 1; j < group.size(); j++) {
+                        final var a = group.get(i);
+                        final var b = group.get(j);
+                        final var diff = a.value ^ b.value;
+                        if (diff == 0 || (diff & (diff - 1)) != 0) {
+                            continue;
+                        }
+                        if ((diff & a.mask) == 0) {
+                            continue;
+                        }
+                        final var newMask = a.mask & ~diff;
+                        final var newValue = a.value & newMask;
+                        final var candidate = new QmImplicant(newValue, newMask);
+                        nextMap.putIfAbsent(candidate.key(), candidate);
+                        combined[byIndex.get(a)] = true;
+                        combined[byIndex.get(b)] = true;
+                    }
+                }
+            }
+            for (var i = 0; i < current.size(); i++) {
+                if (!combined[i]) {
+                    final var imp = current.get(i);
+                    if (primeKeys.add(imp.key())) {
+                        primes.add(imp);
+                    }
+                }
+            }
+            current.clear();
+            current.addAll(nextMap.values());
+        }
+        return primes;
     }
 
     /** Alias of {@link #toBlif()}. */
@@ -1262,9 +2196,17 @@ public final class BlifModel {
         final var clocks = new ArrayList<Clock>();
         final var gates = new ArrayList<Gate>();
         final var fsmItems = new ArrayList<FsmItem>();
+        final var exdcBlocks = new ArrayList<ExdcBlock>();
+        final var diagnostics = new ArrayList<String>();
         final var clockNames = new LinkedHashSet<String>();
         final var unknownDirectives = new ArrayList<UnknownDirective>();
         final var driven = new LinkedHashSet<String>();
+        var inExdc = false;
+        var exdcLine = 0;
+        var exdcArgs = new ArrayList<String>();
+        var exdcNodes = new ArrayList<Node>();
+        final var exdcDriven = new LinkedHashSet<String>();
+        var currentExdc = false;
         NodeBuilder current = null;
         var inKiss = false;
         final var kissLines = new ArrayList<String>();
@@ -1308,13 +2250,29 @@ public final class BlifModel {
             final var command = words[0].toLowerCase(java.util.Locale.ROOT);
             if (current != null) {
                 final var node = current.finish();
-                if (!driven.add(node.output)) {
-                    throw error(current.line, "duplicate .names driver for signal '"
-                            + node.output + "'");
+                if (currentExdc) {
+                    if (!exdcDriven.add(node.output)) {
+                        throw error(current.line, "duplicate .exdc .names driver for signal '"
+                                + node.output + "'");
+                    }
+                    exdcNodes.add(node);
+                } else {
+                    if (!driven.add(node.output)) {
+                        throw error(current.line, "duplicate .names driver for signal '"
+                                + node.output + "'");
+                    }
+                    nodeOrder.add(node.output);
+                    nodes.add(node);
                 }
-                nodeOrder.add(node.output);
-                nodes.add(node);
                 current = null;
+                currentExdc = false;
+            }
+            if (inExdc && !".names".equals(command)) {
+                exdcBlocks.add(new ExdcBlock(exdcArgs, exdcNodes, exdcLine));
+                exdcArgs = new ArrayList<String>();
+                exdcNodes = new ArrayList<Node>();
+                exdcDriven.clear();
+                inExdc = false;
             }
             switch (command) {
                 case ".model" -> {
@@ -1367,11 +2325,21 @@ public final class BlifModel {
                         }
                         nodeInputs.add(input);
                     }
-                    if (driven.contains(output)) {
-                        throw error(logical.line, "duplicate .names driver for signal '"
-                                + output + "'");
+                    if (inExdc) {
+                        if (exdcDriven.contains(output)) {
+                            throw error(logical.line, "duplicate .exdc .names driver for signal '"
+                                    + output + "'");
+                        }
+                        current = new NodeBuilder(output, nodeInputs, logical.line);
+                        currentExdc = true;
+                    } else {
+                        if (driven.contains(output)) {
+                            throw error(logical.line, "duplicate .names driver for signal '"
+                                    + output + "'");
+                        }
+                        current = new NodeBuilder(output, nodeInputs, logical.line);
+                        currentExdc = false;
                     }
-                    current = new NodeBuilder(output, nodeInputs, logical.line);
                 }
                 case ".latch" -> {
                     final var latch = parseLatch(words, logical.line, false);
@@ -1401,7 +2369,20 @@ public final class BlifModel {
                     clocks.add(clock);
                 }
                 case ".gate" -> {
-                    gates.add(parseGate(words, logical.line));
+                    final var gate = parseGate(words, logical.line);
+                    gates.add(gate);
+                    if (driven.contains(gate.output)) {
+                        // A round-tripped model already carries the synthesized .names node
+                        // for this gate, so no extra node is generated.
+                    } else {
+                        final var synthesized = synthesizeGate(gate, driven, inputNames,
+                                diagnostics);
+                        for (final var node : synthesized) {
+                            driven.add(node.output);
+                            nodeOrder.add(node.output);
+                            nodes.add(node);
+                        }
+                    }
                 }
                 case ".start_kiss" -> {
                     inKiss = true;
@@ -1415,7 +2396,21 @@ public final class BlifModel {
                 }
                 case ".end_kiss" -> throw error(logical.line,
                         ".end_kiss without matching .start_kiss");
-                case ".exdc", ".encode", ".code", ".default_input_arrangement",
+                case ".exdc" -> {
+                    final var args = new ArrayList<String>();
+                    for (var k = 1; k < words.length; k++) {
+                        args.add(words[k]);
+                    }
+                    validateFsmDirective(command, args, logical.line);
+                    fsmItems.add(new FsmItem(command, args, List.of(), false,
+                            logical.line));
+                    inExdc = true;
+                    exdcLine = logical.line;
+                    exdcArgs = new ArrayList<String>(args);
+                    exdcNodes = new ArrayList<Node>();
+                    exdcDriven.clear();
+                }
+                case ".encode", ".code", ".default_input_arrangement",
                         ".i", ".o", ".p", ".s", ".r" -> {
                     final var args = new ArrayList<String>();
                     for (var k = 1; k < words.length; k++) {
@@ -1441,12 +2436,24 @@ public final class BlifModel {
         }
         if (current != null) {
             final var node = current.finish();
-            if (!driven.add(node.output)) {
-                throw error(current.line, "duplicate .names driver for signal '"
-                        + node.output + "'");
+            if (currentExdc) {
+                if (!exdcDriven.add(node.output)) {
+                    throw error(current.line, "duplicate .exdc .names driver for signal '"
+                            + node.output + "'");
+                }
+                exdcNodes.add(node);
+            } else {
+                if (!driven.add(node.output)) {
+                    throw error(current.line, "duplicate .names driver for signal '"
+                            + node.output + "'");
+                }
+                nodeOrder.add(node.output);
+                nodes.add(node);
             }
-            nodeOrder.add(node.output);
-            nodes.add(node);
+        }
+        if (inExdc) {
+            exdcBlocks.add(new ExdcBlock(exdcArgs, exdcNodes, exdcLine));
+            inExdc = false;
         }
         if (modelName == null) {
             throw new IllegalArgumentException("missing .model command");
@@ -1480,7 +2487,8 @@ public final class BlifModel {
             }
         }
         return new BlifModel(modelName, inputNames, outputNames, nodeOrder, nodes, latches,
-                subcircuits, clocks, gates, fsmItems, unknownDirectives, comments, null);
+                subcircuits, clocks, gates, fsmItems, exdcBlocks, unknownDirectives, comments,
+                diagnostics, null);
     }
 
     private static Latch parseLatch(String[] words, int line, boolean mlatch) {
@@ -1566,6 +2574,138 @@ public final class BlifModel {
             inputs.add(checkSignalName(words[k], line));
         }
         return new Gate(name, inputs, output, line);
+    }
+
+    private static String normalizeGatePrimitive(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static Node gateNode(String output, List<String> inputs, List<Cube> cubes) {
+        return new Node(output, inputs, cubes);
+    }
+
+    private static List<String> gateInputList(String... names) {
+        final var result = new ArrayList<String>();
+        for (final var name : names) {
+            result.add(name);
+        }
+        return result;
+    }
+
+    private static List<Cube> andCubes(int arity) {
+        final var pattern = new StringBuilder();
+        for (var i = 0; i < arity; i++) {
+            pattern.append('1');
+        }
+        return new ArrayList<Cube>(List.of(new Cube(pattern.toString(), '1')));
+    }
+
+    private static List<Cube> orCubes(int arity) {
+        final var cubes = new ArrayList<Cube>();
+        for (var i = 0; i < arity; i++) {
+            final var pattern = new StringBuilder();
+            for (var j = 0; j < arity; j++) {
+                pattern.append(i == j ? '1' : '-');
+            }
+            cubes.add(new Cube(pattern.toString(), '1'));
+        }
+        return cubes;
+    }
+
+    private static List<Cube> notCube() {
+        return new ArrayList<Cube>(List.of(new Cube("0", '1')));
+    }
+
+    private static List<Cube> bufCube() {
+        return new ArrayList<Cube>(List.of(new Cube("1", '1')));
+    }
+
+    private static List<Cube> xor2Cubes() {
+        return new ArrayList<Cube>(List.of(new Cube("10", '1'), new Cube("01", '1')));
+    }
+
+    private static List<Node> synthesizeGate(Gate gate, Set<String> driven,
+            List<String> inputNames, List<String> diagnostics) {
+        final var primitive = normalizeGatePrimitive(gate.name);
+        final String op;
+        switch (primitive) {
+            case "and" -> op = "AND";
+            case "or" -> op = "OR";
+            case "xor" -> op = "XOR";
+            case "nand" -> op = "NAND";
+            case "nor" -> op = "NOR";
+            case "xnor" -> op = "XNOR";
+            case "not", "inv", "invert" -> op = "NOT";
+            case "buf", "buffer" -> op = "BUF";
+            default -> {
+                diagnostics.add("line " + gate.line + ": unsupported .gate primitive '"
+                        + gate.name + "' (supported: AND, OR, XOR, NAND, NOR, XNOR, NOT, BUF, INV); "
+                        + "gate not synthesized");
+                return List.of();
+            }
+        }
+        final var arity = gate.inputs.size();
+        if (("NOT".equals(op) || "BUF".equals(op)) && arity != 1) {
+            diagnostics.add("line " + gate.line + ": .gate " + gate.name
+                    + " requires exactly 1 input, found " + arity + "; gate not synthesized");
+            return List.of();
+        }
+        final var used = new LinkedHashSet<String>(driven);
+        used.addAll(inputNames);
+        used.add(gate.output);
+        final var result = new ArrayList<Node>();
+        var tempCounter = 0;
+        switch (op) {
+            case "BUF" -> result.add(gateNode(gate.output, gate.inputs, bufCube()));
+            case "NOT" -> result.add(gateNode(gate.output, gate.inputs, notCube()));
+            case "AND" -> result.add(gateNode(gate.output, gate.inputs, andCubes(arity)));
+            case "OR" -> result.add(gateNode(gate.output, gate.inputs, orCubes(arity)));
+            case "XOR", "XNOR" -> {
+                final boolean invert = "XNOR".equals(op);
+                if (arity == 1) {
+                    result.add(gateNode(gate.output, gate.inputs,
+                            invert ? notCube() : bufCube()));
+                } else {
+                    String prev = gate.inputs.get(0);
+                    for (var i = 1; i < arity; i++) {
+                        final boolean last = i == arity - 1;
+                        String nextOut;
+                        if (last && !invert) {
+                            nextOut = gate.output;
+                        } else {
+                            do {
+                                tempCounter++;
+                                nextOut = "$gate$" + gate.name + "$" + gate.output + "$"
+                                        + tempCounter;
+                            } while (!used.add(nextOut));
+                        }
+                        result.add(gateNode(nextOut,
+                                gateInputList(prev, gate.inputs.get(i)), xor2Cubes()));
+                        prev = nextOut;
+                    }
+                    if (invert) {
+                        result.add(gateNode(gate.output, gateInputList(prev), notCube()));
+                    }
+                }
+            }
+            case "NAND", "NOR" -> {
+                final var innerCubes = "NAND".equals(op) ? andCubes(arity) : orCubes(arity);
+                if (arity == 1) {
+                    // NOT of a single input.
+                    result.add(gateNode(gate.output, gate.inputs, notCube()));
+                } else {
+                    final var innerOut = "$gate$" + gate.name + "$" + gate.output + "$"
+                            + (++tempCounter);
+                    used.add(innerOut);
+                    result.add(gateNode(innerOut, gate.inputs, innerCubes));
+                    result.add(gateNode(gate.output, gateInputList(innerOut), notCube()));
+                }
+            }
+            default -> {
+                return List.of();
+            }
+        }
+        return result;
     }
 
     private static void validateFsmDirective(String command, List<String> args, int line) {

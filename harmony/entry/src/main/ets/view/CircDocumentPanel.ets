@@ -104,8 +104,12 @@ import {
   CircPdfOptions,
   CircPrintOrientation,
   CircPrintPaper,
-  CircPrintScaleMode
+  CircPrintScaleMode,
+  circPdfPageInfo
 } from './CircPdfBuilder';
+import type { CircPdfPageInfo } from './CircPdfBuilder';
+import { CircDirectoryExporter } from './CircDirectoryExport';
+import type { DirectoryExportResult } from './CircDirectoryExport';
 import { CircJpegExporter } from './JpegCircuitExporter';
 import { CircGifExporter } from './GifCircuitExporter';
 import {
@@ -272,6 +276,9 @@ export struct CircDocumentPanel {
   @State printPaper: CircPrintPaper = CircPrintPaper.A4;
   @State printOrientation: CircPrintOrientation = CircPrintOrientation.AUTO;
   @State printScale: CircPrintScaleMode = CircPrintScaleMode.FIT_PAGE;
+  @State exportOptionsOpen: boolean = false;
+  @State exportScale: number = 1;
+  @State gifDelayCentis: number = 50;
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -2423,14 +2430,32 @@ export struct CircDocumentPanel {
    * Renders the circuit into an offscreen canvas, sized to the whole drawing
    * and capped at IMAGE_MAX_DIM pixels on its longest side.
    */
-  private buildExportCanvas(circuit: CircCircuit): ExportCanvas {
+  private buildExportCanvas(circuit: CircCircuit, scaleMultiplier: number = 1): ExportCanvas {
     const bounds: Box = this.circuitBounds(circuit);
     const contentW: number = bounds.w + IMAGE_PADDING * 2;
     const contentH: number = bounds.h + IMAGE_PADDING * 2;
-    const fitScale: number = IMAGE_MAX_DIM / Math.max(contentW, contentH);
-    const scale: number = Math.max(0.1, Math.min(IMAGE_MAX_SCALE, fitScale));
-    const pxW: number = Math.max(1, Math.ceil(contentW * scale));
-    const pxH: number = Math.max(1, Math.ceil(contentH * scale));
+    const longest: number = Math.max(1, Math.max(contentW, contentH));
+    const fitScale: number = IMAGE_MAX_DIM / longest;
+    const baseScale: number = Math.max(0.1, Math.min(IMAGE_MAX_SCALE, fitScale));
+    const multiplier: number = Number.isFinite(scaleMultiplier) && scaleMultiplier > 0 ?
+      scaleMultiplier : 1;
+    let scale: number = baseScale * multiplier;
+    const maxScaleForDim: number = IMAGE_MAX_DIM / longest;
+    if (scale > maxScaleForDim) {
+      scale = maxScaleForDim;
+    }
+    if (scale < 0.05) {
+      scale = 0.05;
+    }
+    let pxW: number = Math.max(1, Math.ceil(contentW * scale));
+    let pxH: number = Math.max(1, Math.ceil(contentH * scale));
+    const maxPixels: number = 16000000;
+    if (pxW * pxH > maxPixels) {
+      const pixelFactor: number = Math.sqrt(maxPixels / (pxW * pxH));
+      pxW = Math.max(1, Math.floor(pxW * pixelFactor));
+      pxH = Math.max(1, Math.floor(pxH * pixelFactor));
+      scale = Math.min(pxW / contentW, pxH / contentH);
+    }
     const offscreen: OffscreenCanvas = new OffscreenCanvas(pxW, pxH, LengthMetricsUnit.PX);
     const ctx: OffscreenCanvasRenderingContext2D | undefined = offscreen.getContext('2d',
       new RenderingContextSettings(true));
@@ -2483,7 +2508,7 @@ export struct CircDocumentPanel {
     this.exportingImage = true;
     this.status = '正在导出图片…';
     try {
-      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircPngExporter.saveCanvas(context, canvas.ctx,
         canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
@@ -2530,7 +2555,7 @@ export struct CircDocumentPanel {
     this.exportingPdf = true;
     this.status = '正在导出 PDF…';
     try {
-      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircPdfExporter.saveCanvas(context, canvas.ctx,
         canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
@@ -2561,12 +2586,42 @@ export struct CircDocumentPanel {
     this.showRecent = false;
     this.catalogOpen = false;
     this.circuitChooser = false;
+    this.exportOptionsOpen = false;
     this.printPanelOpen = true;
     this.status = '选择打印选项';
   }
 
   closePrintPanel(): void {
     this.printPanelOpen = false;
+  }
+
+  /** Opens the compact export options panel (scale, GIF delay, directory batch). */
+  openExportOptions(): void {
+    this.optionsOpen = false;
+    this.showRecent = false;
+    this.catalogOpen = false;
+    this.circuitChooser = false;
+    this.printPanelOpen = false;
+    this.exportOptionsOpen = true;
+    this.status = '导出选项';
+  }
+
+  closeExportOptions(): void {
+    this.exportOptionsOpen = false;
+  }
+
+  /** Page description shown in the print preview panel. */
+  private printPreviewInfo(): string {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return '白底打印预览 · 无电路';
+    }
+    const bounds: Box = this.circuitBounds(circuit);
+    const info: CircPdfPageInfo = circPdfPageInfo(bounds.w + IMAGE_PADDING * 2,
+      bounds.h + IMAGE_PADDING * 2, this.currentPrintOptions());
+    return '白底打印预览 · ' + info.paperLabel + ' ' + info.orientationLabel + ' · ' +
+      String(info.pageWidth) + '×' + String(info.pageHeight) + ' pt · 页边距 ' +
+      String(info.margin) + ' pt · ' + info.scaleLabel;
   }
 
   private currentPrintOptions(): CircPdfOptions {
@@ -2706,6 +2761,112 @@ export struct CircDocumentPanel {
     }
   }
 
+  /** Generates the print-ready PDF with the current options and saves it via picker. */
+  async savePrintPdf(): Promise<void> {
+    if (!this.canPrintCircuit()) {
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return;
+    }
+    this.printingPdf = true;
+    this.status = '正在生成打印 PDF…';
+    try {
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircPdfPrinter.savePrintPdf(context, canvas.ctx,
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit),
+        this.currentPrintOptions());
+      if (uri === null) {
+        this.status = '已取消保存打印 PDF';
+        return;
+      }
+      this.status = '已保存打印 PDF ' + CircPdfExporter.fileName(circuit.name);
+    } catch (err) {
+      this.status = '保存打印 PDF 失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.printingPdf = false;
+    }
+  }
+
+  /** Exports every non-empty project circuit as individual files into the app sandbox. */
+  async exportBatchDirectory(kind: string): Promise<void> {
+    this.stopAuto();
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    if (this.exportingBatch) {
+      this.status = '正在批量导出，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    if (project.circuits.length === 0) {
+      this.status = '工程中没有可导出的电路';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingBatch = true;
+    this.status = '正在批量导出到目录…';
+    try {
+      let baseName: string = project.mainName;
+      if (baseName.length === 0) {
+        const currentCircuit: CircCircuit | null = this.circuit;
+        baseName = currentCircuit !== null ? currentCircuit.name : project.circuits[0].name;
+      }
+      if (baseName.length === 0) {
+        baseName = 'circuits';
+      }
+      let items: CircBatchItem[] = [];
+      if (kind === 'svg') {
+        items = CircDirectoryExporter.buildSvgItems(project, this.mapping,
+          this.currentCircuitName());
+      } else {
+        const frames: CircBatchFrame[] = [];
+        for (let i: number = 0; i < project.circuits.length; i++) {
+          const itemCircuit: CircCircuit = project.circuits[i];
+          if (itemCircuit.components.length === 0 && itemCircuit.wires.length === 0) {
+            continue;
+          }
+          const name: string = itemCircuit.name.length > 0 ? itemCircuit.name : 'circuit';
+          const canvas: ExportCanvas = this.buildExportCanvas(itemCircuit, this.exportScale);
+          const rgba: Uint8Array = await CircGifExporter.captureFrame(canvas.ctx,
+            canvas.width, canvas.height);
+          frames.push(new CircBatchFrame(name, canvas.width, canvas.height, rgba));
+        }
+        if (frames.length === 0) {
+          this.status = '工程中没有可导出的电路';
+          return;
+        }
+        const format: CircBatchFormat = kind === 'gif' ?
+          CircBatchFormat.GIF : CircBatchFormat.JPEG;
+        items = await CircBatchExporter.encodeFrames(frames, format, 90, this.gifDelayCentis);
+      }
+      if (items.length === 0) {
+        this.status = '工程中没有可导出的电路';
+        return;
+      }
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const result: DirectoryExportResult = await CircDirectoryExporter.writeItems(context,
+        items, baseName);
+      this.status = '已批量导出 ' + String(result.fileCount) + ' 个电路到目录：' +
+        result.directory;
+    } catch (err) {
+      this.status = '批量目录导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingBatch = false;
+    }
+  }
+
   /**
    * Exports the whole circuit as a vector SVG 1.1 document through the system
    * save picker.
@@ -2817,7 +2978,7 @@ export struct CircDocumentPanel {
     this.exportingJpeg = true;
     this.status = '正在导出 JPEG…';
     try {
-      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircJpegExporter.saveCanvas(context, canvas.ctx,
         canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
@@ -2864,10 +3025,11 @@ export struct CircDocumentPanel {
     this.exportingGif = true;
     this.status = '正在导出 GIF…';
     try {
-      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircGifExporter.saveCanvas(context, canvas.ctx,
-        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit),
+        this.gifDelayCentis);
       if (uri === null) {
         this.status = '已取消导出 GIF';
         return;
@@ -2951,7 +3113,7 @@ export struct CircDocumentPanel {
           continue;
         }
         const name: string = itemCircuit.name.length > 0 ? itemCircuit.name : 'circuit';
-        const canvas: ExportCanvas = this.buildExportCanvas(itemCircuit);
+        const canvas: ExportCanvas = this.buildExportCanvas(itemCircuit, this.exportScale);
         const rgba: Uint8Array = await CircGifExporter.captureFrame(canvas.ctx,
           canvas.width, canvas.height);
         frames.push(new CircBatchFrame(name, canvas.width, canvas.height, rgba));
@@ -2960,7 +3122,8 @@ export struct CircDocumentPanel {
         this.status = '工程中没有可导出的电路';
         return;
       }
-      const items: CircBatchItem[] = await CircBatchExporter.encodeFrames(frames, format);
+      const items: CircBatchItem[] = await CircBatchExporter.encodeFrames(frames, format, 90,
+        this.gifDelayCentis);
       let baseName: string = project.mainName;
       if (baseName.length === 0) {
         const currentCircuit: CircCircuit | null = this.circuit;
@@ -3011,7 +3174,7 @@ export struct CircDocumentPanel {
     this.sharingPng = true;
     this.status = '正在准备分享图片…';
     try {
-      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const stillOpen: boolean = await CircPngSharer.shareCanvas(context, canvas.ctx,
         canvas.width, canvas.height, CircDocumentPanel.exportName(circuit), (): void => {
@@ -4482,6 +4645,142 @@ export struct CircDocumentPanel {
         }
         .width('100%')
         .layoutWeight(1)
+      } else if (this.exportOptionsOpen) {
+        Scroll() {
+          Column({ space: 10 }) {
+            Row() {
+              Text('导出选项')
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor('#e2e8f0')
+                .layoutWeight(1)
+              Text('关闭')
+                .fontSize(12)
+                .fontColor('#94a3b8')
+                .padding(8)
+                .onClick(() => {
+                  this.closeExportOptions();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text('图片缩放（PNG / JPEG / GIF）')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '0.5x',
+                highlighted: this.exportScale === 0.5,
+                onTap: (): void => {
+                  this.exportScale = 0.5;
+                }
+              })
+              CircActionButton({
+                label: '1x',
+                highlighted: this.exportScale === 1,
+                onTap: (): void => {
+                  this.exportScale = 1;
+                }
+              })
+              CircActionButton({
+                label: '2x',
+                highlighted: this.exportScale === 2,
+                onTap: (): void => {
+                  this.exportScale = 2;
+                }
+              })
+              CircActionButton({
+                label: '4x',
+                highlighted: this.exportScale === 4,
+                onTap: (): void => {
+                  this.exportScale = 4;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('GIF 帧延迟（静态单帧）')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '0.1 秒',
+                highlighted: this.gifDelayCentis === 10,
+                onTap: (): void => {
+                  this.gifDelayCentis = 10;
+                }
+              })
+              CircActionButton({
+                label: '0.25 秒',
+                highlighted: this.gifDelayCentis === 25,
+                onTap: (): void => {
+                  this.gifDelayCentis = 25;
+                }
+              })
+              CircActionButton({
+                label: '0.5 秒',
+                highlighted: this.gifDelayCentis === 50,
+                onTap: (): void => {
+                  this.gifDelayCentis = 50;
+                }
+              })
+              CircActionButton({
+                label: '1 秒',
+                highlighted: this.gifDelayCentis === 100,
+                onTap: (): void => {
+                  this.gifDelayCentis = 100;
+                }
+              })
+              CircActionButton({
+                label: '2 秒',
+                highlighted: this.gifDelayCentis === 200,
+                onTap: (): void => {
+                  this.gifDelayCentis = 200;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('批量目录导出（逐个文件）')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: 'JPEG 目录',
+                onTap: (): void => {
+                  this.exportBatchDirectory('jpeg');
+                }
+              })
+              CircActionButton({
+                label: 'GIF 目录',
+                onTap: (): void => {
+                  this.exportBatchDirectory('gif');
+                }
+              })
+              CircActionButton({
+                label: 'SVG 目录',
+                onTap: (): void => {
+                  this.exportBatchDirectory('svg');
+                }
+              })
+            }
+            .width('100%')
+
+            Text('当前缩放 ' + String(this.exportScale) + 'x · GIF 延迟 ' +
+              String(this.gifDelayCentis) + ' 厘秒。GIF 导出为静态单帧；多帧动画编码 API 已在核心中支持。目录导出写入应用沙箱 filesDir/exports/... 并显示路径（当前 SDK 文档选择器不提供文件夹选择）。')
+              .fontSize(11)
+              .fontColor('#64748b')
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        }
+        .width('100%')
+        .layoutWeight(1)
       } else if (this.printPanelOpen) {
         Scroll() {
           Column({ space: 10 }) {
@@ -4575,7 +4874,23 @@ export struct CircDocumentPanel {
             }
             .width('100%')
 
-            Text('打印将生成单页 PDF 并调用系统打印服务；若设备不支持打印，可改用分享 PDF。')
+            Text('打印预览 / 打印机视图')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+            Column() {
+              Text(this.printPreviewInfo())
+                .fontSize(12)
+                .fontColor('#0f172a')
+                .width('100%')
+                .textAlign(TextAlign.Center)
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor('#ffffff')
+            .borderRadius(8)
+
+            Text('打印将生成白底单页 PDF 并调用系统打印服务；若设备不支持打印，可改用分享或保存 PDF。')
               .fontSize(11)
               .fontColor('#64748b')
               .width('100%')
@@ -4599,6 +4914,15 @@ export struct CircDocumentPanel {
                 .padding({ left: 16, right: 16, top: 9, bottom: 9 })
                 .onClick(() => {
                   this.sharePrintPdf();
+                })
+              Text('保存 PDF')
+                .fontSize(13)
+                .fontColor('#cbd5e1')
+                .backgroundColor('#152238')
+                .borderRadius(9)
+                .padding({ left: 16, right: 16, top: 9, bottom: 9 })
+                .onClick(() => {
+                  this.savePrintPdf();
                 })
             }
             .width('100%')
@@ -5260,6 +5584,17 @@ export struct CircDocumentPanel {
           label: '批量',
           onTap: (): void => {
             this.chooseBatchExport();
+          }
+        })
+        CircActionButton({
+          label: '导出选项',
+          highlighted: this.exportOptionsOpen,
+          onTap: (): void => {
+            if (this.exportOptionsOpen) {
+              this.closeExportOptions();
+            } else {
+              this.openExportOptions();
+            }
           }
         })
         CircActionButton({

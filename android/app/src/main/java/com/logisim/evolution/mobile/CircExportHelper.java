@@ -1,5 +1,6 @@
 package com.logisim.evolution.mobile;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -9,6 +10,8 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.pdf.PdfDocument;
+import android.net.Uri;
+import android.provider.DocumentsContract;
 
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.helpers.BatchCircuitExporter;
@@ -17,11 +20,13 @@ import com.logisim.evolution.mobile.core.helpers.JpegCircuitExporter;
 import com.logisim.evolution.mobile.core.helpers.SvgCircuitExporter;
 import com.logisim.evolution.mobile.core.helpers.TikzCircuitExporter;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,6 +48,24 @@ final class CircExportHelper {
     static final String PDF_FILE_SUFFIX = ".pdf";
     /** At 96 dpi one bitmap pixel maps to 0.75 PDF points for actual-size printing. */
     static final float ACTUAL_SIZE_PT_PER_PX = 0.75f;
+    static final int EXPORT_IMAGE_MAX_SIDE = 4096;
+    static final long EXPORT_IMAGE_MAX_PIXELS = 16_000_000L;
+
+    /** Formats supported by per-file directory batch export. */
+    enum BatchOutputFormat {
+        JPEG("jpg", "image/jpeg"),
+        GIF("gif", "image/gif"),
+        PNG("png", "image/png"),
+        SVG("svg", "image/svg+xml");
+
+        final String extension;
+        final String mimeType;
+
+        BatchOutputFormat(String extension, String mimeType) {
+            this.extension = extension;
+            this.mimeType = mimeType;
+        }
+    }
 
     /** Paper sizes supported by PDF export and printing. */
     enum PaperSize {
@@ -300,6 +323,253 @@ final class CircExportHelper {
                 file.delete();
             }
         }
+    }
+
+    /**
+     * Scales a rendered circuit bitmap by a relative export factor (0.5x, 1x,
+     * 2x, 4x) while capping the output at the export image limits. Returns the
+     * source bitmap unchanged for a factor of 1.
+     */
+    static Bitmap scaleForExport(Bitmap source, float factor) {
+        if (source == null) {
+            return null;
+        }
+        float resolved = factor;
+        if (!(resolved > 0f) || Float.isInfinite(resolved)) {
+            resolved = 1f;
+        }
+        if (resolved == 1f) {
+            return source;
+        }
+        int width = Math.max(1, Math.round(source.getWidth() * resolved));
+        int height = Math.max(1, Math.round(source.getHeight() * resolved));
+        final float sideFactor = Math.min(1f,
+                (float) EXPORT_IMAGE_MAX_SIDE / Math.max(width, height));
+        width = Math.max(1, Math.round(width * sideFactor));
+        height = Math.max(1, Math.round(height * sideFactor));
+        long pixels = (long) width * height;
+        if (pixels > EXPORT_IMAGE_MAX_PIXELS) {
+            final double scale = Math.sqrt((double) EXPORT_IMAGE_MAX_PIXELS / pixels);
+            width = Math.max(1, (int) Math.round(width * scale));
+            height = Math.max(1, (int) Math.round(height * scale));
+        }
+        if (width == source.getWidth() && height == source.getHeight()) {
+            return source;
+        }
+        final Bitmap target = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+            final Canvas canvas = new Canvas(target);
+            canvas.drawColor(0xff0f172a);
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            canvas.drawBitmap(source, null, new RectF(0f, 0f, width, height), paint);
+            return target;
+        } catch (RuntimeException | OutOfMemoryError error) {
+            target.recycle();
+            throw error;
+        }
+    }
+
+    /**
+     * Builds per-file batch exports for every non-empty project circuit in the
+     * requested format. Keys are unique sanitized file names.
+     */
+    static Map<String, byte[]> buildBatchFiles(CircProject project,
+            BatchOutputFormat format, float scaleMultiplier, int jpegQuality,
+            int gifDelayCentis) throws IOException {
+        if (project == null) {
+            throw new IllegalArgumentException("project is null");
+        }
+        if (format == null) {
+            throw new IllegalArgumentException("format is null");
+        }
+        final float multiplier = scaleMultiplier > 0f && !Float.isInfinite(scaleMultiplier)
+                ? scaleMultiplier : 1f;
+        if (format == BatchOutputFormat.JPEG || format == BatchOutputFormat.GIF) {
+            return BatchCircuitExporter.exportProject(project, null,
+                    format == BatchOutputFormat.JPEG
+                            ? BatchCircuitExporter.Format.JPEG
+                            : BatchCircuitExporter.Format.GIF,
+                    JpegCircuitExporter.DEFAULT_SCALE * multiplier,
+                    jpegQuality, gifDelayCentis);
+        }
+        final Map<String, byte[]> files = new LinkedHashMap<>();
+        final Map<String, Integer> used = new LinkedHashMap<>();
+        for (CircProject.Circuit circuit : project.circuits()) {
+            if (circuit.components().isEmpty() && circuit.wires().isEmpty()) {
+                continue;
+            }
+            final byte[] bytes;
+            if (format == BatchOutputFormat.SVG) {
+                bytes = SvgCircuitExporter.export(circuit, null)
+                        .getBytes(StandardCharsets.UTF_8);
+            } else {
+                final Bitmap bitmap = JpegCircuitExporter.renderCircuit(circuit, null,
+                        JpegCircuitExporter.DEFAULT_SCALE * multiplier,
+                        JpegCircuitExporter.MAX_SIDE, JpegCircuitExporter.MAX_PIXELS);
+                if (bitmap == null) {
+                    continue;
+                }
+                try {
+                    final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer)) {
+                        throw new IOException("PNG encoding failed");
+                    }
+                    bytes = buffer.toByteArray();
+                } finally {
+                    bitmap.recycle();
+                }
+            }
+            if (bytes.length == 0) {
+                continue;
+            }
+            final String key = uniqueFileName(
+                    BatchCircuitExporter.sanitizeName(circuit.name()), "." + format.extension,
+                    used);
+            files.put(key, bytes);
+        }
+        return files;
+    }
+
+    /**
+     * Writes each named file individually into a SAF document tree chosen with
+     * ACTION_OPEN_DOCUMENT_TREE. Returns the number of files written.
+     */
+    static int writeDirectoryToTree(Context context, Uri treeUri, Map<String, byte[]> files)
+            throws IOException {
+        if (context == null || treeUri == null) {
+            throw new IOException("No export directory selected");
+        }
+        final ContentResolver resolver = context.getContentResolver();
+        final Uri parent;
+        try {
+            parent = DocumentsContract.buildDocumentUriUsingTree(treeUri,
+                    DocumentsContract.getTreeDocumentId(treeUri));
+        } catch (RuntimeException error) {
+            throw new IOException("Invalid export directory", error);
+        }
+        final Map<String, Integer> used = new LinkedHashMap<>();
+        int written = 0;
+        for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+            final byte[] data = entry.getValue();
+            if (data == null || data.length == 0) {
+                continue;
+            }
+            final String name = uniqueFileName(entry.getKey(), "", used);
+            final String mime = mimeTypeForName(name);
+            Uri document = null;
+            String attemptName = name;
+            for (int attempt = 0; attempt < 100 && document == null; attempt++) {
+                try {
+                    document = DocumentsContract.createDocument(resolver, parent, mime,
+                            attemptName);
+                } catch (RuntimeException error) {
+                    throw new IOException("Cannot create " + attemptName, error);
+                }
+                if (document == null) {
+                    attemptName = uniqueFileName(entry.getKey(), "", used);
+                }
+            }
+            if (document == null) {
+                throw new IOException("Cannot create " + name);
+            }
+            try (OutputStream out = resolver.openOutputStream(document, "w")) {
+                if (out == null) {
+                    throw new IOException("Cannot open output stream for " + name);
+                }
+                out.write(data);
+                out.flush();
+            } catch (IOException | RuntimeException error) {
+                throw error instanceof IOException ? (IOException) error
+                        : new IOException("Cannot write " + name, error);
+            }
+            written++;
+        }
+        return written;
+    }
+
+    /** Renders a white-background page preview of a print-ready PDF page. */
+    static Bitmap renderPrintPreview(Bitmap source, PdfOptions options, int targetWidth) {
+        if (source == null) {
+            return null;
+        }
+        final PdfOptions resolved = options == null ? PdfOptions.defaults() : options;
+        final boolean landscape = resolved.isLandscape(source.getWidth(), source.getHeight());
+        final int pageWidth = landscape ? resolved.paper.longSide : resolved.paper.shortSide;
+        final int pageHeight = landscape ? resolved.paper.shortSide : resolved.paper.longSide;
+        final int width = Math.max(64, targetWidth);
+        final int height = Math.max(64, Math.round(width * (float) pageHeight / pageWidth));
+        final Bitmap preview = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+            final Canvas canvas = new Canvas(preview);
+            canvas.drawColor(Color.WHITE);
+            final float scaleX = width / (float) pageWidth;
+            final float scaleY = height / (float) pageHeight;
+            final RectF pageRect;
+            if (resolved.scaleMode == PdfScaleMode.ACTUAL_SIZE) {
+                final float drawW = source.getWidth() * ACTUAL_SIZE_PT_PER_PX;
+                final float drawH = source.getHeight() * ACTUAL_SIZE_PT_PER_PX;
+                final float left = (pageWidth - drawW) / 2f;
+                final float top = (pageHeight - drawH) / 2f;
+                pageRect = new RectF(left * scaleX, top * scaleY,
+                        (left + drawW) * scaleX, (top + drawH) * scaleY);
+            } else {
+                final RectF fitted = fitRect(source.getWidth(), source.getHeight(),
+                        pageWidth, pageHeight, PDF_PAGE_MARGIN);
+                pageRect = new RectF(fitted.left * scaleX, fitted.top * scaleY,
+                        fitted.right * scaleX, fitted.bottom * scaleY);
+            }
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            if (resolved.grayscale) {
+                final ColorMatrix matrix = new ColorMatrix();
+                matrix.setSaturation(0f);
+                paint.setColorFilter(new ColorMatrixColorFilter(matrix));
+            }
+            canvas.drawBitmap(source, null, pageRect, paint);
+            return preview;
+        } catch (RuntimeException | OutOfMemoryError error) {
+            preview.recycle();
+            throw error;
+        }
+    }
+
+    private static String mimeTypeForName(String name) {
+        final String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lower.endsWith(".gif")) {
+            return "image/gif";
+        }
+        if (lower.endsWith(".png")) {
+            return "image/png";
+        }
+        if (lower.endsWith(".svg")) {
+            return MIME_SVG;
+        }
+        return "application/octet-stream";
+    }
+
+    private static String uniqueFileName(String requested, String defaultSuffix,
+            Map<String, Integer> used) {
+        final String source = requested == null ? "" : requested.trim();
+        String base;
+        String suffix;
+        final int dot = source.lastIndexOf('.');
+        if (dot > 0) {
+            base = sanitizeFileName(source.substring(0, dot));
+            suffix = source.substring(dot);
+        } else {
+            base = sanitizeFileName(source);
+            suffix = defaultSuffix == null ? "" : defaultSuffix;
+        }
+        int count = 1;
+        String candidate = base + suffix;
+        while (used.containsKey(candidate)) {
+            count++;
+            candidate = base + "-" + count + suffix;
+        }
+        used.put(candidate, 1);
+        return candidate;
     }
 
     static String sanitizeFileName(String name) {

@@ -57,10 +57,25 @@ public final class SocWorkbenchActivity extends Activity {
     private Button resetButton;
     private Button exportHexButton;
     private Button exportListingButton;
+    private Button runToBreakpointButton;
+    private Button downloadToMemoryButton;
+    private Button exportBinButton;
+    private Button clearTraceButton;
+    private Button bpSetButton;
+    private Button bpClearButton;
+    private Button bpTogglePcButton;
+    private Button injectButton;
+    private EditText bpInput;
+    private EditText memAddrInput;
+    private EditText memValueInput;
+    private android.widget.CheckBox memByteCheck;
+    private TextView traceView;
 
     private SocAssembler.SocAssemblyResult lastResult;
     private SocReferenceCpu cpu;
+    private SocDebugSession debugSession;
     private String pendingExportContent;
+    private byte[] pendingExportBytes;
     private String pendingExportMime;
     private String pendingExportName;
 
@@ -92,6 +107,24 @@ public final class SocWorkbenchActivity extends Activity {
         resetButton = findViewById(R.id.btn_soc_reset);
         exportHexButton = findViewById(R.id.btn_soc_export_hex);
         exportListingButton = findViewById(R.id.btn_soc_export_listing);
+        runToBreakpointButton = findViewById(R.id.btn_soc_run_bp);
+        downloadToMemoryButton = findViewById(R.id.btn_soc_download);
+        exportBinButton = findViewById(R.id.btn_soc_export_bin);
+        clearTraceButton = findViewById(R.id.btn_soc_clear_trace);
+        bpSetButton = findViewById(R.id.btn_soc_bp_set);
+        bpClearButton = findViewById(R.id.btn_soc_bp_clear);
+        bpTogglePcButton = findViewById(R.id.btn_soc_bp_toggle_pc);
+        injectButton = findViewById(R.id.btn_soc_inject);
+        bpInput = findViewById(R.id.soc_bp_input);
+        memAddrInput = findViewById(R.id.soc_mem_addr);
+        memValueInput = findViewById(R.id.soc_mem_value);
+        memByteCheck = findViewById(R.id.soc_mem_byte);
+        traceView = findViewById(R.id.soc_trace);
+        bpInput.setTypeface(Typeface.MONOSPACE);
+        memAddrInput.setTypeface(Typeface.MONOSPACE);
+        memValueInput.setTypeface(Typeface.MONOSPACE);
+        traceView.setTypeface(Typeface.MONOSPACE);
+        traceView.setText("调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。");
 
         assembleButton.setOnClickListener(view -> assembleAndReport());
         disassembleButton.setOnClickListener(view -> showDisassembly());
@@ -101,6 +134,14 @@ public final class SocWorkbenchActivity extends Activity {
         resetButton.setOnClickListener(view -> resetCpu());
         exportHexButton.setOnClickListener(view -> exportHex());
         exportListingButton.setOnClickListener(view -> exportListing());
+        runToBreakpointButton.setOnClickListener(view -> runToBreakpoint());
+        downloadToMemoryButton.setOnClickListener(view -> downloadToMemory());
+        exportBinButton.setOnClickListener(view -> exportBinary());
+        clearTraceButton.setOnClickListener(view -> clearTrace());
+        bpSetButton.setOnClickListener(view -> addBreakpointFromInput());
+        bpClearButton.setOnClickListener(view -> clearBreakpoints());
+        bpTogglePcButton.setOnClickListener(view -> togglePcBreakpoint());
+        injectButton.setOnClickListener(view -> injectMemory());
 
         outputView.setText("就绪。点击「汇编」生成机器码，点击「运行」参考执行。");
         setStatus("SoC 汇编工作台 · RV32IM");
@@ -127,6 +168,7 @@ public final class SocWorkbenchActivity extends Activity {
         String source = sourceInput.getText() == null ? "" : sourceInput.getText().toString();
         lastResult = SocAssembler.assemble(source);
         cpu = null;
+        debugSession = null;
         if (lastResult == null) {
             lastResult = SocAssembler.assemble("");
         }
@@ -214,7 +256,214 @@ public final class SocWorkbenchActivity extends Activity {
         cpu = new SocReferenceCpu();
         cpu.loadWords(lastResult.origin(), lastResult.words());
         cpu.reset(lastResult.origin());
+        debugSession = new SocDebugSession(cpu);
         return cpu;
+    }
+
+    private SocDebugSession ensureSession() {
+        if (debugSession != null) {
+            return debugSession;
+        }
+        ensureCpu();
+        return debugSession;
+    }
+
+    private void refreshTrace() {
+        if (traceView == null) {
+            return;
+        }
+        if (debugSession == null) {
+            traceView.setText("调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。");
+            return;
+        }
+        traceView.setText(debugSession.formatTrace());
+    }
+
+    private static Long parseNumber(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String text = raw.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            boolean negative = text.startsWith("-");
+            if (negative) {
+                text = text.substring(1);
+            }
+            long value;
+            if (text.startsWith("0x") || text.startsWith("0X")) {
+                value = Long.parseLong(text.substring(2), 16);
+            } else if (text.matches("[0-9a-fA-F]+") && text.matches(".*[a-fA-F].*")) {
+                value = Long.parseLong(text, 16);
+            } else {
+                value = Long.parseLong(text, 10);
+            }
+            return negative ? -value : value;
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private void addBreakpointFromInput() {
+        String raw = bpInput.getText() == null ? "" : bpInput.getText().toString().trim();
+        if (raw.isEmpty()) {
+            toast("请输入断点：源码行号、标签或 0x 地址");
+            return;
+        }
+        if (!ensureAssembled()) {
+            return;
+        }
+        int address = -1;
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("0x") || raw.matches("[0-9]+")) {
+            Long parsed = parseNumber(raw);
+            if (parsed == null) {
+                toast("无法解析断点：" + raw);
+                return;
+            }
+            if (raw.matches("[0-9]+")) {
+                int line = parsed.intValue();
+                boolean found = false;
+                for (SocAssembler.SocLineMapEntry entry : lastResult.lineMap()) {
+                    if (entry.line == line) {
+                        address = entry.address;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    toast("第 " + line + " 行未生成任何指令");
+                    return;
+                }
+            } else {
+                address = (int) parsed.longValue();
+            }
+        } else if (lastResult.labels().containsKey(raw)) {
+            address = lastResult.labels().get(raw);
+        } else {
+            Long parsed = parseNumber(raw);
+            if (parsed == null) {
+                toast("无法解析断点：" + raw);
+                return;
+            }
+            address = (int) parsed.longValue();
+        }
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        session.addBreakpoint(address);
+        refreshTrace();
+        setStatus(String.format(Locale.ROOT, "已设置断点 @ 0x%08X", address));
+    }
+
+    private void clearBreakpoints() {
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        session.clearBreakpoints();
+        refreshTrace();
+        setStatus("已清除全部断点");
+    }
+
+    private void togglePcBreakpoint() {
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        int pc = session.cpu().pc();
+        boolean added = session.toggleBreakpoint(pc);
+        refreshTrace();
+        setStatus(String.format(Locale.ROOT, "%s断点 @ PC=0x%08X",
+                added ? "已设置" : "已移除", pc));
+    }
+
+    private void runToBreakpoint() {
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        if (session.breakpointCount() == 0) {
+            toast("请先设置断点");
+            setStatus("运行到断点：尚未设置断点");
+            return;
+        }
+        SocDebugSession.RunResult result = session.run(MAX_STEPS, true);
+        String header;
+        if (result.hitBreakpoint) {
+            header = String.format(Locale.ROOT, "断点命中 @ 0x%08X（步 %d）",
+                    result.breakpointAddress, session.lastHitStep());
+        } else if (result.halted) {
+            header = "运行结束（未命中后续断点）：执行 " + result.executed + " 条指令";
+        } else if (result.reachedStepLimit) {
+            header = "到达步数上限 " + MAX_STEPS + "，执行 " + result.executed + " 条指令";
+        } else {
+            header = "运行结束：执行 " + result.executed + " 条指令";
+        }
+        renderCpuState(session.cpu(), header);
+    }
+
+    private void injectMemory() {
+        Long address = parseNumber(memAddrInput.getText() == null
+                ? "" : memAddrInput.getText().toString());
+        Long value = parseNumber(memValueInput.getText() == null
+                ? "" : memValueInput.getText().toString());
+        if (address == null || value == null) {
+            toast("请输入有效的地址和值（如 0x00001000 / 0x1234）");
+            return;
+        }
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        int addr = (int) address.longValue();
+        boolean asByte = memByteCheck != null && memByteCheck.isChecked();
+        if (asByte) {
+            session.injectByte(addr, (int) value.longValue());
+            setStatus(String.format(Locale.ROOT, "已注入字节 0x%02X -> 0x%08X",
+                    value.intValue() & 0xFF, addr));
+        } else {
+            session.injectWord(addr, value.intValue());
+            setStatus(String.format(Locale.ROOT, "已注入字 0x%08X -> 0x%08X",
+                    value.intValue(), addr));
+        }
+        refreshTrace();
+    }
+
+    private void downloadToMemory() {
+        if (!ensureAssembled()) {
+            return;
+        }
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        int[] words = lastResult.words();
+        int origin = lastResult.origin();
+        session.loadImage(origin, words);
+        cpu.reset(origin);
+        refreshTrace();
+        String report = String.format(Locale.ROOT,
+                "已下载映像到参考 CPU 内存\n加载地址: 0x%08X\n指令数: %d\n字节数: %d\n"
+                        + "复位后 PC: 0x%08X\n\n"
+                        + "说明：仅加载到内置 RV32IM 参考模拟器内存（供运行/单步/断点调试使用），"
+                        + "并非硬件烧录。当前未接入实体 SoC 硬件适配器，无法将映像写入真实硬件；"
+                        + "可导出 HEX/BIN 供外部工具加载。\n",
+                origin, words.length, words.length * 4, cpu.pc());
+        outputView.setText(report);
+        setStatus(String.format(Locale.ROOT, "已下载 %d 字到参考 CPU 内存 @ 0x%08X（非硬件烧录）",
+                words.length, origin));
+    }
+
+    private void clearTrace() {
+        if (debugSession != null) {
+            debugSession.clearTrace();
+        }
+        refreshTrace();
+        setStatus("已清空调试轨迹");
     }
 
     private void runProgram() {
@@ -222,8 +471,15 @@ public final class SocWorkbenchActivity extends Activity {
         if (target == null) {
             return;
         }
-        int executed = target.run(MAX_STEPS);
-        renderCpuState(target, "运行结束：执行 " + executed + " 条指令");
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        SocDebugSession.RunResult result = session.run(MAX_STEPS, false);
+        String header = result.reachedStepLimit
+                ? "到达步数上限 " + MAX_STEPS + "，执行 " + result.executed + " 条指令"
+                : "运行结束：执行 " + result.executed + " 条指令";
+        renderCpuState(target, header);
     }
 
     private void stepProgram() {
@@ -235,12 +491,23 @@ public final class SocWorkbenchActivity extends Activity {
             renderCpuState(target, "CPU 已停机，请先重置");
             return;
         }
-        boolean executed = target.step();
-        renderCpuState(target, executed ? "单步执行完成" : "单步执行失败");
+        SocDebugSession session = ensureSession();
+        if (session == null) {
+            return;
+        }
+        boolean executed = session.stepTraced();
+        String header = !executed ? "单步执行失败"
+                : (session.breakpointHit()
+                        ? String.format(Locale.ROOT, "单步命中断点 @ 0x%08X",
+                                session.hitAddress())
+                        : "单步执行完成");
+        renderCpuState(target, header);
     }
 
     private void resetCpu() {
         cpu = null;
+        debugSession = null;
+        refreshTrace();
         outputView.setText("已重置 CPU 状态。");
         setStatus("已重置");
     }
@@ -266,6 +533,7 @@ public final class SocWorkbenchActivity extends Activity {
             builder.append((i % 2 == 1) ? '\n' : "    ");
         }
         outputView.setText(builder.toString());
+        refreshTrace();
         setStatus(header + " · PC=0x" + String.format(Locale.ROOT, "%08X", target.pc()));
     }
 
@@ -275,6 +543,7 @@ public final class SocWorkbenchActivity extends Activity {
         }
         StringBuilder builder = new StringBuilder();
         appendHex(builder);
+        pendingExportBytes = null;
         launchExport(builder.toString(), "text/plain", "program.hex");
     }
 
@@ -282,8 +551,38 @@ public final class SocWorkbenchActivity extends Activity {
         if (!ensureAssembled()) {
             return;
         }
+        pendingExportBytes = null;
         launchExport(SocDisassembler.formatListingWithSource(lastResult),
                 "text/plain", "program.lss");
+    }
+
+    private void exportBinary() {
+        if (!ensureAssembled()) {
+            return;
+        }
+        int[] words = lastResult.words();
+        byte[] bytes = new byte[words.length * 4];
+        for (int i = 0; i < words.length; i++) {
+            int word = words[i];
+            bytes[i * 4] = (byte) (word & 0xFF);
+            bytes[i * 4 + 1] = (byte) ((word >>> 8) & 0xFF);
+            bytes[i * 4 + 2] = (byte) ((word >>> 16) & 0xFF);
+            bytes[i * 4 + 3] = (byte) ((word >>> 24) & 0xFF);
+        }
+        pendingExportContent = null;
+        pendingExportBytes = bytes;
+        pendingExportMime = "application/octet-stream";
+        pendingExportName = "program.bin";
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(pendingExportMime)
+                    .putExtra(Intent.EXTRA_TITLE, pendingExportName);
+            startActivityForResult(intent, REQUEST_EXPORT);
+        } catch (ActivityNotFoundException error) {
+            pendingExportBytes = null;
+            toast("当前设备不支持文件保存对话框");
+        }
     }
 
     private void launchExport(String content, String mime, String name) {
@@ -310,22 +609,29 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         String content = pendingExportContent;
-        if (content == null) {
+        byte[] bytes = pendingExportBytes;
+        if (content == null && bytes == null) {
             return;
         }
         Uri uri = data.getData();
-        try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+        boolean binary = bytes != null;
+        try (OutputStream output = getContentResolver().openOutputStream(uri, binary ? "wb" : "wt")) {
             if (output == null) {
                 toast("无法打开目标文件");
                 return;
             }
-            output.write(content.getBytes(StandardCharsets.UTF_8));
+            if (binary) {
+                output.write(bytes);
+            } else {
+                output.write(content.getBytes(StandardCharsets.UTF_8));
+            }
             output.flush();
             toast("已导出 " + pendingExportName);
         } catch (Exception error) {
             toast("导出失败: " + error.getMessage());
         } finally {
             pendingExportContent = null;
+            pendingExportBytes = null;
         }
     }
 }

@@ -98,6 +98,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private static final int REQUEST_EXPORT_JPEG = 49;
     private static final int REQUEST_EXPORT_GIF = 50;
     private static final int REQUEST_EXPORT_BATCH_ZIP = 53;
+    private static final int REQUEST_EXPORT_PRINT_PDF = 54;
+    private static final int REQUEST_EXPORT_BATCH_DIRECTORY = 55;
     private static final int GRID = 10;
     private static final long AUTO_SAVE_DEBOUNCE_MS = 1200L;
     private static final int RECENT_OK = 0;
@@ -219,6 +221,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private android.window.OnBackInvokedCallback backCallback;
     private long lastCommittedRevision;
     private boolean batchZipGif;
+    private float exportScale = 1f;
+    private int gifDelayCentis = GifCircuitExporter.DEFAULT_DELAY_CENTIS;
+    private CircExportHelper.BatchOutputFormat batchDirectoryFormat =
+            CircExportHelper.BatchOutputFormat.JPEG;
+    private File pendingPrintPdfFile;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -303,6 +310,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_jpeg).setOnClickListener(view -> exportJpegDocument());
         findViewById(R.id.btn_circ_gif).setOnClickListener(view -> exportGifDocument());
         findViewById(R.id.btn_circ_batch).setOnClickListener(view -> chooseBatchExport());
+        findViewById(R.id.btn_circ_export_options).setOnClickListener(view -> showExportOptionsDialog());
         findViewById(R.id.btn_circ_share).setOnClickListener(view -> shareImage());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         findViewById(R.id.btn_circ_tree).setOnClickListener(view -> showCircuitTree());
@@ -2766,6 +2774,18 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         return true;
     }
 
+    private void showExportOptionsDialog() {
+        CircExportUi.showExportOptionsDialog(this, exportScale, gifDelayCentis,
+                (scale, delay) -> {
+                    exportScale = scale;
+                    gifDelayCentis = delay;
+                    final String scaleText = scale == Math.round(scale)
+                            ? String.valueOf((int) scale) : String.valueOf(scale);
+                    Toast.makeText(this, getString(R.string.circ_export_options_saved,
+                            scaleText + "x", delay), Toast.LENGTH_SHORT).show();
+                });
+    }
+
     private void exportImageDocument() {
         if (!requireExportableCircuit()) {
             return;
@@ -2884,20 +2904,142 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 final Bitmap bitmap = snapshot.render();
                 final File file;
                 final PrintAttributes attributes;
+                final Bitmap preview;
+                final int imageWidth;
+                final int imageHeight;
                 try {
                     file = CircPrintHelper.createPrintPdf(getApplicationContext(), circuitName,
                             bitmap, printOptions);
                     attributes = CircPrintHelper.createPrintAttributes(bitmap, printOptions);
+                    preview = CircExportHelper.renderPrintPreview(bitmap, printOptions, 640);
+                    imageWidth = bitmap.getWidth();
+                    imageHeight = bitmap.getHeight();
                 } finally {
                     bitmap.recycle();
                 }
                 runOnUiThread(() -> {
                     if (isAlive()) {
-                        launchPrint(jobName, file, attributes);
+                        showPrinterPreviewDialog(jobName, file, attributes, printOptions,
+                                preview, imageWidth, imageHeight);
+                    } else if (preview != null && !preview.isRecycled()) {
+                        preview.recycle();
                     }
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError error) {
                 showExportError(R.string.circ_print_error, error, true);
+            }
+        });
+    }
+
+    private void showPrinterPreviewDialog(String jobName, File file,
+            PrintAttributes attributes, CircExportHelper.PdfOptions options,
+            Bitmap preview, int imageWidth, int imageHeight) {
+        final boolean landscape = options.isLandscape(imageWidth, imageHeight);
+        final int pageWidth = landscape ? options.paper.longSide : options.paper.shortSide;
+        final int pageHeight = landscape ? options.paper.shortSide : options.paper.longSide;
+        final String paperText = options.paper == CircExportHelper.PaperSize.LETTER
+                ? getString(R.string.circ_print_paper_letter)
+                : getString(R.string.circ_print_paper_a4);
+        final String orientationText = landscape
+                ? getString(R.string.circ_print_orientation_landscape)
+                : getString(R.string.circ_print_orientation_portrait);
+        final String scaleText = options.scaleMode == CircExportHelper.PdfScaleMode.ACTUAL_SIZE
+                ? getString(R.string.circ_print_scale_actual)
+                : getString(R.string.circ_print_scale_fit);
+        final String grayscaleSuffix = options.grayscale
+                ? " · " + getString(R.string.circ_print_grayscale) : "";
+        final String infoText = getString(R.string.circ_print_preview_info, paperText,
+                orientationText, pageWidth, pageHeight,
+                CircExportHelper.PDF_PAGE_MARGIN, scaleText, grayscaleSuffix, jobName);
+        status.setText(R.string.circ_print_preview_ready);
+        CircExportUi.showPrinterPreviewDialog(this, preview, infoText,
+                new CircExportUi.PrinterPreviewListener() {
+                    @Override
+                    public void onPrint() {
+                        launchPrint(jobName, file, attributes);
+                    }
+
+                    @Override
+                    public void onSharePdf() {
+                        launchSharePdf(file);
+                    }
+
+                    @Override
+                    public void onSavePdf() {
+                        pendingPrintPdfFile = file;
+                        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/pdf")
+                                .putExtra(Intent.EXTRA_TITLE, jobName);
+                        try {
+                            startActivityForResult(intent, REQUEST_EXPORT_PRINT_PDF);
+                        } catch (ActivityNotFoundException error) {
+                            showExportError(R.string.circ_print_save_error, error, true);
+                        }
+                    }
+                });
+    }
+
+    private void launchSharePdf(File file) {
+        final Uri uri;
+        try {
+            uri = CircFileProvider.getUriForFile(this, file);
+        } catch (RuntimeException error) {
+            showExportError(R.string.circ_print_save_error, error, true);
+            return;
+        }
+        final Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newUri(getContentResolver(), file.getName(), uri));
+        final List<ResolveInfo> targets = getPackageManager().queryIntentActivities(
+                send, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+        if (targets == null || targets.isEmpty()) {
+            Toast.makeText(this, R.string.circ_print_share_no_target,
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final Intent chooser = Intent.createChooser(send,
+                getString(R.string.circ_print_share_chooser));
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(chooser);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, R.string.circ_print_share_no_target,
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void copyPendingPrintPdf(Uri uri) {
+        final File source = pendingPrintPdfFile;
+        if (source == null || !source.exists()) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        io.execute(() -> {
+            try {
+                try (InputStream in = new java.io.FileInputStream(source);
+                        OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
+                    if (out == null) {
+                        throw new IOException("Cannot open output stream");
+                    }
+                    final byte[] buffer = new byte[16 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, read);
+                    }
+                    out.flush();
+                }
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        status.setText(R.string.circ_print_saved);
+                        Toast.makeText(this, R.string.circ_print_saved,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                showExportError(R.string.circ_print_save_error, error, true);
             }
         });
     }
@@ -2986,8 +3128,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .setTitle(R.string.circ_batch_title)
                 .setItems(new CharSequence[] {
                         getString(R.string.circ_batch_jpeg),
-                        getString(R.string.circ_batch_gif)
-                }, (dialog, which) -> startBatchExport(which == 1))
+                        getString(R.string.circ_batch_gif),
+                        getString(R.string.circ_batch_jpeg_dir),
+                        getString(R.string.circ_batch_gif_dir),
+                        getString(R.string.circ_batch_svg_dir),
+                        getString(R.string.circ_batch_png_dir)
+                }, (dialog, which) -> {
+                    if (which <= 1) {
+                        startBatchExport(which == 1);
+                    } else if (which == 2) {
+                        startBatchDirectoryExport(CircExportHelper.BatchOutputFormat.JPEG);
+                    } else if (which == 3) {
+                        startBatchDirectoryExport(CircExportHelper.BatchOutputFormat.GIF);
+                    } else if (which == 4) {
+                        startBatchDirectoryExport(CircExportHelper.BatchOutputFormat.SVG);
+                    } else {
+                        startBatchDirectoryExport(CircExportHelper.BatchOutputFormat.PNG);
+                    }
+                })
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .show();
     }
@@ -3006,6 +3164,23 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .setType("application/zip")
                 .putExtra(Intent.EXTRA_TITLE, base + (gif ? "_gif.zip" : "_jpeg.zip"));
         startActivityForResult(intent, REQUEST_EXPORT_BATCH_ZIP);
+    }
+
+    private void startBatchDirectoryExport(CircExportHelper.BatchOutputFormat format) {
+        if (project == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        batchDirectoryFormat = format;
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_EXPORT_BATCH_DIRECTORY);
+        } catch (ActivityNotFoundException error) {
+            showExportError(R.string.circ_batch_directory_error, error, true);
+        }
     }
 
     private Map<Integer, String> exportComponentValues() {
@@ -3087,15 +3262,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
             return;
         }
+        final float scale = exportScale;
         final android.content.ContentResolver resolver = getContentResolver();
         io.execute(() -> {
             try {
                 Bitmap bitmap = snapshot.render();
-                try (OutputStream out = resolver.openOutputStream(uri, "w")) {
-                    if (out == null) {
-                        throw new IOException("Cannot open output stream");
+                try {
+                    final Bitmap scaled = CircExportHelper.scaleForExport(bitmap, scale);
+                    try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                        if (out == null) {
+                            throw new IOException("Cannot open output stream");
+                        }
+                        CircExportHelper.writeJpeg(scaled, JpegCircuitExporter.DEFAULT_QUALITY,
+                                out);
+                    } finally {
+                        if (scaled != bitmap) {
+                            scaled.recycle();
+                        }
                     }
-                    CircExportHelper.writeJpeg(bitmap, JpegCircuitExporter.DEFAULT_QUALITY, out);
                 } finally {
                     bitmap.recycle();
                 }
@@ -3117,15 +3301,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
             return;
         }
+        final float scale = exportScale;
+        final int delayCentis = gifDelayCentis;
         final android.content.ContentResolver resolver = getContentResolver();
         io.execute(() -> {
             try {
                 Bitmap bitmap = snapshot.render();
-                try (OutputStream out = resolver.openOutputStream(uri, "w")) {
-                    if (out == null) {
-                        throw new IOException("Cannot open output stream");
+                try {
+                    final Bitmap scaled = CircExportHelper.scaleForExport(bitmap, scale);
+                    try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                        if (out == null) {
+                            throw new IOException("Cannot open output stream");
+                        }
+                        CircExportHelper.writeGif(scaled, delayCentis, out);
+                    } finally {
+                        if (scaled != bitmap) {
+                            scaled.recycle();
+                        }
                     }
-                    CircExportHelper.writeGif(bitmap, GifCircuitExporter.DEFAULT_DELAY_CENTIS, out);
                 } finally {
                     bitmap.recycle();
                 }
@@ -3148,14 +3341,16 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         final boolean gif = batchZipGif;
+        final float scale = exportScale;
+        final int delayCentis = gifDelayCentis;
         final android.content.ContentResolver resolver = getContentResolver();
         io.execute(() -> {
             try {
                 final Map<String, byte[]> files = BatchCircuitExporter.exportProject(
                         exportProject, null,
                         gif ? BatchCircuitExporter.Format.GIF : BatchCircuitExporter.Format.JPEG,
-                        JpegCircuitExporter.DEFAULT_SCALE, JpegCircuitExporter.DEFAULT_QUALITY,
-                        GifCircuitExporter.DEFAULT_DELAY_CENTIS);
+                        JpegCircuitExporter.DEFAULT_SCALE * scale,
+                        JpegCircuitExporter.DEFAULT_QUALITY, delayCentis);
                 if (files.isEmpty()) {
                     runOnUiThread(() -> {
                         if (isAlive()) {
@@ -3184,6 +3379,45 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         });
     }
 
+    private void writeBatchDirectory(Uri treeUri) {
+        final CircProject exportProject = project;
+        if (exportProject == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final CircExportHelper.BatchOutputFormat format = batchDirectoryFormat;
+        final float scale = exportScale;
+        final int delayCentis = gifDelayCentis;
+        final android.content.Context appContext = getApplicationContext();
+        io.execute(() -> {
+            try {
+                final Map<String, byte[]> files = CircExportHelper.buildBatchFiles(
+                        exportProject, format, scale, JpegCircuitExporter.DEFAULT_QUALITY,
+                        delayCentis);
+                if (files.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (isAlive()) {
+                            Toast.makeText(this, R.string.circ_no_content,
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return;
+                }
+                final int count = CircExportHelper.writeDirectoryToTree(appContext, treeUri,
+                        files);
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this,
+                                getString(R.string.circ_batch_directory_exported, count),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                showExportError(R.string.circ_batch_directory_error, error, true);
+            }
+        });
+    }
+
     private void writePdf(Uri uri) {
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport(
                 CircExportHelper.PDF_MAX_BITMAP_SIDE,
@@ -3192,15 +3426,23 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
             return;
         }
+        final float scale = exportScale;
         final android.content.ContentResolver resolver = getContentResolver();
         io.execute(() -> {
             try {
                 Bitmap bitmap = snapshot.render();
-                try (OutputStream out = resolver.openOutputStream(uri, "w")) {
-                    if (out == null) {
-                        throw new IOException("Cannot open output stream");
+                try {
+                    final Bitmap scaled = CircExportHelper.scaleForExport(bitmap, scale);
+                    try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                        if (out == null) {
+                            throw new IOException("Cannot open output stream");
+                        }
+                        CircExportHelper.writePdf(scaled, out);
+                    } finally {
+                        if (scaled != bitmap) {
+                            scaled.recycle();
+                        }
                     }
-                    CircExportHelper.writePdf(bitmap, out);
                 } finally {
                     bitmap.recycle();
                 }
@@ -3296,16 +3538,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
             return;
         }
+        final float scale = exportScale;
         io.execute(() -> {
             try {
                 Bitmap bitmap = snapshot.render();
                 try {
-                    try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
-                        if (out == null) {
-                            throw new IOException("Cannot open output stream");
+                    final Bitmap scaled = CircExportHelper.scaleForExport(bitmap, scale);
+                    try {
+                        try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
+                            if (out == null) {
+                                throw new IOException("Cannot open output stream");
+                            }
+                            if (!scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                throw new IOException("PNG encoding failed");
+                            }
                         }
-                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                            throw new IOException("PNG encoding failed");
+                    } finally {
+                        if (scaled != bitmap) {
+                            scaled.recycle();
                         }
                     }
                 } finally {
@@ -3347,7 +3597,18 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         Uri uri = data.getData();
-        if (requestCode == REQUEST_OPEN) {
+        if (requestCode == REQUEST_EXPORT_BATCH_DIRECTORY) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (SecurityException | IllegalArgumentException ignored) {
+                // Tree access is still valid for the lifetime of this grant.
+            }
+            writeBatchDirectory(uri);
+        } else if (requestCode == REQUEST_EXPORT_PRINT_PDF) {
+            copyPendingPrintPdf(uri);
+        } else if (requestCode == REQUEST_OPEN) {
             try {
                 getContentResolver().takePersistableUriPermission(uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION);

@@ -317,6 +317,12 @@
                 android:text="@string/circ_batch" />
 
             <Button
+                android:id="@+id/btn_circ_export_options"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_export_options" />
+
+            <Button
                 android:id="@+id/btn_circ_share"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"

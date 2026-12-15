@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="soc_dbg_btn_bp_set">设断点</string>
+    <string name="soc_dbg_btn_bp_clear">清断点</string>
+    <string name="soc_dbg_btn_bp_toggle_pc">PC 断点</string>
+    <string name="soc_dbg_btn_run_bp">运行到断点</string>
+    <string name="soc_dbg_bp_hint">断点：行号 / 标签 / 0x地址</string>
+    <string name="soc_dbg_mem_addr_hint">地址 0x...</string>
+    <string name="soc_dbg_mem_value_hint">值 0x...</string>
+    <string name="soc_dbg_mem_byte">按字节</string>
+    <string name="soc_dbg_btn_inject">内存注入</string>
+    <string name="soc_dbg_btn_download">下载到内存</string>
+    <string name="soc_dbg_btn_clear_trace">清空轨迹</string>
+    <string name="soc_dbg_btn_export_bin">导出 BIN</string>
+    <string name="soc_dbg_trace_label">调试轨迹（执行 / 总线 / 断点）</string>
+</resources>

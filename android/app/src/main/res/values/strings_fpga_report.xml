@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fpga_report_action">流程报告</string>
+    <string name="fpga_report_title">FPGA 流程报告</string>
+    <string name="fpga_report_generating">正在生成流程报告…</string>
+    <string name="fpga_report_cancelled">已取消生成流程报告</string>
+    <string name="fpga_report_export">导出报告</string>
+    <string name="fpga_report_refresh">刷新报告</string>
+    <string name="fpga_report_close">关闭</string>
+    <string name="fpga_report_cancel">取消</string>
+    <string name="fpga_report_generate_failed">生成流程报告失败：%1$s</string>
+    <string name="fpga_report_cancelled_export">已取消导出流程报告</string>
+    <string name="fpga_report_none_available">当前没有可导出的流程报告</string>
+
+    <string name="fpga_report_header">FPGA 流程报告</string>
+    <string name="fpga_report_time">生成时间：%1$s</string>
+    <string name="fpga_report_board_line">开发板：%1$s（%2$s）</string>
+    <string name="fpga_report_board_none">开发板：未选择</string>
+    <string name="fpga_report_circuit_line">电路：%1$s</string>
+    <string name="fpga_report_circuit_none">电路：（未提供）</string>
+
+    <string name="fpga_report_sec_board">一、开发板信息</string>
+    <string name="fpga_report_sec_ports">二、电路端口与约束</string>
+    <string name="fpga_report_sec_auto">三、自动分配操作</string>
+    <string name="fpga_report_sec_drc">四、DRC 状态</string>
+    <string name="fpga_report_sec_netlist">五、网表分析</string>
+    <string name="fpga_report_sec_hdl">六、HDL 导出</string>
+    <string name="fpga_report_sec_steps">七、流程步骤清单</string>
+
+    <string name="fpga_report_board_id">开发板 ID：%1$s</string>
+    <string name="fpga_report_board_name">名称：%1$s</string>
+    <string name="fpga_report_vendor">厂商：%1$s</string>
+    <string name="fpga_report_family">系列：%1$s</string>
+    <string name="fpga_report_part">型号：%1$s</string>
+    <string name="fpga_report_package">封装：%1$s</string>
+    <string name="fpga_report_speed">速度等级：%1$s</string>
+    <string name="fpga_report_clock">时钟：%1$s @ %2$s MHz（%3$s，%4$s）</string>
+    <string name="fpga_report_resources">资源摘要：%1$d 个组件 · %2$d 个引脚（%3$d 个唯一引脚）</string>
+    <string name="fpga_report_io_standards">IO 标准：%1$s</string>
+    <string name="fpga_report_board_warnings">开发板警告：%1$s</string>
+    <string name="fpga_report_dash">—</string>
+
+    <string name="fpga_report_ports_none">未提取到顶层端口（未提供工程或电路中没有 Pin 端口）</string>
+    <string name="fpga_report_port_line">  %1$s · %2$s · %3$d bit → %4$s</string>
+    <string name="fpga_report_port_unassigned">（未分配）</string>
+    <string name="fpga_report_assignment_count">已分配端口：%1$d / %2$d，未分配端口：%3$d，已分配引脚：%4$d</string>
+    <string name="fpga_report_constraints_none">（无可用约束导出）</string>
+    <string name="fpga_report_constraints_error">约束导出失败：%1$s</string>
+    <string name="fpga_report_constraints_text">约束导出文本（exportText）：</string>
+    <string name="fpga_report_constraints_csv">约束导出 CSV（exportCsv）：</string>
+
+    <string name="fpga_report_auto_runs">自动分配执行次数：%1$d</string>
+    <string name="fpga_report_auto_last">最近一次自动分配：%1$d 个端口，%2$d 个引脚</string>
+    <string name="fpga_report_auto_never">最近一次自动分配：未执行</string>
+    <string name="fpga_report_auto_unassigned">当前未分配端口：%1$d 个</string>
+
+    <string name="fpga_report_drc_status">DRC 状态：%1$s</string>
+    <string name="fpga_report_drc_clean">通过（无违规项）</string>
+    <string name="fpga_report_drc_warnings">通过（%1$d 个警告）</string>
+    <string name="fpga_report_drc_errors">发现 %1$d 个错误，%2$d 个警告</string>
+    <string name="fpga_report_drc_none">尚未运行 DRC</string>
+    <string name="fpga_report_drc_failed">DRC 执行失败：%1$s</string>
+    <string name="fpga_report_drc_list">违规列表：</string>
+    <string name="fpga_report_drc_no_violations">（无违规项）</string>
+
+    <string name="fpga_report_netlist_none">未提供工程，无法分析网表</string>
+    <string name="fpga_report_netlist_failed">网表分析失败：%1$s</string>
+    <string name="fpga_report_netlist_counts">单元：%1$d · 网络：%2$d · 端口：%3$d</string>
+    <string name="fpga_report_netlist_diag">不支持组件：%1$d · 警告：%2$d · 错误：%3$d</string>
+    <string name="fpga_report_netlist_valid">HDL 可导出：是（VHDL / Verilog）</string>
+    <string name="fpga_report_netlist_invalid">HDL 可导出：否（存在不支持组件或错误）</string>
+    <string name="fpga_report_netlist_detail">网表分析详情：</string>
+
+    <string name="fpga_report_hdl_available">HDL 导出可用性：%1$s</string>
+    <string name="fpga_report_hdl_yes">可用（VHDL / Verilog）</string>
+    <string name="fpga_report_hdl_no">不可用</string>
+    <string name="fpga_report_hdl_unknown">未知（需先完成网表分析）</string>
+    <string name="fpga_report_last_hdl">最近导出的 HDL 文件：%1$s</string>
+    <string name="fpga_report_last_constraints">最近导出的约束文件：%1$s</string>
+    <string name="fpga_report_last_report">最近导出的报告文件：%1$s</string>
+    <string name="fpga_report_none_exported">（尚未导出）</string>
+
+    <string name="fpga_report_step_line">  %1$s %2$s：%3$s</string>
+    <string name="fpga_report_mark_done">[✓]</string>
+    <string name="fpga_report_mark_pending">[ ]</string>
+    <string name="fpga_report_mark_error">[!]</string>
+    <string name="fpga_report_step_board">选择开发板</string>
+    <string name="fpga_report_step_ports">提取电路端口</string>
+    <string name="fpga_report_step_assign">引脚分配</string>
+    <string name="fpga_report_step_drc">DRC 检查</string>
+    <string name="fpga_report_step_netlist">网表分析</string>
+    <string name="fpga_report_step_hdl">HDL 导出</string>
+    <string name="fpga_report_step_exports">约束 / 报告导出</string>
+    <string name="fpga_report_step_ok">已完成</string>
+    <string name="fpga_report_step_todo">待完成</string>
+    <string name="fpga_report_step_board_todo">尚未选择开发板</string>
+    <string name="fpga_report_step_ports_todo">未提供工程或没有顶层端口</string>
+    <string name="fpga_report_step_ports_ok">已提取 %1$d 个端口</string>
+    <string name="fpga_report_step_assign_ok">%1$d 个端口已全部分配</string>
+    <string name="fpga_report_step_assign_todo">%1$d 个端口未分配</string>
+    <string name="fpga_report_step_drc_errors">%1$d 个错误，%2$d 个警告</string>
+    <string name="fpga_report_step_netlist_ok">网表有效，可导出 HDL</string>
+    <string name="fpga_report_step_netlist_invalid">网表分析未通过</string>
+    <string name="fpga_report_step_hdl_todo">网表通过后可导出 HDL</string>
+    <string name="fpga_report_step_hdl_ok">已导出 %1$s</string>
+    <string name="fpga_report_step_exports_ok">已导出 %1$s</string>
+    <string name="fpga_report_step_exports_todo">尚未导出约束或报告</string>
+</resources>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="circ_export_options">导出选项</string>
+    <string name="circ_export_options_title">导出选项</string>
+    <string name="circ_export_options_apply">应用</string>
+    <string name="circ_export_scale_title">图片缩放（PNG / JPEG / GIF）</string>
+    <string name="circ_export_scale_half">0.5x</string>
+    <string name="circ_export_scale_one">1x</string>
+    <string name="circ_export_scale_two">2x</string>
+    <string name="circ_export_scale_four">4x</string>
+    <string name="circ_export_gif_delay_title">GIF 帧延迟（静态单帧）</string>
+    <string name="circ_export_gif_delay_10">0.1 秒</string>
+    <string name="circ_export_gif_delay_25">0.25 秒</string>
+    <string name="circ_export_gif_delay_50">0.5 秒</string>
+    <string name="circ_export_gif_delay_100">1 秒</string>
+    <string name="circ_export_gif_delay_200">2 秒</string>
+    <string name="circ_export_gif_note">GIF 导出为静态单帧并写入所设延迟；多帧动画编码 API 已在核心中支持。</string>
+    <string name="circ_export_options_saved">导出选项：缩放 %1$s，GIF 延迟 %2$d 厘秒</string>
+    <string name="circ_batch_jpeg_dir">JPEG 导出到文件夹（逐个文件）</string>
+    <string name="circ_batch_gif_dir">GIF 导出到文件夹（逐个文件）</string>
+    <string name="circ_batch_svg_dir">SVG 导出到文件夹（逐个文件）</string>
+    <string name="circ_batch_png_dir">PNG 导出到文件夹（逐个文件）</string>
+    <string name="circ_batch_directory_exported">已批量导出 %1$d 个电路到所选文件夹</string>
+    <string name="circ_batch_directory_error">无法导出到文件夹：%1$s</string>
+    <string name="circ_print_preview_title">打印预览 / 打印机视图</string>
+    <string name="circ_print_preview_info">纸张：%1$s · %2$s\n页面：%3$d × %4$d pt（白底，页边距 %5$d pt）\n缩放：%6$s%7$s\n文件：%8$s</string>
+    <string name="circ_print_preview_print">打印</string>
+    <string name="circ_print_preview_share">分享 PDF</string>
+    <string name="circ_print_preview_save">保存 PDF</string>
+    <string name="circ_print_preview_close">关闭</string>
+    <string name="circ_print_preview_ready">打印预览已生成</string>
+    <string name="circ_print_saved">打印 PDF 已保存</string>
+    <string name="circ_print_save_error">无法保存打印 PDF：%1$s</string>
+    <string name="circ_print_share_chooser">分享打印 PDF</string>
+    <string name="circ_print_share_no_target">没有可用于分享 PDF 的应用</string>
+</resources>
