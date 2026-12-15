@@ -1,4 +1,6 @@
 import { CompType } from '../model/CircuitEngine';
+import { LegacyCircMigrator } from '../core/LegacyCircMigrator';
+import type { CircProject } from '../core/CircProject';
 import { CircDocumentPanel } from '../view/CircDocumentPanel';
 import { CircuitStore } from '../store/CircuitStore';
 import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/CircuitCanvas';
@@ -32,6 +34,7 @@ struct Index {
   @State connCount: number = 0;
   @State zoomText: string = '100%';
   @State showCirc: boolean = false;
+  private migrationProject: CircProject | null = null;
 
   aboutToAppear(): void {
     this.canvas.onStatus = (text: string): void => {
@@ -169,7 +172,11 @@ struct Index {
       this.loadSample();
     } else if (actionId === 3) {
       this.clearCircuit();
+    } else if (actionId === 4) {
+      this.migrationProject = null;
+      this.showCirc = true;
     } else {
+      this.migrationProject = LegacyCircMigrator.toProject(this.canvas.engine.circuit);
       this.showCirc = true;
     }
   }
@@ -221,6 +228,7 @@ struct Index {
   build() {
     if (this.showCirc) {
       CircDocumentPanel({
+        initialProject: this.migrationProject,
         onBack: (): void => {
           this.showCirc = false;
         }
@@ -351,6 +359,7 @@ struct Index {
         this.fileButton('重置示例', 2)
         this.fileButton('清空', 3)
         this.fileButton('.circ 仿真', 4)
+        this.fileButton('迁移到 .circ', 5)
       }
       .width('100%')
       .padding({ left: 12, right: 12, bottom: 10 })

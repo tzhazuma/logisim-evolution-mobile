@@ -108,6 +108,11 @@
                     android:id="@+id/btn_circ_sample"
                     style="@style/Widget.LogisimMobile.Button"
                     android:text="@string/circ_sample" />
+
+                <Button
+                    android:id="@+id/btn_circ_migrate"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/circ_migrate" />
             </LinearLayout>
         </HorizontalScrollView>
 

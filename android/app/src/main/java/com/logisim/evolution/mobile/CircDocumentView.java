@@ -251,15 +251,22 @@ public final class CircDocumentView extends View {
         if (circuit == null) {
             return null;
         }
+        CircProject.Component nearest = null;
+        double nearestDistance = Double.MAX_VALUE;
         for (var component : circuit.components()) {
-            if ("Pin".equals(component.name())
-                    && !Boolean.parseBoolean(component.attribute("output"))
-                    && Math.abs(component.x() - x) <= 60
-                    && Math.abs(component.y() - y) <= 25) {
-                return component;
+            boolean output = Boolean.parseBoolean(component.attribute("output"))
+                    || "output".equals(component.attribute("type"));
+            if ("Pin".equals(component.name()) && !output) {
+                double dx = (component.x() - x) / 60.0;
+                double dy = (component.y() - y) / 25.0;
+                double distance = dx * dx + dy * dy;
+                if (distance <= 1.0 && distance < nearestDistance) {
+                    nearest = component;
+                    nearestDistance = distance;
+                }
             }
         }
-        return null;
+        return nearest;
     }
 
     private float toWorldX(float x) {

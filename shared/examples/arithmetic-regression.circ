@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="4.1.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <lib desc="#Arithmetic" name="3"/>
+  <main name="Arithmetic"/>
+  <circuit name="Arithmetic">
+    <comp lib="0" loc="(100,90)" name="Pin"><a name="label" val="A"/><a name="width" val="4"/></comp>
+    <comp lib="0" loc="(100,110)" name="Pin"><a name="label" val="B"/><a name="width" val="4"/></comp>
+    <comp lib="0" loc="(480,80)" name="Ground"><a name="width" val="4"/></comp>
+    <comp lib="3" loc="(500,100)" name="Multiplier"><a name="width" val="4"/></comp>
+    <comp lib="0" loc="(500,100)" name="Pin"><a name="facing" val="west"/><a name="label" val="M"/><a name="type" val="output"/><a name="width" val="4"/></comp>
+    <wire from="(100,90)" to="(460,90)"/>
+    <wire from="(100,110)" to="(460,110)"/>
+  </circuit>
+</project>

@@ -115,7 +115,6 @@ export class Simulator {
   /* ---------------------------------------------------------------- */
 
   private index(): void {
-    const usedEndpoints: Map<string, boolean> = new Map<string, boolean>();
     for (let i: number = 0; i < this.nets.length; i++) {
       const net: Net = this.nets[i];
       if (net === null || net === undefined) {
@@ -151,7 +150,7 @@ export class Simulator {
             ' does not match driver ' + endpoint.key() + ' width ' +
             node.outputWidth(endpoint.portId));
         }
-        this.bindEndpoint(usedEndpoints, endpoint, this.outputNet, net.id);
+        this.bindEndpoint(this.outputNet, endpoint, net.id);
       }
       const sinks: Endpoint[] = net.getSinks();
       for (let j: number = 0; j < sinks.length; j++) {
@@ -166,7 +165,7 @@ export class Simulator {
             ' does not match sink ' + endpoint.key() + ' width ' +
             node.inputWidth(endpoint.portId));
         }
-        this.bindEndpoint(usedEndpoints, endpoint, this.inputNet, net.id);
+        this.bindEndpoint(this.inputNet, endpoint, net.id);
       }
     }
   }
@@ -179,13 +178,11 @@ export class Simulator {
     return node;
   }
 
-  private bindEndpoint(used: Map<string, boolean>, endpoint: Endpoint,
-    target: Map<string, number>, netId: number): void {
+  private bindEndpoint(target: Map<string, number>, endpoint: Endpoint, netId: number): void {
     const key: string = endpoint.key();
-    if (used.has(key)) {
+    if (target.has(key)) {
       throw new Error('Simulator endpoint ' + key + ' appears in more than one net');
     }
-    used.set(key, true);
     target.set(key, netId);
   }
 

@@ -45,6 +45,7 @@
 
     <string name="circ_open">打开 .circ</string>
     <string name="circ_sample">.circ 示例</string>
+    <string name="circ_migrate">迁移到 .circ</string>
     <string name="circ_loading">正在读取 Logisim 工程…</string>
     <string name="circ_export">导出</string>
     <string name="circ_back">返回</string>

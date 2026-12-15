@@ -23,6 +23,13 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private static final int REQUEST_OPEN = 41;
     private static final int REQUEST_EXPORT = 42;
+    private static CircProject pendingProject;
+
+    /** Opens a project produced in memory, such as a migrated legacy circuit. */
+    public static void open(android.content.Context context, CircProject project) {
+        pendingProject = project;
+        context.startActivity(new android.content.Intent(context, CircDocumentActivity.class));
+    }
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private CircFileStore store;
@@ -52,7 +59,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
-        if (getIntent().getData() == null) {
+        final CircProject pending = pendingProject;
+        pendingProject = null;
+        if (pending != null) {
+            io.execute(() -> showProject(pending));
+        } else if (getIntent().getData() == null) {
             loadSample();
         } else {
             loadUri(getIntent().getData());
@@ -191,12 +202,23 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         String id = "c" + index;
         var value = mapping.pinValue(id);
-        mapping.setPinBit(id, 0, value.get(0) != com.logisim.evolution.mobile.core.Value.Signal.TRUE);
+        long next = 0;
+        for (int bit = 0; bit < value.width(); bit++) {
+            if (value.get(bit) == com.logisim.evolution.mobile.core.Value.Signal.TRUE) {
+                next |= 1L << bit;
+            }
+        }
+        mapping.setPin(id, next + 1);
         recompute();
     }
 
     private void recompute() {
-        simulation = new Simulator(mapping.nets(), mapping.components()).simulate();
+        try {
+            simulation = new Simulator(mapping.nets(), mapping.components()).simulate();
+        } catch (RuntimeException error) {
+            showError(error);
+            return;
+        }
         var text = new StringBuilder();
         for (int i = 0; i < circuit.components().size(); i++) {
             String id = "c" + i;

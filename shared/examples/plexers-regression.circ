@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="4.1.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <lib desc="#Plexers" name="2"/>
+  <main name="Priority"/>
+  <circuit name="Priority">
+    <comp lib="0" loc="(460,100)" name="Pin"><a name="label" val="A"/></comp>
+    <comp lib="0" loc="(460,110)" name="Pin"><a name="label" val="B"/></comp>
+    <comp lib="0" loc="(480,120)" name="Pin"><a name="label" val="EN"/></comp>
+    <comp lib="2" loc="(500,100)" name="Priority Encoder"><a name="select" val="1"/></comp>
+    <comp lib="0" loc="(500,100)" name="Pin"><a name="facing" val="west"/><a name="label" val="P"/><a name="type" val="output"/></comp>
+    <comp lib="0" loc="(480,90)" name="Pin"><a name="facing" val="west"/><a name="label" val="EO"/><a name="type" val="output"/></comp>
+    <comp lib="0" loc="(500,110)" name="Pin"><a name="facing" val="west"/><a name="label" val="GS"/><a name="type" val="output"/></comp>
+  </circuit>
+  <circuit name="BitSelector">
+    <comp lib="0" loc="(670,300)" name="Pin"><a name="label" val="D"/><a name="width" val="4"/></comp>
+    <comp lib="0" loc="(690,310)" name="Pin"><a name="label" val="S"/></comp>
+    <comp lib="2" loc="(700,300)" name="BitSelector"><a name="width" val="4"/><a name="group" val="2"/></comp>
+    <comp lib="0" loc="(700,300)" name="Pin"><a name="facing" val="west"/><a name="label" val="B"/><a name="type" val="output"/><a name="width" val="2"/></comp>
+  </circuit>
+</project>

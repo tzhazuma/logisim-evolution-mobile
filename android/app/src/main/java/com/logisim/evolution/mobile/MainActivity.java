@@ -8,6 +8,8 @@ import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.LegacyCircMigrator;
+
 public class MainActivity extends Activity implements CircuitView.Listener {
 
     private CircuitStore store;
@@ -75,6 +77,9 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         findViewById(R.id.btn_save).setOnClickListener(view -> saveCircuit(true));
         findViewById(R.id.btn_circ_sample).setOnClickListener(view ->
                 startActivity(new Intent(this, CircDocumentActivity.class)));
+        findViewById(R.id.btn_circ_migrate).setOnClickListener(view ->
+                CircDocumentActivity.open(this,
+                        LegacyCircMigrator.toProject(circuitView.getCircuit())));
         findViewById(R.id.btn_open_circ).setOnClickListener(view -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)

@@ -11,13 +11,24 @@
  * origin, not the visual center of the symbol.
  *
  * Supported components:
- *   Wiring    Pin, Probe, Power, Ground, Constant
+ *   Wiring    Pin, Probe, Power, Ground, Constant, Splitter, Tunnel,
+ *             Pull Resistor, Bit Extender
  *   Gates     NOT Gate, Buffer, AND/OR/XOR/NAND/NOR/XNOR Gate, Odd/Even
- *             Parity, Controlled Buffer, Controlled Inverter
- *   Plexers   Multiplexer, Demultiplexer, Decoder
- *   Arith     Adder, Subtractor
- * Unknown component names and unsupported configurations throw Error with the
- * component index/name/location.
+ *             Parity, Controlled Buffer, Controlled Inverter, PLA
+ *   Plexers   Multiplexer, Demultiplexer, Decoder, Priority Encoder,
+ *             Bit Selector
+ *   Arith     Adder, Subtractor, Multiplier, Divider, Negator, Exponentiator,
+ *             Square Root, Absolute, Comparator, Minimum and Maximum, Shifter,
+ *             Bit Adder, Bit Finder
+ *   Memory    D/T/J-K/S-R Flip-Flop, Register, Counter, Shift Register,
+ *             Random Generator, RAM, ROM, Dual Port RAM
+ *   I/O       Button, Dip switch, Joystick, Keyboard, LED, LED Bar, RGB LED,
+ *             7-Segment Display, Hex Digit Display, Switch, Buzzer, Slider,
+ *             Two-Way Switch, 2-Pin LED
+ * Memory and I/O state objects stay owned by the mapping result so UI code can
+ * inspect or drive them after the simulator has run.
+ * Unknown component names, unknown attributes and unsupported configurations
+ * throw Error with the component index/name/location.
  */
 
 import { ComponentNode, Evaluator, MIN_DELAY, Port } from './ComponentNode';
@@ -27,7 +38,16 @@ import { Endpoint, Net } from './Net';
 import type { Point } from './Net';
 import { PlaRow, PullMode, StandardComponents } from './StandardComponents';
 import { MAX_WIDTH, Sig, Value } from './Value';
+import { createBitExtender, createEmptyNode, createSplitter, defaultSplitterBitEnd, DriverBit, PullAccumulator, PullConfig, PullKind, PulledNet, SplitterEvaluator, SplitterNet, SplitterSpec } from './WiringComponents';
 import type { SimulationResult } from './Simulator';
+import { createPlexerComponent } from './PlexerComponents';
+import type { Definition as PlexerDefinition, PlexerConfig, PlexerPort } from './PlexerComponents';
+import { createArithmeticComponent } from './ArithmeticComponents';
+import type { ArithmeticDefinition, ArithmeticOptions, ArithmeticPortDefinition } from './ArithmeticComponents';
+import { createMemoryComponent } from './MemoryComponents';
+import type { MemoryDefinition, MemoryPortDefinition } from './MemoryComponents';
+import { createIoComponent } from './IoComponents';
+import type { IoDefinition, IoPortDefinition, IoStateController } from './IoComponents';
 
 const MAX_GATE_INPUTS: number = 64;
 const MAX_SELECT_WIDTH: number = 6;
@@ -40,6 +60,9 @@ interface PortDef {
   width: number;
   dx: number;
   dy: number;
+  inoutNodeIndex?: number;
+  noEndpoint?: boolean;
+  flexibleWidth?: boolean;
 }
 
 interface BuiltComponent {
@@ -48,6 +71,15 @@ interface BuiltComponent {
   label: string;
   pin: PinBinding | null;
   probe: ProbeBinding | null;
+  splitter?: SplitterEvaluator;
+  splitterSpec?: SplitterSpec;
+  tunnelLabel?: string;
+  pullKind?: PullKind;
+}
+
+interface PullRecord {
+  item: number;
+  kind: PullKind;
 }
 
 interface FlatPort {
@@ -363,19 +395,85 @@ export class MappedComponent {
   }
 }
 
-/** Result of mapping one circuit: nets, component nodes, pins and probes. */
+/** A mapped Memory component with its live MemoryDefinition state object. */
+export class MappedMemory {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly label: string;
+  readonly definition: MemoryDefinition;
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    label: string, definition: MemoryDefinition) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.label = label;
+    this.definition = definition;
+  }
+
+  loadHex(text: string): void {
+    this.definition.loadHex(text);
+  }
+
+  clear(): void {
+    this.definition.clear();
+  }
+
+  read(address: number): Value {
+    return this.definition.read(address);
+  }
+
+  write(address: number, value: Value): void {
+    this.definition.write(address, value);
+  }
+}
+
+/** A mapped I/O component with its live IoDefinition state object. */
+export class MappedIo {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly label: string;
+  readonly definition: IoDefinition;
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    label: string, definition: IoDefinition) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.label = label;
+    this.definition = definition;
+  }
+
+  stateController(): IoStateController {
+    return this.definition.state;
+  }
+}
+
+/**
+ * Result of mapping one circuit: nets, component nodes, pins, probes and the
+ * live Memory / I/O state objects. State is reachable by component id via
+ * memoryById/ioById (entries), memoryStateById/ioStateById (definitions) and
+ * stateById (either kind).
+ */
 export class CircuitMappingResult {
   readonly nets: Net[];
   readonly components: MappedComponent[];
   readonly pins: PinBinding[];
   readonly probes: ProbeBinding[];
+  readonly memories: MappedMemory[];
+  readonly ios: MappedIo[];
 
   constructor(nets: Net[], components: MappedComponent[],
-    pins: PinBinding[], probes: ProbeBinding[]) {
+    pins: PinBinding[], probes: ProbeBinding[],
+    memories: MappedMemory[] = [], ios: MappedIo[] = []) {
     this.nets = nets.slice();
     this.components = components.slice();
     this.pins = pins.slice();
     this.probes = probes.slice();
+    this.memories = memories.slice();
+    this.ios = ios.slice();
   }
 
   nodes(): ComponentNode[] {
@@ -393,6 +491,79 @@ export class CircuitMappingResult {
       }
     }
     return null;
+  }
+
+  /** Finds the Memory state entry for a component id such as "c0". */
+  memoryById(componentId: string): MappedMemory | null {
+    for (let i: number = 0; i < this.memories.length; i++) {
+      if (this.memories[i].componentId === componentId) {
+        return this.memories[i];
+      }
+    }
+    return null;
+  }
+
+  requireMemoryById(componentId: string): MappedMemory {
+    const memory: MappedMemory | null = this.memoryById(componentId);
+    if (memory === null) {
+      throw new Error('No Memory component with id "' + componentId + '"');
+    }
+    return memory;
+  }
+
+  /** Finds the I/O state entry for a component id such as "c0". */
+  ioById(componentId: string): MappedIo | null {
+    for (let i: number = 0; i < this.ios.length; i++) {
+      if (this.ios[i].componentId === componentId) {
+        return this.ios[i];
+      }
+    }
+    return null;
+  }
+
+  requireIoById(componentId: string): MappedIo {
+    const io: MappedIo | null = this.ioById(componentId);
+    if (io === null) {
+      throw new Error('No I/O component with id "' + componentId + '"');
+    }
+    return io;
+  }
+
+  /** Returns the live MemoryDefinition for a Memory component id. */
+  memoryStateById(componentId: string): MemoryDefinition | null {
+    const memory: MappedMemory | null = this.memoryById(componentId);
+    return memory === null ? null : memory.definition;
+  }
+
+  requireMemoryStateById(componentId: string): MemoryDefinition {
+    return this.requireMemoryById(componentId).definition;
+  }
+
+  /** Returns the live IoDefinition for an I/O component id. */
+  ioStateById(componentId: string): IoDefinition | null {
+    const io: MappedIo | null = this.ioById(componentId);
+    return io === null ? null : io.definition;
+  }
+
+  requireIoStateById(componentId: string): IoDefinition {
+    return this.requireIoById(componentId).definition;
+  }
+
+  /** Returns the Memory or I/O state object for a component id. */
+  stateById(componentId: string): MemoryDefinition | IoDefinition | null {
+    const memory: MemoryDefinition | null = this.memoryStateById(componentId);
+    if (memory !== null) {
+      return memory;
+    }
+    return this.ioStateById(componentId);
+  }
+
+  requireStateById(componentId: string): MemoryDefinition | IoDefinition {
+    const state: MemoryDefinition | IoDefinition | null = this.stateById(componentId);
+    if (state === null) {
+      throw new Error('No Memory or I/O component with id "' + componentId + '"');
+    }
+    return state;
   }
 
   findPin(label: string): PinBinding | null {
@@ -532,19 +703,24 @@ export class CircuitSimulationMapper {
 
     const pins: PinBinding[] = [];
     const probes: ProbeBinding[] = [];
+    const memories: MappedMemory[] = [];
+    const ios: MappedIo[] = [];
     const built: BuiltComponent[] = new Array<BuiltComponent>(circuit.components.length);
     for (let i: number = 0; i < circuit.components.length; i++) {
       const component: CircComponent = circuit.components[i];
       if (component === null || component === undefined) {
         throw new Error('Circuit "' + circuit.name + '" component ' + i + ' is missing');
       }
-      built[i] = CircuitSimulationMapper.mapComponent(component, i, pins, probes);
+      built[i] = CircuitSimulationMapper.mapComponent(component, i, pins, probes,
+        memories, ios);
     }
 
     const flat: FlatPort[] = [];
+    const firstFlat: number[] = new Array<number>(built.length);
     for (let i: number = 0; i < built.length; i++) {
       const component: CircComponent = circuit.components[i];
       const b: BuiltComponent = built[i];
+      firstFlat[i] = flat.length;
       for (let p: number = 0; p < b.ports.length; p++) {
         const def: PortDef = b.ports[p];
         const point: CircPoint = {
@@ -563,7 +739,9 @@ export class CircuitSimulationMapper {
       }
     }
 
-    const dsu: DisjointSet = new DisjointSet(wires.length);
+    const wireCount: number = wires.length;
+    const itemCount: number = wireCount + flat.length;
+    const dsu: DisjointSet = new DisjointSet(itemCount);
     for (let i: number = 0; i < wires.length; i++) {
       for (let j: number = i + 1; j < wires.length; j++) {
         const a: CircWire = wires[i];
@@ -577,45 +755,88 @@ export class CircuitSimulationMapper {
       }
     }
 
-    const portCluster: number[] = new Array<number>(flat.length);
-    const portWire: number[] = new Array<number>(flat.length);
+    const pointItems: Map<string, number> = new Map<string, number>();
     for (let p: number = 0; p < flat.length; p++) {
-      portCluster[p] = -1;
-      portWire[p] = -1;
-      const point: CircPoint = flat[p].point;
+      const fp: FlatPort = flat[p];
+      const item: number = wireCount + p;
+      const point: CircPoint = fp.point;
       for (let w: number = 0; w < wires.length; w++) {
         if (CircuitSimulationMapper.pointOnWire(point, wires[w])) {
-          if (portWire[p] < 0) {
-            portWire[p] = w;
-          } else {
-            dsu.union(portWire[p], w);
-          }
+          dsu.union(item, w);
+        }
+      }
+      const key: string = point.x + ',' + point.y;
+      const previous: number | undefined = pointItems.get(key);
+      if (previous === undefined) {
+        pointItems.set(key, item);
+      } else {
+        dsu.union(previous, item);
+      }
+    }
+
+    const tunnelItems: Map<string, number> = new Map<string, number>();
+    for (let i: number = 0; i < built.length; i++) {
+      const label: string | undefined = built[i].tunnelLabel;
+      if (label !== undefined && label.length > 0) {
+        const item: number = wireCount + firstFlat[i];
+        const previous: number | undefined = tunnelItems.get(label);
+        if (previous === undefined) {
+          tunnelItems.set(label, item);
+        } else {
+          dsu.union(previous, item);
         }
       }
     }
 
+    const pullRecords: PullRecord[] = [];
+    for (let i: number = 0; i < built.length; i++) {
+      const kind: PullKind | undefined = built[i].pullKind;
+      if (kind !== undefined) {
+        pullRecords.push({ item: wireCount + firstFlat[i], kind: kind });
+      }
+    }
+
     const rootToCluster: Map<number, number> = new Map<number, number>();
+    const clusterRoots: number[] = [];
     const clusterWires: number[][] = [];
-    for (let w: number = 0; w < wires.length; w++) {
-      const root: number = dsu.find(w);
+    const clusterFlats: number[][] = [];
+    for (let item: number = 0; item < itemCount; item++) {
+      const root: number = dsu.find(item);
       let clusterId: number | undefined = rootToCluster.get(root);
       if (clusterId === undefined) {
         clusterId = clusterWires.length;
         rootToCluster.set(root, clusterId);
+        clusterRoots.push(root);
         clusterWires.push([]);
+        clusterFlats.push([]);
       }
-      clusterWires[clusterId].push(w);
-    }
-    for (let p: number = 0; p < flat.length; p++) {
-      if (portWire[p] >= 0) {
-        const root: number = dsu.find(portWire[p]);
-        const clusterId: number | undefined = rootToCluster.get(root);
-        portCluster[p] = clusterId === undefined ? -1 : clusterId;
+      if (item < wireCount) {
+        clusterWires[clusterId].push(item);
+      } else {
+        clusterFlats[clusterId].push(item - wireCount);
       }
     }
 
-    const nets: Net[] = new Array<Net>(clusterWires.length);
-    for (let cid: number = 0; cid < clusterWires.length; cid++) {
+    const rootPulls: Map<number, PullAccumulator> = new Map<number, PullAccumulator>();
+    for (let i: number = 0; i < pullRecords.length; i++) {
+      const record: PullRecord = pullRecords[i];
+      const root: number = dsu.find(record.item);
+      let acc: PullAccumulator | undefined = rootPulls.get(root);
+      if (acc === undefined) {
+        acc = new PullAccumulator();
+        rootPulls.set(root, acc);
+      }
+      acc.add(record.kind);
+    }
+
+    const netCount: number = clusterWires.length;
+    const netWidths: number[] = new Array<number>(netCount);
+    const netPoints: Point[][] = new Array<Point[]>(netCount);
+    const netDrivers: Endpoint[][] = new Array<Endpoint[]>(netCount);
+    const netSinks: Endpoint[][] = new Array<Endpoint[]>(netCount);
+    const netHasSplitter: boolean[] = new Array<boolean>(netCount);
+    const netPulls: PullConfig[] = new Array<PullConfig>(netCount);
+    for (let cid: number = 0; cid < netCount; cid++) {
       const wireIndices: number[] = clusterWires[cid];
       const points: Point[] = [];
       const pointKeys: Set<string> = new Set<string>();
@@ -635,34 +856,197 @@ export class CircuitSimulationMapper {
       const sinks: Endpoint[] = [];
       let width: number = 0;
       let firstPort: FlatPort | null = null;
-      for (let p: number = 0; p < flat.length; p++) {
-        if (portCluster[p] !== cid) {
-          continue;
-        }
-        const fp: FlatPort = flat[p];
+      let hasSplitter: boolean = false;
+      const flatIndices: number[] = clusterFlats[cid];
+      for (let fi: number = 0; fi < flatIndices.length; fi++) {
+        const fp: FlatPort = flat[flatIndices[fi]];
         pushPoint(fp.point.x, fp.point.y);
-        if (width === 0) {
-          width = fp.def.width;
-          firstPort = fp;
-        } else if (width !== fp.def.width) {
-          const firstDesc: string = firstPort === null ? 'net driver' :
-            (firstPort.componentId + '.' + firstPort.def.upstreamIndex);
-          throw new Error('Net ' + cid + ' width conflict: port ' +
-            firstDesc + ' has width ' + width + ' but port ' +
-            fp.componentId + '.' + fp.def.upstreamIndex + ' (' + fp.componentName +
-            ' "' + fp.label + '") has width ' + fp.def.width);
+        if (fp.def.width > 0 && !(fp.def.flexibleWidth === true)) {
+          if (width === 0) {
+            width = fp.def.width;
+            firstPort = fp;
+          } else if (width !== fp.def.width) {
+            const firstDesc: string = firstPort === null ? 'net driver' :
+              (firstPort.componentId + '.' + firstPort.def.upstreamIndex);
+            throw new Error('Net ' + cid + ' width conflict: port ' +
+              firstDesc + ' has width ' + width + ' but port ' +
+              fp.componentId + '.' + fp.def.upstreamIndex + ' (' + fp.componentName +
+              ' "' + fp.label + '") has width ' + fp.def.width);
+          }
         }
-        const endpoint: Endpoint = new Endpoint(fp.componentId, fp.def.nodeIndex);
-        if (fp.def.isOutput) {
-          drivers.push(endpoint);
-        } else {
-          sinks.push(endpoint);
+        if (!(fp.def.noEndpoint === true) && fp.def.width > 0 && fp.def.nodeIndex >= 0) {
+          const endpoint: Endpoint = new Endpoint(fp.componentId, fp.def.nodeIndex);
+          if (fp.def.isOutput) {
+            drivers.push(endpoint);
+          } else {
+            sinks.push(endpoint);
+          }
+          if (fp.def.inoutNodeIndex !== undefined && fp.def.inoutNodeIndex >= 0) {
+            drivers.push(new Endpoint(fp.componentId, fp.def.inoutNodeIndex));
+          }
+          if (built[fp.componentIndex].splitter !== undefined) {
+            hasSplitter = true;
+          }
         }
       }
       if (width === 0) {
         width = 1;
       }
-      nets[cid] = new Net(cid, width, points, drivers, sinks);
+      const acc: PullAccumulator | undefined = rootPulls.get(clusterRoots[cid]);
+      netWidths[cid] = width;
+      netPoints[cid] = points;
+      netDrivers[cid] = drivers;
+      netSinks[cid] = sinks;
+      netHasSplitter[cid] = hasSplitter;
+      netPulls[cid] = acc === undefined ? new PullConfig() : acc.toConfig();
+    }
+
+    const flatNetId: number[] = new Array<number>(flat.length);
+    for (let p: number = 0; p < flat.length; p++) {
+      const cid: number | undefined = rootToCluster.get(dsu.find(wireCount + p));
+      flatNetId[p] = cid === undefined ? -1 : cid;
+    }
+
+    const nets: Net[] = new Array<Net>(netCount);
+    let anySplitterNet: boolean = false;
+    for (let cid: number = 0; cid < netCount; cid++) {
+      if (netHasSplitter[cid]) {
+        anySplitterNet = true;
+      }
+    }
+    if (!anySplitterNet) {
+      for (let cid: number = 0; cid < netCount; cid++) {
+        const config: PullConfig = netPulls[cid];
+        if (config.hasAny()) {
+          nets[cid] = new PulledNet(cid, netWidths[cid], netPoints[cid],
+            netDrivers[cid], netSinks[cid], config);
+        } else {
+          nets[cid] = new Net(cid, netWidths[cid], netPoints[cid],
+            netDrivers[cid], netSinks[cid]);
+        }
+      }
+    } else {
+      const netBitOffset: number[] = new Array<number>(netCount);
+      let totalBits: number = 0;
+      for (let cid: number = 0; cid < netCount; cid++) {
+        netBitOffset[cid] = totalBits;
+        totalBits += netWidths[cid];
+      }
+      const bitDsu: DisjointSet = new DisjointSet(totalBits);
+      for (let i: number = 0; i < built.length; i++) {
+        const spec: SplitterSpec | undefined = built[i].splitterSpec;
+        if (spec === undefined) {
+          continue;
+        }
+        const base: number = firstFlat[i];
+        const mainNet: number = flatNetId[base];
+        if (mainNet < 0) {
+          continue;
+        }
+        for (let bit: number = 0; bit < spec.incoming; bit++) {
+          const end: number = spec.bitEnd[bit];
+          if (end <= 0) {
+            continue;
+          }
+          const branchNet: number = flatNetId[base + end];
+          if (branchNet < 0) {
+            continue;
+          }
+          const threadBit: number = spec.bitThread[bit];
+          bitDsu.union(netBitOffset[mainNet] + bit,
+            netBitOffset[branchNet] + threadBit);
+        }
+      }
+
+      const splitterOutputKeys: Set<string> = new Set<string>();
+      for (let i: number = 0; i < built.length; i++) {
+        const spec: SplitterSpec | undefined = built[i].splitterSpec;
+        if (spec === undefined) {
+          continue;
+        }
+        for (let end: number = 0; end <= spec.fanout; end++) {
+          const nodeIndex: number = spec.inputIndexByEnd[end];
+          if (nodeIndex >= 0) {
+            splitterOutputKeys.add('c' + i + ':' + nodeIndex);
+          }
+        }
+      }
+
+      const sourcesByThread: DriverBit[][] = new Array<DriverBit[]>(totalBits);
+      const pullsByThread: (PullAccumulator | null)[] = new Array<PullAccumulator | null>(totalBits);
+      for (let t: number = 0; t < totalBits; t++) {
+        sourcesByThread[t] = [];
+        pullsByThread[t] = null;
+      }
+      for (let cid: number = 0; cid < netCount; cid++) {
+        const width: number = netWidths[cid];
+        const drivers: Endpoint[] = netDrivers[cid];
+        for (let d: number = 0; d < drivers.length; d++) {
+          const endpoint: Endpoint = drivers[d];
+          if (splitterOutputKeys.has(endpoint.key())) {
+            continue;
+          }
+          for (let bit: number = 0; bit < width; bit++) {
+            const rep: number = bitDsu.find(netBitOffset[cid] + bit);
+            sourcesByThread[rep].push(new DriverBit(endpoint.key(),
+              endpoint.componentId, bit));
+          }
+        }
+        const pull: PullConfig = netPulls[cid];
+        if (pull.hasAny()) {
+          for (let bit: number = 0; bit < width; bit++) {
+            const rep: number = bitDsu.find(netBitOffset[cid] + bit);
+            let acc: PullAccumulator | null = pullsByThread[rep];
+            if (acc === null) {
+              acc = new PullAccumulator();
+              pullsByThread[rep] = acc;
+            }
+            acc.merge(pull);
+          }
+        }
+      }
+      for (let cid: number = 0; cid < netCount; cid++) {
+        const width: number = netWidths[cid];
+        if (!netHasSplitter[cid]) {
+          const config: PullConfig = netPulls[cid];
+          if (config.hasAny()) {
+            nets[cid] = new PulledNet(cid, width, netPoints[cid],
+              netDrivers[cid], netSinks[cid], config);
+          } else {
+            nets[cid] = new Net(cid, width, netPoints[cid],
+              netDrivers[cid], netSinks[cid]);
+          }
+          continue;
+        }
+        const bitSources: DriverBit[][] = new Array<DriverBit[]>(width);
+        const bitPulls: PullConfig[] = new Array<PullConfig>(width);
+        for (let bit: number = 0; bit < width; bit++) {
+          const rep: number = bitDsu.find(netBitOffset[cid] + bit);
+          bitSources[bit] = sourcesByThread[rep];
+          const acc: PullAccumulator | null = pullsByThread[rep];
+          bitPulls[bit] = acc === null ? new PullConfig() : acc.toConfig();
+        }
+        nets[cid] = new SplitterNet(cid, width, netPoints[cid],
+          netDrivers[cid], netSinks[cid], bitSources, bitPulls);
+      }
+    }
+
+    for (let i: number = 0; i < built.length; i++) {
+      const evaluator: SplitterEvaluator | undefined = built[i].splitter;
+      if (evaluator === undefined) {
+        continue;
+      }
+      for (let p: number = 0; p < built[i].ports.length; p++) {
+        const def: PortDef = built[i].ports[p];
+        if (def.width <= 0) {
+          continue;
+        }
+        const flatIndex: number = firstFlat[i] + p;
+        const cid: number = flatNetId[flatIndex];
+        if (cid >= 0 && netPulls[cid].hasAny()) {
+          evaluator.setEndPull(def.upstreamIndex, netPulls[cid]);
+        }
+      }
     }
 
     const mappedComponents: MappedComponent[] = new Array<MappedComponent>(built.length);
@@ -673,11 +1057,14 @@ export class CircuitSimulationMapper {
       const ports: MappedPort[] = new Array<MappedPort>(b.ports.length);
       for (let p: number = 0; p < b.ports.length; p++) {
         const fp: FlatPort = flat[cursor];
+        const netId: number = flatNetId[cursor];
+        const portWidth: number = fp.def.flexibleWidth === true && netId >= 0 ?
+          nets[netId].width : fp.def.width;
         cursor += 1;
         ports[p] = new MappedPort(
           i, fp.componentId, fp.componentName, fp.label,
           fp.def.upstreamIndex, fp.def.isOutput, fp.def.nodeIndex,
-          fp.def.width, fp.point.x, fp.point.y, portCluster[cursor - 1]
+          portWidth, fp.point.x, fp.point.y, netId
         );
       }
       mappedComponents[i] = new MappedComponent(
@@ -685,7 +1072,8 @@ export class CircuitSimulationMapper {
       );
     }
 
-    return new CircuitMappingResult(nets, mappedComponents, pins, probes);
+    return new CircuitMappingResult(nets, mappedComponents, pins, probes,
+      memories, ios);
   }
 
   /** Maps a circuit from a project by name; defaults to the main circuit. */
@@ -702,8 +1090,15 @@ export class CircuitSimulationMapper {
   }
 
   private static mapComponent(component: CircComponent, index: number,
-    pins: PinBinding[], probes: ProbeBinding[]): BuiltComponent {
+    pins: PinBinding[], probes: ProbeBinding[], memories: MappedMemory[],
+    ios: MappedIo[]): BuiltComponent {
     const name: string = component.name;
+    if (CircuitSimulationMapper.memoryName(name).length > 0) {
+      return CircuitSimulationMapper.mapMemory(component, index, memories);
+    }
+    if (CircuitSimulationMapper.ioName(name).length > 0) {
+      return CircuitSimulationMapper.mapIo(component, index, ios);
+    }
     if (name === 'Pin') {
       return CircuitSimulationMapper.mapPin(component, index, pins);
     }
@@ -741,8 +1136,29 @@ export class CircuitSimulationMapper {
     if (name === 'Decoder') {
       return CircuitSimulationMapper.mapDecoder(component, index);
     }
+    if (name === 'Priority Encoder' || name === 'BitSelector' || name === 'Bit Selector') {
+      return CircuitSimulationMapper.mapExtendedPlexer(component, index);
+    }
     if (name === 'Adder' || name === 'Subtractor') {
       return CircuitSimulationMapper.mapArithmetic(component, index);
+    }
+    if (name === 'Multiplier' || name === 'Divider' || name === 'Negator' ||
+      name === 'Exponentiator' || name === 'Square Root' || name === 'Absolute' ||
+      name === 'Comparator' || name === 'Minimum and Maximum' || name === 'Shifter' ||
+      name === 'Bit Adder' || name === 'Bit Finder') {
+      return CircuitSimulationMapper.mapRemainingArithmetic(component, index);
+    }
+    if (name === 'Splitter') {
+      return CircuitSimulationMapper.mapSplitter(component, index);
+    }
+    if (name === 'Tunnel') {
+      return CircuitSimulationMapper.mapTunnel(component, index);
+    }
+    if (name === 'Pull Resistor') {
+      return CircuitSimulationMapper.mapPullResistor(component, index);
+    }
+    if (name === 'Bit Extender') {
+      return CircuitSimulationMapper.mapBitExtender(component, index);
     }
     throw CircuitSimulationMapper.componentError(component, index,
       'unsupported component "' + name + '"');
@@ -1609,6 +2025,135 @@ export class CircuitSimulationMapper {
     return { node: node, ports: ports, label: label, pin: null, probe: null };
   }
 
+  private static mapExtendedPlexer(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const id: string = 'c' + index;
+    const priority: boolean = component.name === 'Priority Encoder';
+    const kind: string = priority ? 'Priority Encoder' : 'BitSelector';
+    const allowed: string[] = priority ? ['facing', 'select', 'disabled'] :
+      ['facing', 'select_loc', 'width', 'group'];
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      if (allowed.indexOf(keys[i]) < 0) {
+        throw new Error(ctx + ': unknown attribute "' + keys[i] + '"');
+      }
+    }
+    let config: PlexerConfig;
+    let selectLoc: string = 'bl';
+    if (priority) {
+      const selectRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'select');
+      const select: number = selectRaw === undefined ? 3 :
+        CircuitSimulationMapper.parseInt(selectRaw, ctx + ' select');
+      if (select < 1 || select > 5) {
+        throw new Error(ctx + ': Priority Encoder select must be in 1..5');
+      }
+      const disabledRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'disabled');
+      const disabled: string = disabledRaw === undefined ? '0' : disabledRaw.trim().toUpperCase();
+      if (disabled !== '0' && disabled !== 'Z') {
+        throw new Error(ctx + ': invalid disabled value "' + disabledRaw + '"');
+      }
+      config = { id: id, kind: kind, select: select, disabled: disabled };
+    } else {
+      const width: number = CircuitSimulationMapper.readWidth(component, 8, ctx);
+      const groupRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'group');
+      const group: number = groupRaw === undefined ? 1 :
+        CircuitSimulationMapper.parseInt(groupRaw, ctx + ' group');
+      if (group < 1 || group > MAX_WIDTH) {
+        throw new Error(ctx + ': group must be in 1..' + MAX_WIDTH);
+      }
+      selectLoc = CircuitSimulationMapper.readSelectLoc(component, ctx);
+      config = { id: id, kind: kind, width: width, group: group, selectLoc: selectLoc };
+    }
+    const definition: PlexerDefinition = createPlexerComponent(config);
+    const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const finalSelectLoc: string = selectLoc === 'tr' ? 'tr' : 'bl';
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: PlexerPort = definition.ports[i];
+      let point: CircPoint = CircuitSimulationMapper.rotatePlexerOffset(facing, port.dx, port.dy);
+      if (!priority && port.name === 'select') {
+        point = {
+          x: facing === 'west' ? 10 : -10,
+          y: (facing === 'east' || facing === 'north') === (finalSelectLoc === 'bl') ? 10 : -10
+        };
+      }
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: port.isOutput,
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: point.x,
+        dy: point.y
+      };
+    }
+    return { node: definition.node, ports: ports, label: '', pin: null, probe: null };
+  }
+
+  private static rotatePlexerOffset(facing: string, dx: number, dy: number): CircPoint {
+    if (facing === 'west') {
+      return { x: -dx, y: -dy };
+    }
+    if (facing === 'north') {
+      return { x: dy, y: -dx };
+    }
+    if (facing === 'south') {
+      return { x: dy, y: dx };
+    }
+    return { x: dx, y: dy };
+  }
+
+  private static mapRemainingArithmetic(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const name: string = component.name;
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i];
+      if (key === 'width' || key === 'label' || key === 'labelfont') {
+        continue;
+      }
+      const modeComponent: boolean = name === 'Multiplier' || name === 'Divider' ||
+        name === 'Exponentiator' || name === 'Comparator' || name === 'Minimum and Maximum';
+      const valid: boolean = (key === 'mode' && modeComponent) ||
+        (key === 'inputs' && name === 'Bit Adder') ||
+        (key === 'shift' && name === 'Shifter') ||
+        (key === 'type' && name === 'Bit Finder');
+      if (!valid) {
+        throw new Error(ctx + ': unsupported attribute "' + key + '"');
+      }
+    }
+    const width: number = CircuitSimulationMapper.readWidth(component, 8, ctx);
+    let inputCount: number = 1;
+    const inputsRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'inputs');
+    if (inputsRaw !== undefined) {
+      inputCount = CircuitSimulationMapper.parseInt(inputsRaw, ctx + ' inputs');
+      if (inputCount < 1 || inputCount > 64) {
+        throw new Error(ctx + ': inputs must be in 1..64');
+      }
+    }
+    const options: ArithmeticOptions = {
+      mode: CircuitSimulationMapper.readAttr(component, 'mode'),
+      inputs: inputCount,
+      shift: CircuitSimulationMapper.readAttr(component, 'shift'),
+      type: CircuitSimulationMapper.readAttr(component, 'type')
+    };
+    const definition: ArithmeticDefinition = createArithmeticComponent(name, 'c' + index,
+      width, options);
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: ArithmeticPortDefinition = definition.ports[i];
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: port.isOutput,
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy
+      };
+    }
+    return { node: definition.node, ports: ports,
+      label: CircuitSimulationMapper.readLabel(component), pin: null, probe: null };
+  }
+
   private static mapArithmetic(component: CircComponent, index: number): BuiltComponent {
     const ctx: string = CircuitSimulationMapper.componentContext(component, index);
     const width: number = CircuitSimulationMapper.readWidth(component, 8, ctx);
@@ -1625,6 +2170,471 @@ export class CircuitSimulationMapper {
     ports[3] = { upstreamIndex: 3, isOutput: false, nodeIndex: 2, width: 1, dx: -20, dy: -20 };
     ports[4] = { upstreamIndex: 4, isOutput: true, nodeIndex: 1, width: 1, dx: -20, dy: 20 };
     return { node: node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapMemory(component: CircComponent, index: number,
+    memories: MappedMemory[]): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const name: string = component.name;
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    CircuitSimulationMapper.checkKnownAttributes(component,
+      CircuitSimulationMapper.memoryAttributeNames(name), ctx);
+    const definition: MemoryDefinition = createMemoryComponent(name, id,
+      component.attributes);
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: MemoryPortDefinition = definition.ports[i];
+      if (port.direction !== 'input' && port.direction !== 'output') {
+        throw new Error(ctx + ': memory port "' + port.name +
+          '" has invalid direction "' + port.direction + '"');
+      }
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: port.direction === 'output',
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy
+      };
+    }
+    memories.push(new MappedMemory(index, id, definition.componentName, label,
+      definition));
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapIo(component: CircComponent, index: number,
+    ios: MappedIo[]): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const canonical: string = CircuitSimulationMapper.ioName(component.name);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    CircuitSimulationMapper.checkKnownAttributes(component,
+      CircuitSimulationMapper.ioAttributeNames(canonical), ctx);
+    const definition: IoDefinition = createIoComponent(component.name, id,
+      component.attributes);
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: IoPortDefinition = definition.ports[i];
+      ports[i] = {
+        upstreamIndex: port.index,
+        isOutput: port.isOutput,
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy
+      };
+    }
+    ios.push(new MappedIo(index, id, definition.componentName, label, definition));
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static memoryName(name: string): string {
+    if (name === 'D Flip-Flop' || name === 'T Flip-Flop' ||
+      name === 'J-K Flip-Flop' || name === 'S-R Flip-Flop' ||
+      name === 'Register' || name === 'Counter' || name === 'Shift Register' ||
+      name === 'Random Generator' || name === 'RAM' || name === 'ROM' ||
+      name === 'Dual Port RAM') {
+      return name;
+    }
+    return '';
+  }
+
+  private static ioName(name: string): string {
+    if (name === 'Button' || name === 'Joystick' || name === 'Keyboard' ||
+      name === 'LED' || name === 'LED Bar' || name === 'RGB LED' ||
+      name === '7-Segment Display' || name === 'Hex Digit Display' ||
+      name === 'Switch' || name === 'Buzzer' || name === 'Slider' ||
+      name === 'Two-Way Switch' || name === '2-Pin LED') {
+      return name;
+    }
+    if (name === 'Dip switch' || name === 'DipSwitch') {
+      return 'Dip switch';
+    }
+    if (name === 'Led') {
+      return 'LED';
+    }
+    if (name === 'LedBar') {
+      return 'LED Bar';
+    }
+    if (name === 'RGBLED') {
+      return 'RGB LED';
+    }
+    if (name === 'SevenSegment') {
+      return '7-Segment Display';
+    }
+    if (name === 'HexDigit') {
+      return 'Hex Digit Display';
+    }
+    if (name === 'TwoWaySwitch') {
+      return 'Two-Way Switch';
+    }
+    if (name === 'TWOPINLED' || name === 'TwoPinLed') {
+      return '2-Pin LED';
+    }
+    return '';
+  }
+
+  /**
+   * Attributes read by MemoryComponents plus upstream display/configuration
+   * attributes that are stored in .circ files but do not change the simulation
+   * model. Names are lowercase; matching is case-insensitive.
+   */
+  private static memoryAttributeNames(name: string): string[] {
+    if (name === 'D Flip-Flop' || name === 'T Flip-Flop' ||
+      name === 'J-K Flip-Flop' || name === 'S-R Flip-Flop') {
+      return ['trigger', 'label', 'labelfont', 'appearance',
+        'startunknown', 'memstartunknown'];
+    }
+    if (name === 'Register') {
+      return ['width', 'trigger', 'label', 'labelloc', 'labelfont',
+        'showintab', 'appearance', 'startunknown', 'memstartunknown'];
+    }
+    if (name === 'Counter') {
+      return ['width', 'max', 'ongoal', 'trigger', 'label', 'labelloc',
+        'labelfont', 'showintab', 'appearance', 'startunknown',
+        'memstartunknown'];
+    }
+    if (name === 'Shift Register') {
+      return ['width', 'length', 'parallel', 'trigger', 'label', 'labelfont',
+        'appearance', 'startunknown', 'memstartunknown'];
+    }
+    if (name === 'Random Generator') {
+      return ['width', 'seed', 'trigger', 'label', 'labelfont', 'appearance',
+        'startunknown', 'memstartunknown'];
+    }
+    if (name === 'RAM' || name === 'Dual Port RAM') {
+      return ['addrwidth', 'datawidth', 'enables', 'type', 'clearpin',
+        'trigger', 'asyncread', 'readbehav', 'line', 'misaligned', 'databus',
+        'byteenables', 'contents', 'label', 'labelfont', 'labelvisible',
+        'appearance'];
+    }
+    if (name === 'ROM') {
+      return ['addrwidth', 'datawidth', 'line', 'misaligned', 'contents',
+        'label', 'labelfont', 'labelvisible', 'appearance'];
+    }
+    return [];
+  }
+
+  /**
+   * Attributes read by IoComponents plus upstream display/configuration
+   * attributes that are stored in .circ files but do not change the simulation
+   * model. Names are lowercase; matching is case-insensitive.
+   */
+  private static ioAttributeNames(name: string): string[] {
+    if (name === 'Button') {
+      return ['facing', 'color', 'press', 'label', 'labelloc', 'labelfont',
+        'labelcolor', 'labelvisible', 'mapinfo'];
+    }
+    if (name === 'Dip switch') {
+      return ['facing', 'label', 'labelloc', 'labelfont', 'labelcolor',
+        'labelvisible', 'number', 'resetbehavior', 'positions', 'mapinfo'];
+    }
+    if (name === 'Joystick') {
+      return ['facing', 'width', 'bits', 'color', 'bg'];
+    }
+    if (name === 'Keyboard') {
+      return ['buflen', 'trigger', 'edgetrigger'];
+    }
+    if (name === 'LED') {
+      return ['facing', 'color', 'offcolor', 'active', 'label', 'labelloc',
+        'labelfont', 'labelcolor', 'labelvisible', 'mapinfo'];
+    }
+    if (name === 'LED Bar') {
+      return ['inputtype', 'facing', 'height', 'matrixcols', 'matrixrows',
+        'selloc', 'color', 'offcolor', 'persist', 'dotshape', 'label',
+        'labelloc', 'labelfont', 'labelcolor', 'labelvisible', 'mapinfo'];
+    }
+    if (name === 'RGB LED') {
+      return ['facing', 'active', 'label', 'labelloc', 'labelfont',
+        'labelcolor', 'labelvisible', 'mapinfo'];
+    }
+    if (name === '7-Segment Display') {
+      return ['color', 'offcolor', 'bg', 'active', 'decimalpoint', 'inputmode',
+        'busside', 'label', 'labelloc', 'labelfont', 'labelvisible',
+        'mapinfo'];
+    }
+    if (name === 'Hex Digit Display') {
+      return ['color', 'offcolor', 'bg', 'decimalpoint', 'label', 'labelloc',
+        'labelfont', 'labelvisible', 'mapinfo'];
+    }
+    if (name === 'Switch') {
+      return ['facing', 'width', 'color', 'label', 'labelloc', 'labelfont'];
+    }
+    if (name === 'Buzzer') {
+      return ['facing', 'selloc', 'freq_measure', 'vol_width', 'label',
+        'labelfont', 'waveform', 'channel', 'smooth_level', 'smooth_width'];
+    }
+    if (name === 'Slider') {
+      return ['facing', 'width', 'radix', 'color', 'label', 'labelfont',
+        'labelvisible', 'direction'];
+    }
+    if (name === 'Two-Way Switch') {
+      return ['mode', 'facing', 'width', 'color', 'label', 'labelloc',
+        'labelfont'];
+    }
+    if (name === '2-Pin LED') {
+      return ['facing', 'color', 'offcolor', 'bipolar', 'reversecolor',
+        'label', 'labelloc', 'labelfont', 'labelcolor', 'labelvisible'];
+    }
+    return [];
+  }
+
+  private static checkKnownAttributes(component: CircComponent, allowed: string[],
+    ctx: string): void {
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i];
+      const lower: string = key.toLowerCase();
+      let known: boolean = false;
+      for (let j: number = 0; j < allowed.length; j++) {
+        if (allowed[j] === lower) {
+          known = true;
+          break;
+        }
+      }
+      if (!known) {
+        throw new Error(ctx + ': unknown attribute "' + key + '"');
+      }
+    }
+  }
+
+  private static mapSplitter(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const id: string = 'c' + index;
+    const incoming: number = CircuitSimulationMapper.readIncoming(component, ctx);
+    const fanoutRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'fanout');
+    let fanout: number = 2;
+    if (fanoutRaw !== undefined) {
+      fanout = CircuitSimulationMapper.parseInt(fanoutRaw, ctx + ' fanout');
+      if (fanout < 1 || fanout > 64) {
+        throw new Error(ctx + ': Splitter fanout must be in 1..64');
+      }
+    }
+    const appearRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'appear');
+    let appear: string = 'left';
+    if (appearRaw !== undefined) {
+      appear = appearRaw.trim().toLowerCase();
+      if (appear !== 'left' && appear !== 'right' && appear !== 'center' &&
+        appear !== 'legacy') {
+        throw new Error(ctx + ': invalid Splitter appear "' + appearRaw + '"');
+      }
+    }
+    let spacing: number = 1;
+    const spacingRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'spacing');
+    if (spacingRaw !== undefined) {
+      spacing = CircuitSimulationMapper.parseInt(spacingRaw, ctx + ' spacing');
+      if (spacing < 1 || spacing > 9) {
+        throw new Error(ctx + ': Splitter spacing must be in 1..9');
+      }
+    }
+    const facing: string = CircuitSimulationMapper.readFacing(component, 'east', ctx);
+
+    const baseAllowed: string[] = ['facing', 'fanout', 'incoming', 'appear', 'spacing'];
+    const bitEnd: number[] = defaultSplitterBitEnd(fanout, incoming);
+    const keys: string[] = Object.keys(component.attributes);
+    for (let k: number = 0; k < keys.length; k++) {
+      const key: string = keys[k];
+      if (baseAllowed.indexOf(key) >= 0) {
+        continue;
+      }
+      const match: RegExpExecArray | null = /^bit(\d+)$/.exec(key);
+      if (match === null) {
+        throw new Error(ctx + ': unknown attribute "' + key + '"');
+      }
+      const bitIndex: number = Number(match[1]);
+      if (!Number.isSafeInteger(bitIndex) || bitIndex < 0 || bitIndex >= incoming) {
+        throw new Error(ctx + ': invalid Splitter bit attribute "' + key + '"');
+      }
+      const raw: string | undefined = component.attributes[key];
+      if (raw === undefined) {
+        continue;
+      }
+      const text: string = raw.trim();
+      if (text.toLowerCase() === 'none') {
+        bitEnd[bitIndex] = 0;
+      } else {
+        const value: number = CircuitSimulationMapper.parseInt(text, ctx + ' ' + key);
+        if (value < 0 || value >= fanout) {
+          throw new Error(ctx + ': invalid Splitter bit end "' + raw + '"');
+        }
+        bitEnd[bitIndex] = value + 1;
+      }
+    }
+
+    const spec: SplitterSpec = createSplitter(id, incoming, fanout, bitEnd,
+      appear, facing, spacing);
+    const ports: PortDef[] = new Array<PortDef>(fanout + 1);
+    for (let end: number = 0; end <= fanout; end++) {
+      const width: number = spec.endWidths[end];
+      const nodeIndex: number = spec.inputIndexByEnd[end];
+      if (width > 0 && nodeIndex >= 0) {
+        ports[end] = {
+          upstreamIndex: end,
+          isOutput: false,
+          nodeIndex: nodeIndex,
+          inoutNodeIndex: nodeIndex,
+          width: width,
+          dx: spec.endX[end],
+          dy: spec.endY[end]
+        };
+      } else {
+        ports[end] = {
+          upstreamIndex: end,
+          isOutput: false,
+          nodeIndex: -1,
+          width: 0,
+          dx: spec.endX[end],
+          dy: spec.endY[end],
+          noEndpoint: true
+        };
+      }
+    }
+    return { node: spec.node, ports: ports, label: '', pin: null, probe: null,
+      splitter: spec.evaluator, splitterSpec: spec };
+  }
+
+  private static readIncoming(component: CircComponent, ctx: string): number {
+    const raw: string | undefined = CircuitSimulationMapper.readAttr(component, 'incoming');
+    if (raw === undefined) {
+      return 2;
+    }
+    let text: string = raw.trim();
+    if (text.startsWith('/')) {
+      text = text.substring(1);
+    }
+    const width: number = CircuitSimulationMapper.parseInt(text, ctx + ' incoming');
+    if (width < 1 || width > MAX_WIDTH) {
+      throw new Error(ctx + ': Splitter incoming width must be in 1..' + MAX_WIDTH);
+    }
+    return width;
+  }
+
+  private static mapTunnel(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const id: string = 'c' + index;
+    CircuitSimulationMapper.checkAllowedAttributes(component,
+      ['facing', 'width', 'label', 'labelFont'], 0, ctx);
+    const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    CircuitSimulationMapper.readFacing(component, 'west', ctx);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const node: ComponentNode = createEmptyNode(id);
+    const ports: PortDef[] = new Array<PortDef>(1);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: false,
+      nodeIndex: -1,
+      width: width,
+      dx: 0,
+      dy: 0,
+      noEndpoint: true
+    };
+    return { node: node, ports: ports, label: label, pin: null, probe: null,
+      tunnelLabel: label.trim() };
+  }
+
+  private static mapPullResistor(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const id: string = 'c' + index;
+    CircuitSimulationMapper.checkAllowedAttributes(component,
+      ['pull', 'facing'], 0, ctx);
+    CircuitSimulationMapper.readFacing(component, 'south', ctx);
+    const raw: string | undefined = CircuitSimulationMapper.readAttr(component, 'pull');
+    let kind: PullKind = PullKind.ZERO;
+    if (raw !== undefined) {
+      const value: string = raw.trim();
+      if (value === '0') {
+        kind = PullKind.ZERO;
+      } else if (value === '1') {
+        kind = PullKind.ONE;
+      } else if (value.toLowerCase() === 'x') {
+        kind = PullKind.ERROR;
+      } else {
+        throw new Error(ctx + ': invalid Pull Resistor pull value "' + raw + '"');
+      }
+    }
+    const node: ComponentNode = createEmptyNode(id);
+    const ports: PortDef[] = new Array<PortDef>(1);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: false,
+      nodeIndex: -1,
+      width: 0,
+      dx: 0,
+      dy: 0,
+      noEndpoint: true,
+      flexibleWidth: true
+    };
+    return { node: node, ports: ports, label: '', pin: null, probe: null,
+      pullKind: kind };
+  }
+
+  private static mapBitExtender(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const id: string = 'c' + index;
+    CircuitSimulationMapper.checkAllowedAttributes(component,
+      ['in_width', 'out_width', 'type', 'facing'], 0, ctx);
+    const inWidth: number = CircuitSimulationMapper.readExtenderWidth(
+      component, 'in_width', 8, ctx);
+    const outWidth: number = CircuitSimulationMapper.readExtenderWidth(
+      component, 'out_width', 16, ctx);
+    const typeRaw: string | undefined = CircuitSimulationMapper.readAttr(component, 'type');
+    let type: string = 'sign';
+    if (typeRaw !== undefined) {
+      type = typeRaw.trim().toLowerCase();
+      if (type !== 'zero' && type !== 'one' && type !== 'sign' && type !== 'input') {
+        throw new Error(ctx + ': invalid Bit Extender type "' + typeRaw + '"');
+      }
+    }
+    CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const node: ComponentNode = createBitExtender(id, inWidth, outWidth, type);
+    const portCount: number = type === 'input' ? 3 : 2;
+    const ports: PortDef[] = new Array<PortDef>(portCount);
+    ports[0] = {
+      upstreamIndex: 0,
+      isOutput: true,
+      nodeIndex: 0,
+      width: outWidth,
+      dx: 0,
+      dy: 0
+    };
+    ports[1] = {
+      upstreamIndex: 1,
+      isOutput: false,
+      nodeIndex: 0,
+      width: inWidth,
+      dx: -40,
+      dy: 0
+    };
+    if (type === 'input') {
+      ports[2] = {
+        upstreamIndex: 2,
+        isOutput: false,
+        nodeIndex: 1,
+        width: 1,
+        dx: -20,
+        dy: -20
+      };
+    }
+    return { node: node, ports: ports, label: '', pin: null, probe: null };
+  }
+
+  private static readExtenderWidth(component: CircComponent, name: string,
+    defaultValue: number, ctx: string): number {
+    const raw: string | undefined = CircuitSimulationMapper.readAttr(component, name);
+    if (raw === undefined) {
+      return defaultValue;
+    }
+    let text: string = raw.trim();
+    if (text.startsWith('/')) {
+      text = text.substring(1);
+    }
+    const width: number = CircuitSimulationMapper.parseInt(text, ctx + ' ' + name);
+    if (width < 1 || width > MAX_WIDTH) {
+      throw new Error(ctx + ': Bit Extender ' + name +
+        ' must be in 1..' + MAX_WIDTH);
+    }
+    return width;
   }
 
   private static readGateInputs(component: CircComponent, ctx: string): number {

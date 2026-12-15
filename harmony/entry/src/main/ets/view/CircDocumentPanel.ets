@@ -43,6 +43,7 @@ export struct CircDocumentPanel {
   @State circuitChooser: boolean = false;
 
   onBack: () => void = () => {};
+  initialProject: CircProject | null = null;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -75,7 +76,11 @@ export struct CircDocumentPanel {
   private pinchAnchorY: number = 0;
 
   aboutToAppear(): void {
-    this.loadExample();
+    if (this.initialProject !== null) {
+      this.setProject(this.initialProject);
+    } else {
+      this.loadExample();
+    }
   }
 
   /** Loads the bundled rawfile example, parses it, maps it and simulates. */
@@ -248,7 +253,14 @@ export struct CircDocumentPanel {
     if (pin === null || pin.output) {
       return false;
     }
-    pin.toggle(0);
+    const state: boolean[] = pin.getState();
+    for (let bit: number = 0; bit < state.length; bit++) {
+      state[bit] = !state[bit];
+      if (state[bit]) {
+        break;
+      }
+    }
+    pin.setState(state);
     this.runSimulation();
     this.status = '已切换输入 ' + pin.label + ' = ' + (pin.bit(0) ? '1' : '0');
     this.redraw();

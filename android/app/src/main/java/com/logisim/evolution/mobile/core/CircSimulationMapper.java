@@ -1,8 +1,10 @@
 package com.logisim.evolution.mobile.core;
 
 import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -39,7 +41,11 @@ import java.util.TreeSet;
  * {@code sel}, optional {@code en}, {@code out0..outN-1}; decoder uses {@code sel}, optional
  * {@code en}, {@code out0..outN-1}; a pin uses {@code out} (input pin) or {@code in} (output pin);
  * a probe uses {@code in}. Arithmetic components use {@code in0}, {@code in1}, {@code cin} or
- * {@code bin}, {@code out}, and {@code cout} or {@code bout}.
+ * {@code bin}, {@code out}, and {@code cout} or {@code bout}. A splitter exposes the combined end
+ * as {@code combined} and its fanout ends as {@code end1..endN} (all bidirectional on separate
+ * nets); a tunnel uses the passive {@code inout} port and merges by trimmed non-empty label; a
+ * pull resistor uses {@code inout}; a bit extender uses {@code in}, {@code out}, and {@code ext}
+ * for the {@code input} extension type.
  *
  * <p>Entry points:
  *
@@ -60,13 +66,11 @@ import java.util.TreeSet;
  * MappingResult#setPin(String, Value)} or {@link MappingResult#setPinBit(String, int, boolean)}.
  *
  * <p>Supported components: Wiring {@code Pin}, {@code Probe}, {@code Power}, {@code Ground},
- * {@code Constant}; Gates {@code NOT Gate}, {@code Buffer}, {@code AND Gate}, {@code OR Gate},
- * {@code XOR Gate}, {@code XNOR Gate}, {@code NAND Gate}, {@code NOR Gate}, {@code Odd Parity},
- * {@code Even Parity}, {@code PLA}, {@code Controlled Buffer}, {@code Controlled Inverter};
- * Plexers {@code
- * Multiplexer}, {@code Demultiplexer}, {@code Decoder}; Arithmetic {@code Adder}, {@code
- * Subtractor}. Any other component, unsupported attribute or unsupported variant throws {@link
- * MappingException} instead of being ignored.
+ * {@code Constant}, {@code Splitter}, {@code Tunnel}, {@code Pull Resistor}, {@code Bit Extender};
+ * all 13 Gates components; all five Plexers components; all 13 Arithmetic components; all 11 Memory
+ * components; the basic digital I/O components implemented by {@link IoComponents}. Any other
+ * component, unsupported attribute or unsupported variant throws {@link MappingException} instead
+ * of being ignored.
  */
 public final class CircSimulationMapper {
 
@@ -109,7 +113,16 @@ public final class CircSimulationMapper {
         DEMUX,
         DECODER,
         ADDER,
-        SUBTRACTOR
+        SUBTRACTOR,
+        SPLITTER,
+        TUNNEL,
+        PULL_RESISTOR,
+        BIT_EXTENDER,
+        PRIORITY_ENCODER,
+        BIT_SELECTOR,
+        ARITHMETIC,
+        MEMORY,
+        IO
     }
 
     /** Static metadata about a mapped component. */
@@ -134,13 +147,19 @@ public final class CircSimulationMapper {
         private final Map<String, ComponentNode> componentsById;
         private final Map<String, ComponentInfo> infosById;
         private final Map<String, PortPlacement> portsByKey;
+        private final Map<String, String> portAliases;
         private final List<PortPlacement> ports;
         private final Map<String, PinState> inputPins;
         private final Map<String, Integer> readableHeights;
+        private final Map<String, MemoryComponents.Definition> memoryDefinitions;
+        private final Map<String, IoComponents.Definition> ioDefinitions;
 
         private MappingResult(List<Net> nets, List<ComponentNode> components,
                 Map<String, ComponentInfo> infosById, List<PortPlacement> ports,
-                Map<String, PinState> inputPins, Map<String, Integer> readableHeights) {
+                Map<String, String> portAliases, Map<String, PinState> inputPins,
+                Map<String, Integer> readableHeights,
+                Map<String, MemoryComponents.Definition> memoryDefinitions,
+                Map<String, IoComponents.Definition> ioDefinitions) {
             this.nets = List.copyOf(nets);
             this.components = List.copyOf(components);
             final var netMap = new LinkedHashMap<Integer, Net>();
@@ -160,8 +179,13 @@ public final class CircSimulationMapper {
                 portMap.put(portKey(port.componentId(), port.portName()), port);
             }
             this.portsByKey = Collections.unmodifiableMap(portMap);
+            this.portAliases = Collections.unmodifiableMap(new LinkedHashMap<>(portAliases));
             this.inputPins = inputPins;
             this.readableHeights = readableHeights;
+            this.memoryDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(memoryDefinitions));
+            this.ioDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(ioDefinitions));
         }
 
         /** All nets, ordered deterministically by their smallest point. */
@@ -211,7 +235,17 @@ public final class CircSimulationMapper {
             if (componentId == null || portName == null) {
                 return null;
             }
-            return portsByKey.get(portKey(componentId, portName));
+            return lookupPort(componentId, portName);
+        }
+
+        private PortPlacement lookupPort(String componentId, String portName) {
+            final var key = portKey(componentId, portName);
+            var placement = portsByKey.get(key);
+            if (placement != null) {
+                return placement;
+            }
+            final var primary = portAliases.get(key);
+            return primary == null ? null : portsByKey.get(primary);
         }
 
         /**
@@ -269,6 +303,86 @@ public final class CircSimulationMapper {
             return result;
         }
 
+        /** Ids of Memory library components, in circuit order. */
+        public List<String> memoryIds() {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == Kind.MEMORY) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
+        /** Ids of I/O library components, in circuit order. */
+        public List<String> ioIds() {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == Kind.IO) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
+        /**
+         * Returns the Memory component definition for the given id (including its contents
+         * access for RAM/ROM/Dual Port RAM), or {@code null} when the id is not a mapped Memory
+         * component.
+         */
+        public MemoryComponents.Definition memoryDefinition(String componentId) {
+            return componentId == null ? null : memoryDefinitions.get(componentId);
+        }
+
+        /**
+         * Returns the I/O component definition for the given id (whose {@code state()} exposes
+         * the mutable I/O state object), or {@code null} when the id is not a mapped I/O
+         * component.
+         */
+        public IoComponents.Definition ioDefinition(String componentId) {
+            return componentId == null ? null : ioDefinitions.get(componentId);
+        }
+
+        /**
+         * Returns the retained state object for a mapped stateful component, by component id.
+         *
+         * <p>For I/O components this is the component-specific state object obtained from
+         * {@link IoComponents.Definition#state()} (for example {@code ButtonState}). For Memory
+         * components this is the {@link MemoryComponents.Definition} itself, which exposes direct
+         * contents access for RAM/ROM/Dual Port RAM. Returns {@code null} for other components or
+         * unknown ids.
+         */
+        public Object componentState(String componentId) {
+            if (componentId == null) {
+                return null;
+            }
+            final var io = ioDefinitions.get(componentId);
+            if (io != null) {
+                return io.state();
+            }
+            return memoryDefinitions.get(componentId);
+        }
+
+        /** Alias of {@link #componentState(String)}. */
+        public Object state(String componentId) {
+            return componentState(componentId);
+        }
+
+        /**
+         * Returns the retained state object for the component if it is an instance of
+         * {@code type}, otherwise {@code null}.
+         */
+        public <T> T componentState(String componentId, Class<T> type) {
+            Objects.requireNonNull(type, "type must not be null");
+            final var state = componentState(componentId);
+            return type.isInstance(state) ? type.cast(state) : null;
+        }
+
+        /** Alias of {@link #componentState(String, Class)}. */
+        public <T> T state(String componentId, Class<T> type) {
+            return componentState(componentId, type);
+        }
+
         /**
          * Finds the first component with the given non-empty label (pins, probes or labeled
          * components), or {@code null} when none matches.
@@ -277,12 +391,18 @@ public final class CircSimulationMapper {
             if (label == null) {
                 return null;
             }
+            String tunnelMatch = null;
             for (final var info : infosById.values()) {
                 if (label.equals(info.label())) {
-                    return info.id();
+                    if (info.kind() != Kind.TUNNEL) {
+                        return info.id();
+                    }
+                    if (tunnelMatch == null) {
+                        tunnelMatch = info.id();
+                    }
                 }
             }
-            return null;
+            return tunnelMatch;
         }
 
         /** Sets all bits of an input pin from the low {@code width} bits of {@code value}. */
@@ -357,7 +477,7 @@ public final class CircSimulationMapper {
                 throw new IllegalArgumentException(
                         "unknown port: " + componentId + ":" + portName);
             }
-            final var port = portsByKey.get(portKey(componentId, portName));
+            final var port = lookupPort(componentId, portName);
             if (port == null) {
                 throw new IllegalArgumentException(
                         "unknown port: " + componentId + ":" + portName);
@@ -405,8 +525,9 @@ public final class CircSimulationMapper {
 
     /**
      * Maps a circuit whose components use canonical library names ({@code Wiring}, {@code Gates},
-     * {@code Plexers}, {@code Arithmetic}, with or without a leading {@code #}). Numeric library
-     * ids need the project table and are rejected here.
+     * {@code Plexers}, {@code Arithmetic}, {@code Memory}, {@code I/O}, {@code
+     * Input/Output-Extra}, with or without a leading {@code #}). Numeric library ids need the
+     * project table and are rejected here.
      */
     public static MappingResult map(CircProject.Circuit circuit) {
         Objects.requireNonNull(circuit, "circuit must not be null");
@@ -443,6 +564,9 @@ public final class CircSimulationMapper {
             case "gates" -> "Gates";
             case "plexers" -> "Plexers";
             case "arithmetic" -> "Arithmetic";
+            case "memory" -> "Memory";
+            case "i/o" -> "I/O";
+            case "input/output-extra" -> "Input/Output-Extra";
             default -> null;
         };
     }
@@ -482,11 +606,24 @@ public final class CircSimulationMapper {
         final boolean input;
         final int x;
         final int y;
-        final int fixedWidth; // 0 means unconstrained (probe)
+        final int fixedWidth; // 0 means unconstrained (probe/pull tunnel-like port)
         final int portId; // index in inputs() or outputs()
+        final int outputPortId; // index in outputs() (differs from portId for INOUT ports)
+        final boolean bidirectional;
+        final boolean passive;
+        final boolean pull;
+        final String tunnelLabel;
 
         RawPort(String componentId, String portName, boolean input, int x, int y,
-                int fixedWidth, int portId) {
+                int fixedWidth, int portId, boolean bidirectional, boolean passive,
+                boolean pull, String tunnelLabel) {
+            this(componentId, portName, input, x, y, fixedWidth, portId, portId,
+                    bidirectional, passive, pull, tunnelLabel);
+        }
+
+        RawPort(String componentId, String portName, boolean input, int x, int y,
+                int fixedWidth, int portId, int outputPortId, boolean bidirectional,
+                boolean passive, boolean pull, String tunnelLabel) {
             this.componentId = componentId;
             this.portName = portName;
             this.input = input;
@@ -494,6 +631,45 @@ public final class CircSimulationMapper {
             this.y = y;
             this.fixedWidth = fixedWidth;
             this.portId = portId;
+            this.outputPortId = outputPortId;
+            this.bidirectional = bidirectional;
+            this.passive = passive;
+            this.pull = pull;
+            this.tunnelLabel = tunnelLabel;
+        }
+    }
+
+    private static final class SplitterInfo {
+        final int incomingWidth;
+        final int fanout;
+        final int[] bitEnd;
+        final int[] bitThread;
+        final int[] bitDirections; // 0 none, 1 combined->branch, 2 branch->combined
+        final boolean[] endNeedsInput;
+        final boolean[] endNeedsOutput;
+
+        SplitterInfo(int incomingWidth, int fanout, int[] bitEnd, int[] bitThread) {
+            this.incomingWidth = incomingWidth;
+            this.fanout = fanout;
+            this.bitEnd = bitEnd;
+            this.bitThread = bitThread;
+            this.bitDirections = new int[incomingWidth];
+            this.endNeedsInput = new boolean[fanout + 1];
+            this.endNeedsOutput = new boolean[fanout + 1];
+        }
+    }
+
+    private static final class SplitterBitEdge {
+        final SplitterInfo info;
+        final int bitIndex;
+        final long combinedNode;
+        final long branchNode;
+
+        SplitterBitEdge(SplitterInfo info, int bitIndex, long combinedNode, long branchNode) {
+            this.info = info;
+            this.bitIndex = bitIndex;
+            this.combinedNode = combinedNode;
+            this.branchNode = branchNode;
         }
     }
 
@@ -529,17 +705,26 @@ public final class CircSimulationMapper {
         final CircProject.Circuit circuit;
         final Map<String, String> libraries;
         final boolean legacyPlexerEnable;
+        final boolean legacySplitterAppearance;
         final List<ComponentNode> components = new ArrayList<>();
         final Map<String, ComponentInfo> infos = new LinkedHashMap<>();
         final List<RawPort> ports = new ArrayList<>();
         final Map<String, PinState> inputPins = new LinkedHashMap<>();
         final Map<String, Integer> readableHeights = new LinkedHashMap<>();
+        final Map<String, WiringComponents.PullState> pullStates = new LinkedHashMap<>();
+        final Map<String, SplitterInfo> splitters = new LinkedHashMap<>();
+        final Map<String, String> portAliases = new LinkedHashMap<>();
+        final Map<String, MemoryComponents.Definition> memoryDefinitions =
+                new LinkedHashMap<>();
+        final Map<String, IoComponents.Definition> ioDefinitions = new LinkedHashMap<>();
 
         BuildContext(CircProject.Circuit circuit, Map<String, String> libraries,
                 String projectSource) {
             this.circuit = circuit;
             this.libraries = libraries;
             this.legacyPlexerEnable = versionAtMost(projectSource, 3, 6, 1);
+            this.legacySplitterAppearance = projectSource != null && !projectSource.isBlank()
+                    && versionAtMost(projectSource, 2, 6, 3);
         }
     }
 
@@ -566,6 +751,10 @@ public final class CircSimulationMapper {
                     case "Power" -> mapPower(context, id, component);
                     case "Ground" -> mapGround(context, id, component);
                     case "Constant" -> mapConstant(context, id, component);
+                    case "Splitter" -> mapSplitter(context, id, component);
+                    case "Tunnel" -> mapTunnel(context, id, component);
+                    case "Pull Resistor" -> mapPullResistor(context, id, component);
+                    case "Bit Extender" -> mapBitExtender(context, id, component);
                     default -> throw unsupported(context, component, lib);
                 }
             }
@@ -592,6 +781,8 @@ public final class CircSimulationMapper {
                     case "Multiplexer" -> mapMux(context, id, component);
                     case "Demultiplexer" -> mapDemux(context, id, component);
                     case "Decoder" -> mapDecoder(context, id, component);
+                    case "Priority Encoder", "BitSelector", "Bit Selector" ->
+                            mapExtendedPlexer(context, id, component);
                     default -> throw unsupported(context, component, lib);
                 }
             }
@@ -599,9 +790,15 @@ public final class CircSimulationMapper {
                 switch (name) {
                     case "Adder" -> mapArithmetic(context, id, component, true);
                     case "Subtractor" -> mapArithmetic(context, id, component, false);
+                    case "Multiplier", "Divider", "Negator", "Exponentiator", "Square Root",
+                            "Absolute", "Comparator", "Minimum and Maximum", "Shifter",
+                            "Bit Adder", "Bit Finder" ->
+                            mapRemainingArithmetic(context, id, component);
                     default -> throw unsupported(context, component, lib);
                 }
             }
+            case "Memory" -> mapMemory(context, id, component);
+            case "I/O", "Input/Output-Extra" -> mapIo(context, id, lib, component);
             default -> throw unsupported(context, component, lib);
         }
     }
@@ -788,6 +985,274 @@ public final class CircSimulationMapper {
         addComponent(context, node, new ComponentInfo(id, Kind.CONSTANT, "", "Wiring", "Constant",
                 component.x(), component.y()));
         addPort(context, id, "out", false, component.x(), component.y(), width, 0);
+    }
+
+    private static void mapSplitter(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            if (key.matches("bit\\d+")) {
+                continue;
+            }
+            switch (key) {
+                case "facing", "fanout", "incoming", "appear", "spacing" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        final var facing = parseFacing(attrs.get("facing"), "east", component, context);
+        final var fanout = parseInt(attrs.get("fanout"), 2, 1, 64, "fanout", component, context);
+        final var incoming = parseInt(attrs.get("incoming"), 2, 1, Value.MAX_WIDTH,
+                "incoming", component, context);
+        final var spacing = parseInt(attrs.get("spacing"), 1, 1, 9, "spacing",
+                component, context);
+        final var appearRaw = attrs.getOrDefault("appear",
+                context.legacySplitterAppearance ? "legacy" : "left")
+                .trim().toLowerCase(Locale.ROOT);
+        final int justify;
+        switch (appearRaw) {
+            case "left" -> justify = -1;
+            case "right" -> justify = 1;
+            case "center", "legacy" -> justify = 0;
+            default -> throw new MappingException("Invalid splitter appear value '"
+                    + attrs.get("appear") + "' on 'Splitter' at " + component.location()
+                    + " in circuit '" + context.circuit.name() + "'");
+        }
+
+        final var bitEnd = computeSplitterDistribution(fanout, incoming, 1);
+        for (final var entry : attrs.entrySet()) {
+            final var key = entry.getKey();
+            if (!key.matches("bit\\d+")) {
+                continue;
+            }
+            final int index;
+            try {
+                index = Integer.parseInt(key.substring(3));
+            } catch (NumberFormatException exception) {
+                throw new MappingException("Invalid splitter bit attribute '" + key
+                        + "' on 'Splitter' at " + component.location()
+                        + " in circuit '" + context.circuit.name() + "'", exception);
+            }
+            if (index < 0 || index >= incoming) {
+                throw new MappingException("Splitter attribute '" + key
+                        + "' is out of range for incoming width " + incoming
+                        + " at " + component.location() + " in circuit '"
+                        + context.circuit.name() + "'");
+            }
+            final var raw = entry.getValue().trim();
+            if (raw.toLowerCase(Locale.ROOT).equals("none")) {
+                bitEnd[index] = 0;
+            } else {
+                final int parsed;
+                try {
+                    parsed = Integer.parseInt(raw);
+                } catch (NumberFormatException exception) {
+                    throw new MappingException("Invalid splitter bit mapping '" + raw
+                            + "' for '" + key + "' on 'Splitter' at " + component.location()
+                            + " in circuit '" + context.circuit.name() + "'", exception);
+                }
+                if (parsed < 0 || parsed >= fanout) {
+                    throw new MappingException("Splitter bit mapping '" + raw + "' for '" + key
+                            + "' is out of range for fanout " + fanout + " at "
+                            + component.location() + " in circuit '"
+                            + context.circuit.name() + "'");
+                }
+                bitEnd[index] = parsed + 1;
+            }
+        }
+
+        final var endWidths = WiringComponents.splitterEndWidths(incoming, fanout, bitEnd);
+        final int gap = spacing * 10;
+        final int width = 20;
+        final int dxEnd0;
+        final int dyEnd0;
+        final int ddxEnd;
+        final int ddyEnd;
+        if (facing == Facing.NORTH || facing == Facing.SOUTH) {
+            final int m = facing == Facing.NORTH ? 1 : -1;
+            dxEnd0 = justify == 0
+                    ? gap * ((fanout + 1) / 2 - 1)
+                    : m * justify < 0 ? -10 : (10 + gap * (fanout - 1));
+            dyEnd0 = -m * width;
+            ddxEnd = -gap;
+            ddyEnd = 0;
+        } else {
+            final int m = facing == Facing.WEST ? -1 : 1;
+            dxEnd0 = m * width;
+            dyEnd0 = justify == 0
+                    ? -gap * (fanout / 2)
+                    : m * justify > 0 ? 10 : -(10 + gap * (fanout - 1));
+            ddxEnd = 0;
+            ddyEnd = gap;
+        }
+
+        final var bitThread = new int[incoming];
+        final var endCounters = new int[fanout + 1];
+        for (var i = 0; i < incoming; i++) {
+            final var end = bitEnd[i];
+            if (end > 0) {
+                bitThread[i] = endCounters[end]++;
+            } else {
+                bitThread[i] = -1;
+            }
+        }
+        final var info = new SplitterInfo(incoming, fanout, bitEnd, bitThread);
+        context.splitters.put(id, info);
+        final var node = WiringComponents.splitter(id, incoming, fanout, bitEnd,
+                info.bitDirections);
+        addComponent(context, node, new ComponentInfo(id, Kind.SPLITTER, "", "Wiring",
+                "Splitter", component.x(), component.y()));
+        addBidirectionalPort(context, id, "combined",
+                component.x(), component.y(), incoming, 0);
+        addPortAliases(context, id, "combined", "e0", "end0", "in", "in0");
+        for (var end = 1; end <= fanout; end++) {
+            final var portName = "end" + end;
+            addBidirectionalPort(context, id, portName,
+                    component.x() + dxEnd0 + (end - 1) * ddxEnd,
+                    component.y() + dyEnd0 + (end - 1) * ddyEnd,
+                    Math.max(1, endWidths[end]), end);
+            addPortAliases(context, id, portName, "e" + end, "out" + end,
+                    "out" + (end - 1), "in" + end);
+        }
+    }
+
+    private static int[] computeSplitterDistribution(int fanout, int bits, int order) {
+        final var result = new int[bits];
+        if (order >= 0) {
+            if (fanout >= bits) {
+                for (var i = 0; i < bits; i++) {
+                    result[i] = i + 1;
+                }
+            } else {
+                final var threadsPerEnd = bits / fanout;
+                var endsWithExtra = bits % fanout;
+                var curEnd = -1;
+                var leftInEnd = 0;
+                for (var i = 0; i < bits; i++) {
+                    if (leftInEnd == 0) {
+                        ++curEnd;
+                        leftInEnd = threadsPerEnd;
+                        if (endsWithExtra > 0) {
+                            ++leftInEnd;
+                            --endsWithExtra;
+                        }
+                    }
+                    result[i] = 1 + curEnd;
+                    --leftInEnd;
+                }
+            }
+        } else {
+            if (fanout >= bits) {
+                for (var i = 0; i < bits; i++) {
+                    result[i] = fanout - i;
+                }
+            } else {
+                final var threadsPerEnd = bits / fanout;
+                var endsWithExtra = bits % fanout;
+                var curEnd = -1;
+                var leftInEnd = 0;
+                for (var i = bits - 1; i >= 0; i--) {
+                    if (leftInEnd == 0) {
+                        ++curEnd;
+                        leftInEnd = threadsPerEnd;
+                        if (endsWithExtra > 0) {
+                            ++leftInEnd;
+                            --endsWithExtra;
+                        }
+                    }
+                    result[i] = 1 + curEnd;
+                    --leftInEnd;
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void mapTunnel(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            switch (key) {
+                case "facing", "width", "label", "labelfont" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        parseFacing(attrs.get("facing"), "west", component, context);
+        final var width = parseWidth(attrs.get("width"), 1, component, context);
+        final var label = attrs.getOrDefault("label", "");
+        final var trimmedLabel = label.trim();
+        final var node = WiringComponents.tunnel(id);
+        addComponent(context, node, new ComponentInfo(id, Kind.TUNNEL, label, "Wiring",
+                "Tunnel", component.x(), component.y()));
+        addPassivePort(context, id, "inout", component.x(), component.y(), width, 0,
+                trimmedLabel);
+        addPortAliases(context, id, "inout", "in", "out");
+    }
+
+    private static void mapPullResistor(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            switch (key) {
+                case "facing", "pull" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        parseFacing(attrs.get("facing"), "south", component, context);
+        final var pullRaw = attrs.getOrDefault("pull", "0").trim();
+        final Value.Signal pullSignal;
+        switch (pullRaw.toLowerCase(Locale.ROOT)) {
+            case "0" -> pullSignal = Value.Signal.FALSE;
+            case "1" -> pullSignal = Value.Signal.TRUE;
+            case "x" -> pullSignal = Value.Signal.ERROR;
+            default -> throw new MappingException("Invalid pull value '" + attrs.get("pull")
+                    + "' on 'Pull Resistor' at " + component.location()
+                    + " in circuit '" + context.circuit.name() + "'");
+        }
+        final var state = new WiringComponents.PullState(pullSignal);
+        context.pullStates.put(id, state);
+        final var node = WiringComponents.pullResistor(id, state);
+        addComponent(context, node, new ComponentInfo(id, Kind.PULL_RESISTOR, "", "Wiring",
+                "Pull Resistor", component.x(), component.y()));
+        addPullPort(context, id, "inout", component.x(), component.y(), 0);
+        addPortAliases(context, id, "inout", "in", "out", "pull");
+    }
+
+    private static void mapBitExtender(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        for (final var key : attrs.keySet()) {
+            switch (key) {
+                case "facing", "in_width", "out_width", "type" -> {
+                }
+                default -> throw unknownAttribute(context, component, key);
+            }
+        }
+        parseFacing(attrs.get("facing"), "east", component, context);
+        final var inWidth = parseInt(attrs.get("in_width"), 8, 1, Value.MAX_WIDTH,
+                "in_width", component, context);
+        final var outWidth = parseInt(attrs.get("out_width"), 16, 1, Value.MAX_WIDTH,
+                "out_width", component, context);
+        final var typeRaw = attrs.getOrDefault("type", "sign").trim().toLowerCase(Locale.ROOT);
+        final String type;
+        switch (typeRaw) {
+            case "zero", "one", "sign", "input" -> type = typeRaw;
+            default -> throw new MappingException("Invalid bit extender type '"
+                    + attrs.get("type") + "' on 'Bit Extender' at " + component.location()
+                    + " in circuit '" + context.circuit.name() + "'");
+        }
+        final var node = WiringComponents.bitExtender(id, inWidth, outWidth, type);
+        addComponent(context, node, new ComponentInfo(id, Kind.BIT_EXTENDER, "", "Wiring",
+                "Bit Extender", component.x(), component.y()));
+        addPort(context, id, "out", false, component.x(), component.y(), outWidth, 0);
+        addPort(context, id, "in", true, component.x() - 40, component.y(), inWidth, 0);
+        addPortAliases(context, id, "in", "in0");
+        if (type.equals("input")) {
+            addPort(context, id, "ext", true, component.x() - 20, component.y() - 20, 1, 1);
+            addPortAliases(context, id, "ext", "extend", "ext_in");
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1730,6 +2195,293 @@ public final class CircSimulationMapper {
     // ---------------------------------------------------------------------------------------------
     // Arithmetic
 
+    private static void mapExtendedPlexer(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final boolean priority = "Priority Encoder".equals(component.name());
+        final var allowed = priority ? Set.of("facing", "select", "disabled")
+                : Set.of("facing", "select_loc", "width", "group");
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final var facing = parseFacing(attrs.get("facing"), "east", component, context);
+        final PlexerComponents.Definition definition;
+        final String selectLoc;
+        if (priority) {
+            final int select = parseInt(attrs.get("select"), 3, 1, 5,
+                    "select", component, context);
+            final var disabled = attrs.getOrDefault("disabled", "0").trim().toLowerCase(Locale.ROOT);
+            final boolean disabledZero;
+            if (disabled.equals("0")) {
+                disabledZero = true;
+            } else if (disabled.equals("z")) {
+                disabledZero = false;
+            } else {
+                throw new MappingException("Invalid disabled value '" + disabled + "' on '"
+                        + component.name() + "' at " + component.location());
+            }
+            definition = PlexerComponents.create(component.name(), id, 1, select,
+                    true, !disabledZero, disabledZero);
+            selectLoc = "bl";
+        } else {
+            final int width = parseWidth(attrs.get("width"), 8, component, context);
+            final int group = parseInt(attrs.get("group"), 1, 1, Value.MAX_WIDTH,
+                    "group", component, context);
+            definition = PlexerComponents.create(component.name(), id, width, group,
+                    false, false, true);
+            selectLoc = parseSelectLoc(attrs.get("select_loc"), component, context) ? "bl" : "tr";
+        }
+        addComponent(context, definition.node(), new ComponentInfo(id,
+                priority ? Kind.PRIORITY_ENCODER : Kind.BIT_SELECTOR, "", "Plexers",
+                component.name(), component.x(), component.y()));
+        var inputIndex = 0;
+        var outputIndex = 0;
+        for (var i = 0; i < definition.ports().size(); i++) {
+            final var port = definition.ports().get(i);
+            final int portId = port.direction() == PlexerComponents.Direction.INPUT
+                    ? inputIndex++ : outputIndex++;
+            var offset = rotatePlexerOffset(facing, port.dx(), port.dy());
+            if (!priority && "sel".equals(port.name())) {
+                offset = new int[] {facing == Facing.WEST ? 10 : -10,
+                        (facing == Facing.EAST || facing == Facing.NORTH) == (selectLoc.equals("bl"))
+                                ? 10 : -10};
+            }
+            addPort(context, id, port.name(), port.direction() == PlexerComponents.Direction.INPUT,
+                    component.x() + offset[0], component.y() + offset[1], port.width(), portId);
+        }
+    }
+
+    private static int[] rotatePlexerOffset(Facing facing, int dx, int dy) {
+        return switch (facing) {
+            case WEST -> new int[] {-dx, -dy};
+            case NORTH -> new int[] {dy, -dx};
+            case SOUTH -> new int[] {dy, dx};
+            case EAST -> new int[] {dx, dy};
+        };
+    }
+
+    private static void mapRemainingArithmetic(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var allowed = new HashSet<String>(Set.of("width", "label", "labelfont"));
+        switch (component.name()) {
+            case "Multiplier", "Divider", "Exponentiator", "Comparator",
+                    "Minimum and Maximum" -> allowed.add("mode");
+            case "Shifter" -> allowed.add("shift");
+            case "Bit Adder" -> allowed.add("inputs");
+            case "Bit Finder" -> allowed.add("type");
+            default -> {
+            }
+        }
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final int width = parseWidth(attrs.get("width"), 8, component, context);
+        final String mode = optionText(attrs.get("mode"));
+        final Integer inputs = attrs.get("inputs") == null ? null
+                : parseInt(attrs.get("inputs"), 0, 1, 64, "inputs", component, context);
+        final String shift = optionText(attrs.get("shift"));
+        final String type = optionText(attrs.get("type"));
+        final ArithmeticComponents.Definition definition;
+        try {
+            definition = ArithmeticComponents.create(component.name(), id, width, mode, inputs,
+                    shift, type);
+        } catch (IllegalArgumentException exception) {
+            throw new MappingException("Invalid arithmetic configuration on '"
+                    + component.name() + "' at " + component.location() + " in circuit '"
+                    + context.circuit.name() + "': " + exception.getMessage(), exception);
+        }
+        addComponent(context, definition.node(), new ComponentInfo(id, Kind.ARITHMETIC,
+                attrs.getOrDefault("label", ""), "Arithmetic", component.name(),
+                component.x(), component.y()));
+        var inputIndex = 0;
+        var outputIndex = 0;
+        for (var i = 0; i < definition.ports().size(); i++) {
+            final var port = definition.ports().get(i);
+            final int portId = port.input() ? inputIndex++ : outputIndex++;
+            addPort(context, id, port.name(), port.input(),
+                    component.x() + port.dx(), component.y() + port.dy(), port.width(), portId);
+        }
+    }
+
+    private static String optionText(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        final var trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Memory
+
+    private static final Set<String> COMMON_VISUAL_ATTRIBUTES =
+            Set.of("facing", "label", "labelfont", "labelloc", "appearance");
+
+    private static void mapMemory(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var allowed = new HashSet<String>(COMMON_VISUAL_ATTRIBUTES);
+        switch (component.name()) {
+            case "D Flip-Flop", "T Flip-Flop", "J-K Flip-Flop", "S-R Flip-Flop" -> {
+                allowed.addAll(Set.of("trigger", "startupunknown", "memstartunknown"));
+            }
+            case "Register" -> {
+                allowed.addAll(Set.of("width", "trigger", "startupunknown",
+                        "memstartunknown"));
+            }
+            case "Counter" -> {
+                allowed.addAll(Set.of("width", "max", "ongoal", "trigger",
+                        "startupunknown", "memstartunknown"));
+            }
+            case "Shift Register" -> {
+                allowed.addAll(Set.of("width", "length", "parallel", "trigger",
+                        "startupunknown", "memstartunknown"));
+            }
+            case "Random Generator" -> {
+                allowed.addAll(Set.of("width", "seed", "trigger"));
+            }
+            case "RAM", "ROM", "Dual Port RAM" -> {
+                allowed.addAll(Set.of("addrwidth", "datawidth", "trigger", "databus",
+                        "enables", "byteenables", "asyncread", "readbehav", "clearpin",
+                        "misaligned", "line", "contents", "hex", "init",
+                        "startupunknown", "memstartunknown"));
+            }
+            default -> throw unsupported(context, component, "Memory");
+        }
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final MemoryComponents.Definition definition;
+        try {
+            definition = MemoryComponents.create(component.name(), id,
+                    new LinkedHashMap<String, String>(attrs));
+        } catch (IllegalArgumentException exception) {
+            throw new MappingException("Invalid Memory configuration on '" + component.name()
+                    + "' at " + component.location() + " in circuit '" + context.circuit.name()
+                    + "': " + exception.getMessage(), exception);
+        }
+        context.memoryDefinitions.put(id, definition);
+        addComponent(context, definition.node(), new ComponentInfo(id, Kind.MEMORY,
+                attrs.getOrDefault("label", ""), "Memory", component.name(),
+                component.x(), component.y()));
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final int px = component.x() + port.dx();
+            final int py = component.y() + port.dy();
+            if (port.direction() == MemoryComponents.Direction.INOUT) {
+                final int inputIndex = node.inputs().indexOf(port.name());
+                final int outputIndex = node.outputs().indexOf(port.name());
+                if (inputIndex < 0 || outputIndex < 0) {
+                    throw new MappingException("Memory component '" + component.name()
+                            + "' has inconsistent INOUT port '" + port.name() + "' at "
+                            + component.location() + " in circuit '"
+                            + context.circuit.name() + "'");
+                }
+                addInoutPort(context, id, port.name(), px, py, port.width(),
+                        inputIndex, outputIndex);
+            } else {
+                final boolean input = port.direction() == MemoryComponents.Direction.INPUT;
+                final int portId = input ? node.inputs().indexOf(port.name())
+                        : node.outputs().indexOf(port.name());
+                if (portId < 0) {
+                    throw new MappingException("Memory component '" + component.name()
+                            + "' has missing port '" + port.name() + "' at "
+                            + component.location() + " in circuit '"
+                            + context.circuit.name() + "'");
+                }
+                addPort(context, id, port.name(), input, px, py, port.width(), portId);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // I/O
+
+    private static void mapIo(BuildContext context, String id, String lib, CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var allowed = new HashSet<String>(COMMON_VISUAL_ATTRIBUTES);
+        final var normalized = normalizeIoName(component.name());
+        switch (normalized) {
+            case "button" -> allowed.add("press");
+            case "dipswitch" -> allowed.addAll(Set.of("number", "resetbehavior", "positions"));
+            case "joystick" -> allowed.add("bits");
+            case "keyboard" -> allowed.addAll(Set.of("buflen", "trigger"));
+            case "led" -> allowed.addAll(Set.of("active", "color"));
+            case "ledbar" -> allowed.addAll(Set.of("inputtype", "matrixcols", "matrixrows",
+                    "height", "persist", "selloc", "active", "color"));
+            case "rgbled" -> allowed.addAll(Set.of("active", "color"));
+            case "7segmentdisplay" -> allowed.addAll(Set.of("decimalpoint", "active", "input",
+                    "busside", "color"));
+            case "hexdigitdisplay" -> allowed.addAll(Set.of("decimalpoint", "color"));
+            case "switch" -> allowed.add("width");
+            case "buzzer" -> allowed.addAll(Set.of("selectloc", "vol_width", "freq_measure",
+                    "waveform", "channel", "smooth_level", "smooth_width"));
+            case "slider" -> allowed.addAll(Set.of("width", "direction"));
+            case "twowayswitch" -> allowed.addAll(Set.of("width", "mode"));
+            case "twopinled" -> allowed.addAll(Set.of("bipolar", "color"));
+            default -> throw unsupported(context, component, lib);
+        }
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final String library = "Input/Output-Extra".equals(lib)
+                ? IoComponents.LIB_IO_EXTRA : IoComponents.LIB_IO;
+        final IoComponents.Definition definition;
+        try {
+            definition = IoComponents.create(component.name(), id,
+                    new LinkedHashMap<String, String>(attrs));
+        } catch (IllegalArgumentException exception) {
+            throw new MappingException("Invalid I/O configuration on '" + component.name()
+                    + "' at " + component.location() + " in circuit '" + context.circuit.name()
+                    + "': " + exception.getMessage(), exception);
+        }
+        context.ioDefinitions.put(id, definition);
+        addComponent(context, definition.node(), new ComponentInfo(id, Kind.IO,
+                attrs.getOrDefault("label", ""), library, component.name(),
+                component.x(), component.y()));
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final boolean input = port.input();
+            final int portId = input ? node.inputs().indexOf(port.name())
+                    : node.outputs().indexOf(port.name());
+            if (portId < 0) {
+                throw new MappingException("I/O component '" + component.name()
+                        + "' has missing port '" + port.name() + "' at "
+                        + component.location() + " in circuit '" + context.circuit.name() + "'");
+            }
+            addPort(context, id, port.name(), input, component.x() + port.dx(),
+                    component.y() + port.dy(), port.width(), portId);
+        }
+    }
+
+    private static String normalizeIoName(String raw) {
+        final var builder = new StringBuilder();
+        for (var i = 0; i < raw.length(); i++) {
+            final char c = raw.charAt(i);
+            if (Character.isLetterOrDigit(c)) {
+                builder.append(Character.toLowerCase(c));
+            }
+        }
+        final var key = builder.toString();
+        return switch (key) {
+            case "sevensegment", "sevensegmentdisplay", "7seg", "7segdisplay" ->
+                    "7segmentdisplay";
+            case "hexdigit", "hexdisplay" -> "hexdigitdisplay";
+            case "rgb" -> "rgbled";
+            case "2pinled", "twopin" -> "twopinled";
+            default -> key;
+        };
+    }
+
     private static void mapArithmetic(BuildContext context, String id,
             CircProject.Component component, boolean adder) {
         final var attrs = lowerAttributes(component);
@@ -1877,6 +2629,28 @@ public final class CircSimulationMapper {
                 }
             }
         }
+        // Tunnels with the same non-empty trimmed label are one net, even without wires.
+        final var tunnelGroups = new LinkedHashMap<String, List<Integer>>();
+        for (var p = 0; p < portCount; p++) {
+            final var port = portList.get(p);
+            if (port.tunnelLabel != null && !port.tunnelLabel.isEmpty()) {
+                tunnelGroups.computeIfAbsent(port.tunnelLabel, ignored -> new ArrayList<>())
+                        .add(p);
+            }
+        }
+        for (final var entry : tunnelGroups.entrySet()) {
+            final var indices = entry.getValue();
+            final var firstPort = portList.get(indices.get(0));
+            for (var i = 1; i < indices.size(); i++) {
+                final var other = portList.get(indices.get(i));
+                if (other.fixedWidth != firstPort.fixedWidth) {
+                    throw new MappingException("Tunnel label '" + entry.getKey()
+                            + "' has inconsistent widths " + firstPort.fixedWidth + " and "
+                            + other.fixedWidth + " in circuit '" + context.circuit.name() + "'");
+                }
+                dsu.union(wireCount + indices.get(0), wireCount + indices.get(i));
+            }
+        }
 
         // Collect groups keyed by root.
         final var groupWires = new LinkedHashMap<Integer, List<Integer>>();
@@ -1903,6 +2677,23 @@ public final class CircSimulationMapper {
         sortedRoots.sort(Comparator
                 .comparingInt((Integer root) -> groupAnchor.get(root)[1])
                 .thenComparingInt(root -> groupAnchor.get(root)[0]));
+
+        final var rootWidths = new HashMap<Integer, Integer>();
+        for (final var root : sortedRoots) {
+            var rootWidth = 1;
+            for (final var portIndex : groupPorts.getOrDefault(root, List.of())) {
+                final var port = portList.get(portIndex);
+                if (port.fixedWidth > rootWidth) {
+                    rootWidth = port.fixedWidth;
+                }
+            }
+            if (rootWidth > Value.MAX_WIDTH) {
+                throw new MappingException(
+                        "Net width exceeds " + Value.MAX_WIDTH + ": " + rootWidth);
+            }
+            rootWidths.put(root, rootWidth);
+        }
+        orientSplitters(context, dsu, wireCount, portList, rootWidths);
 
         final var nets = new ArrayList<Net>(sortedRoots.size());
         final var portNetIds = new int[portCount];
@@ -1939,13 +2730,51 @@ public final class CircSimulationMapper {
 
             final var drivers = new ArrayList<Net.Endpoint>();
             final var sinks = new ArrayList<Net.Endpoint>();
+            RawPort firstPull = null;
+            var pullSignal = Value.Signal.UNKNOWN;
             for (final var portIndex : portIndices) {
                 final var port = portList.get(portIndex);
                 portNetIds[portIndex] = netId;
-                if (port.input) {
+                if (port.passive) {
+                    continue;
+                }
+                if (port.bidirectional) {
+                    final var info = context.splitters.get(port.componentId);
+                    final var sinkEndpoint = new Net.Endpoint(port.componentId, port.portId);
+                    final var driverEndpoint =
+                            new Net.Endpoint(port.componentId, port.outputPortId);
+                    if (info != null && port.portId < info.endNeedsInput.length) {
+                        if (info.endNeedsInput[port.portId]) {
+                            sinks.add(sinkEndpoint);
+                        }
+                        if (info.endNeedsOutput[port.portId]) {
+                            drivers.add(driverEndpoint);
+                        }
+                    } else {
+                        sinks.add(sinkEndpoint);
+                        drivers.add(driverEndpoint);
+                    }
+                } else if (port.input) {
                     sinks.add(new Net.Endpoint(port.componentId, port.portId));
                 } else {
                     drivers.add(new Net.Endpoint(port.componentId, port.portId));
+                }
+                if (port.pull) {
+                    final var state = context.pullStates.get(port.componentId);
+                    if (state != null) {
+                        pullSignal = WiringComponents.combinePullSignals(
+                                pullSignal, state.signal());
+                    }
+                    if (firstPull == null) {
+                        firstPull = port;
+                    }
+                }
+            }
+            if (firstPull != null) {
+                drivers.add(new Net.Endpoint(firstPull.componentId, firstPull.portId));
+                final var state = context.pullStates.get(firstPull.componentId);
+                if (state != null) {
+                    state.setSignal(pullSignal);
                 }
             }
             nets.add(new Net(netId, width, netPoints, drivers, sinks));
@@ -1961,7 +2790,186 @@ public final class CircSimulationMapper {
                     port.x, port.y, effectiveWidth, netId));
         }
         return new MappingResult(nets, context.components, context.infos, placements,
-                context.inputPins, context.readableHeights);
+                context.portAliases, context.inputPins, context.readableHeights,
+                context.memoryDefinitions, context.ioDefinitions);
+    }
+
+    private static long bitNodeKey(int root, int bit) {
+        return ((long) root << 8) | (bit & 0xFF);
+    }
+
+    /**
+     * Determines signal flow through splitter bit links so each splitter end only becomes a
+     * sink and/or driver when it actually needs that direction. This mirrors wires passing
+     * signals through splitters without creating algebraic feedback loops between the splitter's
+     * own ends.
+     */
+    private static void orientSplitters(BuildContext context, Dsu dsu, int wireCount,
+            List<RawPort> portList, Map<Integer, Integer> rootWidths) {
+        if (context.splitters.isEmpty()) {
+            return;
+        }
+        final var endRoots = new HashMap<String, int[]>();
+        for (var p = 0; p < portList.size(); p++) {
+            final var port = portList.get(p);
+            if (!port.bidirectional) {
+                continue;
+            }
+            final var info = context.splitters.get(port.componentId);
+            if (info == null || port.portId < 0 || port.portId > info.fanout) {
+                continue;
+            }
+            endRoots.computeIfAbsent(port.componentId, ignored -> new int[info.fanout + 1])
+                    [port.portId] = dsu.find(wireCount + p);
+        }
+
+        final var edges = new ArrayList<SplitterBitEdge>();
+        final var adjacency = new HashMap<Long, List<Integer>>();
+        for (final var entry : context.splitters.entrySet()) {
+            final var info = entry.getValue();
+            final var roots = endRoots.get(entry.getKey());
+            if (roots == null) {
+                continue;
+            }
+            for (var bit = 0; bit < info.incomingWidth; bit++) {
+                final var end = info.bitEnd[bit];
+                if (end <= 0) {
+                    continue;
+                }
+                final var combinedNode = bitNodeKey(roots[0], bit);
+                final var branchNode = bitNodeKey(roots[end], info.bitThread[bit]);
+                if (combinedNode == branchNode) {
+                    continue;
+                }
+                final var edge = new SplitterBitEdge(info, bit, combinedNode, branchNode);
+                final var index = edges.size();
+                edges.add(edge);
+                adjacency.computeIfAbsent(combinedNode, ignored -> new ArrayList<>())
+                        .add(index);
+                adjacency.computeIfAbsent(branchNode, ignored -> new ArrayList<>())
+                        .add(index);
+            }
+        }
+        if (edges.isEmpty()) {
+            computeSplitterEndNeeds(context);
+            return;
+        }
+
+        final var regularSources = new HashSet<Long>();
+        final var pullSources = new HashSet<Long>();
+        for (var p = 0; p < portList.size(); p++) {
+            final var port = portList.get(p);
+            if (port.passive || port.bidirectional) {
+                continue;
+            }
+            final var root = dsu.find(wireCount + p);
+            final var rootWidth = rootWidths.getOrDefault(root, 1);
+            if (port.pull) {
+                for (var bit = 0; bit < rootWidth; bit++) {
+                    pullSources.add(bitNodeKey(root, bit));
+                }
+            } else if (!port.input) {
+                final var drivenWidth = port.fixedWidth > 0 ? port.fixedWidth : rootWidth;
+                for (var bit = 0; bit < rootWidth && bit < drivenWidth; bit++) {
+                    regularSources.add(bitNodeKey(root, bit));
+                }
+            }
+        }
+
+        final var discovered = new HashSet<Long>();
+        for (final var start : adjacency.keySet()) {
+            if (!discovered.add(start)) {
+                continue;
+            }
+            final var componentNodes = new ArrayList<Long>();
+            final var componentEdges = new HashSet<Integer>();
+            final var queue = new ArrayDeque<Long>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                final var node = queue.poll();
+                componentNodes.add(node);
+                for (final var edgeIndex : adjacency.getOrDefault(node, List.of())) {
+                    componentEdges.add(edgeIndex);
+                    final var edge = edges.get(edgeIndex);
+                    final long other = edge.combinedNode == node ? edge.branchNode
+                            : edge.combinedNode;
+                    if (discovered.add(other)) {
+                        queue.add(other);
+                    }
+                }
+            }
+            Long rootSource = null;
+            for (final var node : componentNodes) {
+                if (regularSources.contains(node)
+                        && (rootSource == null || node < rootSource)) {
+                    rootSource = node;
+                }
+            }
+            if (rootSource == null) {
+                for (final var node : componentNodes) {
+                    if (pullSources.contains(node)
+                            && (rootSource == null || node < rootSource)) {
+                        rootSource = node;
+                    }
+                }
+            }
+            if (rootSource == null) {
+                continue;
+            }
+            final var reached = new HashSet<Long>();
+            final var orientedEdges = new HashSet<Integer>();
+            final var bfs = new ArrayDeque<Long>();
+            reached.add(rootSource);
+            bfs.add(rootSource);
+            while (!bfs.isEmpty()) {
+                final var node = bfs.poll();
+                for (final var edgeIndex : adjacency.getOrDefault(node, List.of())) {
+                    if (!orientedEdges.add(edgeIndex)) {
+                        continue;
+                    }
+                    final var edge = edges.get(edgeIndex);
+                    final long other;
+                    final int direction;
+                    if (edge.combinedNode == node) {
+                        other = edge.branchNode;
+                        direction = 1;
+                    } else if (edge.branchNode == node) {
+                        other = edge.combinedNode;
+                        direction = 2;
+                    } else {
+                        continue;
+                    }
+                    edge.info.bitDirections[edge.bitIndex] = direction;
+                    if (reached.add(other)) {
+                        bfs.add(other);
+                    }
+                }
+            }
+        }
+        computeSplitterEndNeeds(context);
+    }
+
+    private static void computeSplitterEndNeeds(BuildContext context) {
+        for (final var info : context.splitters.values()) {
+            for (var bit = 0; bit < info.incomingWidth; bit++) {
+                final var direction = info.bitDirections[bit];
+                if (direction == 0) {
+                    continue;
+                }
+                final var end = info.bitEnd[bit];
+                if (end <= 0) {
+                    continue;
+                }
+                if ((direction & 1) != 0) {
+                    info.endNeedsInput[0] = true;
+                    info.endNeedsOutput[end] = true;
+                }
+                if ((direction & 2) != 0) {
+                    info.endNeedsInput[end] = true;
+                    info.endNeedsOutput[0] = true;
+                }
+            }
+        }
     }
 
     private record PointKey(int x, int y) implements Comparable<PointKey> {
@@ -2276,7 +3284,43 @@ public final class CircSimulationMapper {
 
     private static void addPort(BuildContext context, String componentId, String portName,
             boolean input, int x, int y, int fixedWidth, int portId) {
-        context.ports.add(new RawPort(componentId, portName, input, x, y, fixedWidth, portId));
+        context.ports.add(new RawPort(componentId, portName, input, x, y, fixedWidth, portId,
+                false, false, false, null));
+    }
+
+    private static void addBidirectionalPort(BuildContext context, String componentId,
+            String portName, int x, int y, int fixedWidth, int portId) {
+        context.ports.add(new RawPort(componentId, portName, false, x, y, fixedWidth, portId,
+                true, false, false, null));
+    }
+
+    private static void addInoutPort(BuildContext context, String componentId, String portName,
+            int x, int y, int fixedWidth, int inputPortId, int outputPortId) {
+        context.ports.add(new RawPort(componentId, portName, false, x, y, fixedWidth,
+                inputPortId, outputPortId, true, false, false, null));
+    }
+
+    private static void addPassivePort(BuildContext context, String componentId,
+            String portName, int x, int y, int fixedWidth, int portId, String tunnelLabel) {
+        context.ports.add(new RawPort(componentId, portName, true, x, y, fixedWidth, portId,
+                false, true, false, tunnelLabel));
+    }
+
+    private static void addPullPort(BuildContext context, String componentId,
+            String portName, int x, int y, int portId) {
+        context.ports.add(new RawPort(componentId, portName, true, x, y, 0, portId,
+                false, false, true, null));
+    }
+
+    private static void addPortAliases(BuildContext context, String componentId,
+            String primaryPortName, String... aliases) {
+        final var primaryKey = portKey(componentId, primaryPortName);
+        for (final var alias : aliases) {
+            if (alias == null || alias.equals(primaryPortName)) {
+                continue;
+            }
+            context.portAliases.putIfAbsent(portKey(componentId, alias), primaryKey);
+        }
     }
 
     private static String portKey(String componentId, String portName) {

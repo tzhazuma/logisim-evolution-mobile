@@ -23,6 +23,7 @@ import { DFlipFlop } from './DFlipFlop';
 import { AddResult, Arithmetic, SubResult } from './Arithmetic';
 import { Plexers } from './Plexers';
 import { MAX_WIDTH, Sig, Value } from './Value';
+import { createBitExtender } from './WiringComponents';
 
 enum GateOp {
   AND = 0,
@@ -685,6 +686,16 @@ export class StandardComponents {
     outputs[0] = new Port(outWidth, delay);
     return new ComponentNode(id, inputs, outputs,
       new PlaEvaluator(inWidth, outWidth, checked));
+  }
+
+  /**
+   * Bit Extender: in0 is inWidth bits and out is outWidth bits. type is
+   * "zero", "one", "sign" or "input"; for "input" a one-bit in1 selects the
+   * extension bit, matching the upstream extra port at (-20, -20).
+   */
+  static bitExtender(id: string, inWidth: number, outWidth: number, type: string,
+    delay: number = MIN_DELAY): ComponentNode {
+    return createBitExtender(id, inWidth, outWidth, type, delay);
   }
 
   /** A buffer with in0 and out; out is subject to the upstream out attribute. */

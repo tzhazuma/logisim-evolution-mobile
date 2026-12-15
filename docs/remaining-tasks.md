@@ -34,7 +34,7 @@
 - [x] Android SAF 文件导入导出
 - [x] HarmonyOS Picker 文件导入导出
 - [ ] `.circ` 写出后重新读取的结构与语义回归
-- [ ] 旧 v1 JSON 到 v2 网络模型迁移
+- [x] 旧 v1 JSON 到 v2 网络模型迁移
 - [ ] 工程内多电路切换、主电路和库管理
 - [ ] 子电路实例、端口映射和状态树接入传播器
 - [x] 分线器、总线、Tunnel、Power/Ground/Constant、位扩展与上拉/下拉
@@ -43,13 +43,13 @@
 
 ## 3. 时序、存储与基础器件
 
-- [ ] Counter、Up/Down Counter、Shift Register、Register
-- [ ] RAM、ROM、Dual RAM、地址/数据位宽和 HEX 内容
+- [x] Counter、Up/Down Counter、Shift Register、Register
+- [x] RAM、ROM、Dual RAM、地址/数据位宽和 HEX 内容
 - [ ] Clock 器件接入真实编辑器和传播器
 - [x] 可控缓冲/反相器、三态与多驱动冲突
 - [x] 可配置门输入数、负输入、门尺寸、朝向和位宽
 - [ ] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
-- [ ] Arithmetic 全部变体：Adder/Subtractor/Multiplier/Divider/Negator/Comparator/BitAdder/BitFinder/Shift
+- [x] Arithmetic 全部变体：Adder/Subtractor/Multiplier/Divider/Negator/Comparator/BitAdder/BitFinder/Shift
 - [ ] Floating Point 全部 18 个器件及特殊值语义
 - [ ] BFH 两个器件
 
@@ -70,29 +70,29 @@
 
 ## 5. 完整器件库
 
-统计口径：上游 `shared/component-catalog.json` 共 198 个可放置器件；“已接入”指两端 `.circ` 映射器均可建立仿真模型且通过对应平台编译，不表示全部属性变体和实机场景已验收。当前已接入 **27/198（13.6%）**，剩余 **171 个**。
+统计口径：上游 `shared/component-catalog.json` 共 198 个可放置器件；“已接入”指两端 `.circ` 映射器均可建立仿真模型且通过对应平台编译，不表示全部属性变体和实机场景已验收。当前已接入 **65/198（32.8%）**，剩余 **133 个**。
 
 | 库 | 总数 | 已接入 | 剩余 | 未完成器件或说明 |
 |---|---:|---:|---:|---|
 | Wiring | 14 | 9 | 5 | Do not connect、Transistor、Transmission Gate、Clock、POR |
 | Gates | 13 | 13 | 0 | 已全部接入，包括 PLA 和输入取反 |
-| Plexers | 5 | 3 | 2 | Priority Encoder、Bit Selector；既有器件的部分 enable/tristate 变体仍需统一 |
-| Arithmetic | 13 | 2 | 11 | Multiplier、Divider、Negator、Exponentiator、Square Root、Absolute、Comparator、Minimum and Maximum、Shifter、Bit Adder、Bit Finder |
+| Plexers | 5 | 5 | 0 | 已全部接入；既有 Mux/Demux/Decoder 的部分 enable/tristate 变体仍需统一 |
+| Arithmetic | 13 | 13 | 0 | 已全部接入，包括符号模式、移位方式、多输入计数和 Bit Finder 类型 |
 | FPArithmetic | 18 | 0 | 18 | 全部器件及特殊浮点值语义 |
-| Memory | 11 | 0 | 11 | 全部器件；已有部分触发器/计数器内核，但尚未接入 `.circ` 映射与状态调度 |
-| I/O | 17 | 0 | 17 | 全部器件及 Android/HarmonyOS 平台适配 |
-| Input/Output-Extra | 8 | 0 | 8 | 全部器件 |
+| Memory | 11 | 11 | 0 | 已全部接入；时序、HEX 和跨仿真状态场景仍需进一步验收 |
+| I/O | 17 | 9 | 8 | LED Matrix、TTY、Port I/O、Reptar Local Bus、Telnet、Real-Time Clock、Matrix Keypad、RGB Video |
+| Input/Output-Extra | 8 | 5 | 3 | PLA、Digital oscilloscope、NE555 |
 | TTL | 85 | 0 | 85 | 全部器件及逐个功能验证 |
 | BFH-Praktika | 2 | 0 | 2 | Binary to BCD、BCD to seven segment |
 | HDL-IP | 2 | 0 | 2 | VHDL Entity、BLIF Component |
 | TCL | 2 | 0 | 2 | TCL REDS console、TCL generic |
 | Soc | 8 | 0 | 8 | RV32IM、Nios2、SoC Bus、Memory、PIO、VGA、DMA、JTAG UART |
-| **合计** | **198** | **27** | **171** | 器件接入完成度 **13.6%** |
+| **合计** | **198** | **65** | **133** | 器件接入完成度 **32.8%** |
 
 - [ ] 器件图形、端口位置、朝向和属性与上游一致
 - [ ] 198 个器件的两端统一语料和逐个行为验收
 
-器件之外的完整编辑器、组合分析、Chronogram、VHDL/BLIF/Tcl、FPGA 下载和板卡工作流仍按第 4、6、7 节执行，不能仅按 27 个已接入器件推算整体完成度。
+器件之外的完整编辑器、组合分析、Chronogram、VHDL/BLIF/Tcl、FPGA 下载和板卡工作流仍按第 4、6、7 节执行，不能仅按 65 个已接入器件推算整体完成度。
 
 ## 6. 分析、Chronogram 与导出
 
