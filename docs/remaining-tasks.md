@@ -121,7 +121,7 @@ flowchart TD
 - [x] Plexers 全部变体：Mux/Demux/Decoder/BitSelector/PriorityEncoder
 - [x] Arithmetic 全部变体：Adder/Subtractor/Multiplier/Divider/Negator/Comparator/BitAdder/BitFinder/Shift
 - [x] Floating Point 8/16 位格式、编码转换、舍入和特殊值语义（两端核心自检与构建通过）
-- [ ] Floating Point 18 个器件的统一全量行为验收
+- [ ] Floating Point 18 个器件的统一全量行为验收（Java 已完成 18/18 工厂映射与一次仿真冒烟，待逐格式/舍入/特殊值全量验收）
 - [x] BFH 两个器件的基础映射
 - [x] RAM/ROM HEX 内容编辑、清除、加载、保存和地址跳转（raw/addressed/bytes；Android 已实测 RAM 字写回）
 
@@ -172,7 +172,7 @@ flowchart TD
 | **合计** | **198** | **198** | **0** | 器件映射完成度 **100%**，逐器件行为验收继续执行 |
 
 - [ ] 器件图形、端口位置、朝向和属性与上游一致
-- [ ] 198 个器件的两端统一语料和逐个行为验收
+- [ ] 198 个器件的两端统一语料和逐个行为验收（Java 已完成 197/198 映射与一次仿真冒烟，唯一未过项 Reptar Local Bus 依赖外部板级适配器；时序/存储 31 项行为验收见 `docs/device-acceptance-java.md`）
 
 器件之外的完整编辑器、组合分析、Chronogram、VHDL/BLIF/Tcl、FPGA 下载和板卡工作流仍按第 4、6、7 节执行，不能按 198 个已映射器件推算整体完成度。
 

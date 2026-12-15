@@ -84,7 +84,8 @@ public final class Sequential {
             final var t = single(inputs);
             final var next = step(
                     clk, previousClock, q, single(enable), single(set), single(reset),
-                    state -> isKnown(t) ? toggle(state) : Value.ERROR);
+                    state -> !isKnown(t) ? Value.ERROR
+                            : (t == Value.TRUE ? toggle(state) : state));
             return new TFlipFlop(next, clk);
         }
     }

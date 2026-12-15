@@ -22,7 +22,7 @@
 - BLIF `.latch`、`.subckt` 层次展开与顺序仿真，扩展的项目仿真选项与偏好存储。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
-共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准。
+共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准；Java 核心器件验收记录见 [`docs/device-acceptance-java.md`](docs/device-acceptance-java.md)。
 
 ## 工程
 
