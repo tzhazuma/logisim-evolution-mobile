@@ -27,6 +27,18 @@
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 
+    <TextView
+        android:id="@+id/circ_save_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp"
+        android:text="@string/circ_save_clean"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
+
     <com.logisim.evolution.mobile.CircDocumentView
         android:id="@+id/circ_canvas"
         android:layout_width="match_parent"
@@ -174,6 +186,12 @@
                 android:text="@string/circ_open" />
 
             <Button
+                android:id="@+id/btn_circ_recent"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_recent" />
+
+            <Button
                 android:id="@+id/btn_circ_export"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
@@ -196,6 +214,18 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_image" />
+
+            <Button
+                android:id="@+id/btn_circ_pdf"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_pdf" />
+
+            <Button
+                android:id="@+id/btn_circ_share"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_share" />
 
             <Button
                 android:id="@+id/btn_circ_select"
@@ -226,6 +256,12 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_hex" />
+
+            <Button
+                android:id="@+id/btn_circ_pla"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_pla" />
 
             <Button
                 android:id="@+id/btn_circ_back"

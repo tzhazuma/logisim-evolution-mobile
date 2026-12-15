@@ -1,0 +1,116 @@
+package com.logisim.evolution.mobile;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.pdf.PdfDocument;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+
+/** Builds single-page PDFs and cache files for circuit image sharing. */
+final class CircExportHelper {
+
+    static final int PDF_PAGE_LONG_SIDE = 842;
+    static final int PDF_PAGE_SHORT_SIDE = 595;
+    static final int PDF_PAGE_MARGIN = 18;
+    static final int PDF_MAX_BITMAP_SIDE = 1600;
+    static final int PDF_MAX_BITMAP_PIXELS = 2_500_000;
+
+    static final String SHARE_DIR = "circ-exports";
+
+    private CircExportHelper() {
+    }
+
+    /** Writes the rendered circuit bitmap onto one A4 landscape or portrait PDF page. */
+    static void writePdf(Bitmap bitmap, OutputStream output) throws IOException {
+        if (bitmap == null) {
+            throw new IllegalArgumentException("bitmap is null");
+        }
+        if (output == null) {
+            throw new IOException("Cannot open output stream");
+        }
+        final boolean landscape = bitmap.getWidth() >= bitmap.getHeight();
+        final int pageWidth = landscape ? PDF_PAGE_LONG_SIDE : PDF_PAGE_SHORT_SIDE;
+        final int pageHeight = landscape ? PDF_PAGE_SHORT_SIDE : PDF_PAGE_LONG_SIDE;
+        final PdfDocument document = new PdfDocument();
+        try {
+            final PdfDocument.PageInfo info =
+                    new PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create();
+            final PdfDocument.Page page = document.startPage(info);
+            final Canvas canvas = page.getCanvas();
+            canvas.drawColor(Color.WHITE);
+            final RectF destination = fitRect(bitmap.getWidth(), bitmap.getHeight(),
+                    pageWidth, pageHeight, PDF_PAGE_MARGIN);
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            canvas.drawBitmap(bitmap, null, destination, paint);
+            document.finishPage(page);
+            document.writeTo(output);
+            output.flush();
+        } finally {
+            document.close();
+        }
+    }
+
+    /** Fits content into the page preserving aspect ratio and centering it. */
+    static RectF fitRect(int contentWidth, int contentHeight, int pageWidth,
+            int pageHeight, int margin) {
+        final float availableWidth = Math.max(1f, pageWidth - margin * 2f);
+        final float availableHeight = Math.max(1f, pageHeight - margin * 2f);
+        final float scale = Math.min(availableWidth / contentWidth,
+                availableHeight / contentHeight);
+        final float width = contentWidth * scale;
+        final float height = contentHeight * scale;
+        final float left = (pageWidth - width) / 2f;
+        final float top = (pageHeight - height) / 2f;
+        return new RectF(left, top, left + width, top + height);
+    }
+
+    /** Saves the bitmap as a PNG in the app cache directory exposed by CircFileProvider. */
+    static File createSharePng(Context context, String circuitName, Bitmap bitmap)
+            throws IOException {
+        final File directory = new File(context.getCacheDir(), SHARE_DIR);
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory()) {
+            throw new IOException("Cannot create share cache directory");
+        }
+        final File file = new File(directory, sanitizeFileName(circuitName) + ".png");
+        if (file.exists() && !file.delete()) {
+            throw new IOException("Cannot replace cached share file");
+        }
+        boolean succeeded = false;
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                throw new IOException("PNG encoding failed");
+            }
+            out.flush();
+            succeeded = true;
+            return file;
+        } finally {
+            if (!succeeded) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            }
+        }
+    }
+
+    static String sanitizeFileName(String name) {
+        final String source = name == null ? "" : name.trim();
+        final StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < source.length() && builder.length() < 64; i++) {
+            final char c = source.charAt(i);
+            final boolean allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+            builder.append(allowed ? c : '_');
+        }
+        final String result = builder.toString();
+        if (result.isEmpty() || ".".equals(result) || "..".equals(result)) {
+            return "circuit";
+        }
+        return result;
+    }
+}

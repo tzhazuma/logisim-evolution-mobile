@@ -5,8 +5,11 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
@@ -18,15 +21,21 @@ import android.widget.TableRow;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.AnalysisTableIO;
 import com.logisim.evolution.mobile.core.BooleanExpression;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
+import com.logisim.evolution.mobile.core.ExpressionCircuitBuilder;
 import com.logisim.evolution.mobile.core.KarnaughMap;
 import com.logisim.evolution.mobile.core.Simulator;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TruthTable;
 import com.logisim.evolution.mobile.core.Value;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,6 +50,14 @@ import java.util.concurrent.Future;
 public final class TruthTableActivity extends Activity {
 
     private static final int MAX_INPUT_BITS = TruthTable.MAX_INPUTS;
+    private static final int REQUEST_IMPORT = 92;
+    private static final int REQUEST_EXPORT = 93;
+
+    private enum ExportFormat {
+        CSV,
+        TXT,
+        LATEX
+    }
 
     private static CircProject pendingProject;
     private static String pendingCircuitName;
@@ -97,6 +114,9 @@ public final class TruthTableActivity extends Activity {
     private TextView kmapNote;
     private KarnaughView kmapView;
     private Button modeButton;
+    private Button importButton;
+    private Button exportButton;
+    private Button buildButton;
 
     private List<String> tableInputs = List.of();
     private List<String> tableOutputs = List.of();
@@ -104,6 +124,14 @@ public final class TruthTableActivity extends Activity {
     private boolean hasTable;
     private boolean kmapMode;
     private int selectedOutput;
+    private AnalysisTableIO.Table currentTable;
+    private List<BooleanExpression.Result> currentResults = List.of();
+
+    private String pendingExportText;
+    private String pendingExportName;
+    private ExportFormat pendingExportFormat;
+
+    private int exportRequestId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -131,9 +159,15 @@ public final class TruthTableActivity extends Activity {
         Button circuitButton = findViewById(R.id.btn_truth_circuit);
         modeButton = findViewById(R.id.btn_truth_kmap);
         Button backButton = findViewById(R.id.btn_truth_back);
+        importButton = findViewById(R.id.btn_truth_import);
+        exportButton = findViewById(R.id.btn_truth_export);
+        buildButton = findViewById(R.id.btn_truth_build);
         circuitButton.setOnClickListener(view -> chooseCircuit());
         modeButton.setOnClickListener(view -> toggleKmapMode());
         backButton.setOnClickListener(view -> finish());
+        importButton.setOnClickListener(view -> chooseImportFile());
+        exportButton.setOnClickListener(view -> chooseExportFormat());
+        buildButton.setOnClickListener(view -> buildCircuitFromExpressions());
         kmapOutput.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -156,10 +190,25 @@ public final class TruthTableActivity extends Activity {
         pendingCircuitName = null;
         if (pending == null) {
             showError("没有可用的项目");
+            updateActionButtons();
             return;
         }
         project = pending;
+        updateActionButtons();
         startCircuit(pendingName);
+    }
+
+    private void updateActionButtons() {
+        if (importButton != null) {
+            importButton.setEnabled(project != null);
+        }
+        final boolean ready = hasTable && currentTable != null;
+        if (exportButton != null) {
+            exportButton.setEnabled(ready);
+        }
+        if (buildButton != null) {
+            buildButton.setEnabled(ready);
+        }
     }
 
     private void chooseCircuit() {
@@ -187,9 +236,12 @@ public final class TruthTableActivity extends Activity {
         expressionView.setText("");
         tableLayout.removeAllViews();
         hasTable = false;
+        currentTable = null;
+        currentResults = List.of();
         kmapMode = false;
         kmapView.clearMap();
         applyMode();
+        updateActionButtons();
         currentTask = executor.submit(() -> {
             try {
                 buildTable(loaded, requestedName, id);
@@ -314,6 +366,7 @@ public final class TruthTableActivity extends Activity {
         }
         final List<BooleanExpression.Result> expressions =
                 BooleanExpression.generateAll(table);
+        final AnalysisTableIO.Table analysisTable = AnalysisTableIO.fromTruthTable(table);
         final StringBuilder expressionText = new StringBuilder();
         expressionText.append("电路: ").append(circuitLabel)
                 .append(" | 输入 Pin: ").append(inputDesc)
@@ -354,10 +407,14 @@ public final class TruthTableActivity extends Activity {
             tableInputs = List.copyOf(table.inputNames());
             tableOutputs = List.copyOf(table.outputNames());
             tableCells = cells;
+            currentTable = analysisTable;
+            currentResults = expressions;
+            selectedOutput = 0;
             hasTable = true;
             renderTable(headers, cells);
             setupOutputSpinner();
             applyMode();
+            updateActionButtons();
         });
     }
 
@@ -483,6 +540,361 @@ public final class TruthTableActivity extends Activity {
         kmapView.setMap(map, tableOutputs.get(outputIndex));
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Import / export / circuit generation
+
+    private void chooseImportFile() {
+        if (project == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final var intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT);
+        } catch (ActivityNotFoundException error) {
+            showActionError(getString(R.string.truth_import_failed) + "：" + describe(error));
+        }
+    }
+
+    private void startImport(Uri uri) {
+        if (executor == null || executor.isShutdown() || isFinishing() || isDestroyed()) {
+            return;
+        }
+        final String name = displayName(uri);
+        if (currentTask != null) {
+            currentTask.cancel(true);
+        }
+        final int id = ++requestId;
+        final String previousStatus = statusView.getText().toString();
+        statusView.setText(getString(R.string.truth_import_loading, name));
+        final var resolver = getContentResolver();
+        currentTask = executor.submit(() -> {
+            try (InputStream input = resolver.openInputStream(uri)) {
+                if (input == null) {
+                    throw new IOException("无法打开输入流");
+                }
+                final AnalysisTableIO.Table parsed = AnalysisTableIO.read(input, name);
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("已取消");
+                }
+                final TruthTable truthTable = parsed.toTruthTable();
+                final List<BooleanExpression.Result> results =
+                        BooleanExpression.generateAll(truthTable);
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("已取消");
+                }
+                final String summary = buildImportedSummary(name, parsed, results);
+                final String[] headers = parsed.header().toArray(new String[0]);
+                final String[][] cells = new String[parsed.rowCount()][headers.length];
+                for (int rowIndex = 0; rowIndex < parsed.rowCount(); rowIndex++) {
+                    final AnalysisTableIO.Row row = parsed.rows().get(rowIndex);
+                    for (int col = 0; col < row.inputs().size(); col++) {
+                        cells[rowIndex][col] = row.input(col).get(0).symbol();
+                    }
+                    for (int col = 0; col < row.outputs().size(); col++) {
+                        cells[rowIndex][row.inputs().size() + col] =
+                                row.output(col).get(0).symbol();
+                    }
+                }
+                runOnUiThread(() -> applyImported(id, name, parsed, results, summary,
+                        List.of(headers), cells));
+            } catch (AnalysisTableIO.FormatException error) {
+                postImportError(id, name, previousStatus, error.getMessage());
+            } catch (Exception error) {
+                postImportError(id, name, previousStatus, describe(error));
+            }
+        });
+    }
+
+    private static String buildImportedSummary(String name, AnalysisTableIO.Table table,
+            List<BooleanExpression.Result> results) {
+        final var builder = new StringBuilder();
+        builder.append("来源: 导入 ").append(name)
+                .append(" | 输入位: ").append(table.inputCount())
+                .append(" | 输出位: ").append(table.outputCount())
+                .append(" | 组合数: ").append(table.rowCount())
+                .append("\n输入顺序: ").append(String.join(", ", table.inputNames()))
+                .append(" | 优先级: ¬ > · > +");
+        if (results.isEmpty()) {
+            builder.append("\n（无输出列）");
+        } else {
+            for (final BooleanExpression.Result result : results) {
+                builder.append('\n').append(result.displayText());
+            }
+        }
+        return builder.toString();
+    }
+
+    private void applyImported(int id, String name, AnalysisTableIO.Table parsed,
+            List<BooleanExpression.Result> results, String summary, List<String> headers,
+            String[][] cells) {
+        if (id != requestId || isFinishing() || isDestroyed()) {
+            return;
+        }
+        circuitName = null;
+        statusView.setText(getString(R.string.truth_import_done, name,
+                parsed.rowCount(), parsed.outputCount()));
+        expressionView.setText(summary);
+        tableInputs = List.copyOf(parsed.inputNames());
+        tableOutputs = List.copyOf(parsed.outputNames());
+        tableCells = cells;
+        currentTable = parsed;
+        currentResults = results;
+        selectedOutput = 0;
+        hasTable = true;
+        renderTable(headers, cells);
+        setupOutputSpinner();
+        applyMode();
+        updateActionButtons();
+        Toast.makeText(this, getString(R.string.truth_import_done, name,
+                parsed.rowCount(), parsed.outputCount()), Toast.LENGTH_SHORT).show();
+    }
+
+    private void postImportError(int id, String name, String previousStatus, String detail) {
+        runOnUiThread(() -> {
+            if (id != requestId || isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (hasTable) {
+                statusView.setText(previousStatus);
+            } else {
+                statusView.setText("错误: " + detail);
+            }
+            final String message = getString(R.string.truth_import_failed) + "（" + name
+                    + "）：" + detail;
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.truth_import_failed)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                final int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    final String value = cursor.getString(index);
+                    if (value != null && !value.isEmpty()) {
+                        return value;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to the URI path below.
+        }
+        final String path = uri.getLastPathSegment();
+        return path == null ? uri.toString() : path;
+    }
+
+    private void chooseExportFormat() {
+        if (!hasTable || currentTable == null) {
+            Toast.makeText(this, R.string.truth_no_table_export, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] items = {
+                getString(R.string.truth_export_csv),
+                getString(R.string.truth_export_txt),
+                getString(R.string.truth_export_latex)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.truth_export_title)
+                .setItems(items, (dialog, which) -> startExport(ExportFormat.values()[which]))
+                .show();
+    }
+
+    private void startExport(ExportFormat format) {
+        if (currentTable == null) {
+            Toast.makeText(this, R.string.truth_no_table_export, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String text;
+        try {
+            text = switch (format) {
+                case CSV -> currentTable.toCsv();
+                case TXT -> currentTable.toTxt();
+                case LATEX -> currentTable.toLatex();
+            };
+        } catch (RuntimeException error) {
+            showActionError(getString(R.string.truth_export_failed) + "：" + describe(error));
+            return;
+        }
+        final String extension = switch (format) {
+            case CSV -> "csv";
+            case TXT -> "txt";
+            case LATEX -> "tex";
+        };
+        final String mime = switch (format) {
+            case CSV -> "text/csv";
+            case TXT -> "text/plain";
+            case LATEX -> "text/plain";
+        };
+        pendingExportText = text;
+        pendingExportName = "truth-table." + extension;
+        pendingExportFormat = format;
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mime);
+        intent.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+        try {
+            startActivityForResult(intent, REQUEST_EXPORT);
+        } catch (ActivityNotFoundException error) {
+            clearPendingExport();
+            showActionError(getString(R.string.truth_export_failed) + "："
+                    + describe(error));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_IMPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                startImport(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQUEST_EXPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                writeExport(data.getData());
+            } else {
+                clearPendingExport();
+            }
+        }
+    }
+
+    private void clearPendingExport() {
+        pendingExportText = null;
+        pendingExportName = null;
+        pendingExportFormat = null;
+    }
+
+    private void writeExport(Uri uri) {
+        final String text = pendingExportText;
+        final String name = pendingExportName;
+        final ExportFormat format = pendingExportFormat;
+        clearPendingExport();
+        if (text == null || name == null || format == null) {
+            return;
+        }
+        if (executor == null || executor.isShutdown() || isFinishing() || isDestroyed()) {
+            return;
+        }
+        final int id = ++exportRequestId;
+        final var resolver = getContentResolver();
+        executor.submit(() -> {
+            try (OutputStream output = resolver.openOutputStream(uri, "w")) {
+                if (output == null) {
+                    throw new IOException("无法打开输出流");
+                }
+                output.write(text.getBytes(StandardCharsets.UTF_8));
+                output.flush();
+                final String label = switch (format) {
+                    case CSV -> "CSV";
+                    case TXT -> "TXT";
+                    case LATEX -> "LaTeX";
+                };
+                runOnUiThread(() -> {
+                    if (id != exportRequestId || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    statusView.setText(getString(R.string.truth_export_done, label, name));
+                    Toast.makeText(this, getString(R.string.truth_export_done, label, name),
+                            Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (id != exportRequestId || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    showActionError(getString(R.string.truth_export_failed) + "："
+                            + describe(error));
+                });
+            }
+        });
+    }
+
+    private void buildCircuitFromExpressions() {
+        if (!hasTable || currentTable == null) {
+            Toast.makeText(this, R.string.truth_build_no_table, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (currentTable.outputCount() == 0) {
+            showActionError(getString(R.string.truth_build_no_output));
+            return;
+        }
+        if (currentResults.size() != currentTable.outputCount()) {
+            showActionError(getString(R.string.truth_build_failed));
+            return;
+        }
+        final List<String> expressions = new ArrayList<>(currentResults.size());
+        for (final BooleanExpression.Result result : currentResults) {
+            if (!result.isAvailable()) {
+                showActionError(getString(R.string.truth_build_unavailable,
+                        result.outputName(), result.message()));
+                return;
+            }
+            expressions.add(result.expression());
+        }
+        final List<String> inputs = List.copyOf(currentTable.inputNames());
+        final List<String> outputs = List.copyOf(currentTable.outputNames());
+        if (currentTask != null) {
+            currentTask.cancel(true);
+        }
+        if (executor == null || executor.isShutdown() || isFinishing() || isDestroyed()) {
+            return;
+        }
+        final int id = ++requestId;
+        final String previousStatus = statusView.getText().toString();
+        statusView.setText(R.string.truth_build_loading);
+        currentTask = executor.submit(() -> {
+            try {
+                final CircProject generated = ExpressionCircuitBuilder.buildFromExpressions(
+                        inputs, outputs, expressions);
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("已取消");
+                }
+                runOnUiThread(() -> {
+                    if (id != requestId || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    statusView.setText(previousStatus);
+                    Toast.makeText(this, R.string.truth_build_done, Toast.LENGTH_SHORT).show();
+                    CircDocumentActivity.open(this, generated);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (id != requestId || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    statusView.setText(previousStatus);
+                    showActionError(getString(R.string.truth_build_failed) + "："
+                            + describe(error));
+                });
+            }
+        });
+    }
+
+    private void showActionError(String message) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.truth_action_error)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    private static String describe(Exception error) {
+        return error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
     private TextView makeCell(String text, int color, boolean bold) {
         final TextView view = new TextView(this);
         view.setText(text);
@@ -514,9 +926,12 @@ public final class TruthTableActivity extends Activity {
         expressionView.setText("");
         tableLayout.removeAllViews();
         hasTable = false;
+        currentTable = null;
+        currentResults = List.of();
         kmapMode = false;
         kmapView.clearMap();
         applyMode();
+        updateActionButtons();
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 

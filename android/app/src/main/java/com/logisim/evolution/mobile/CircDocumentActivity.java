@@ -2,12 +2,19 @@ package com.logisim.evolution.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.annotation.SuppressLint;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.ViewGroup;
@@ -19,6 +26,8 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.AutoSaveController;
+import com.logisim.evolution.mobile.core.CircDraftStore;
 import com.logisim.evolution.mobile.core.CircEditHistory;
 import com.logisim.evolution.mobile.core.CircFileStore;
 import com.logisim.evolution.mobile.core.CircProject;
@@ -27,6 +36,7 @@ import com.logisim.evolution.mobile.core.CircProjectMerger;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.CircXmlWriter;
+import com.logisim.evolution.mobile.core.RecentProjectStore;
 import com.logisim.evolution.mobile.core.Simulator;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TimedSimulation;
@@ -36,12 +46,15 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,8 +70,35 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private static final int REQUEST_EXPORT_IMAGE = 43;
     private static final int REQUEST_MERGE = 44;
     private static final int REQUEST_EXPORT_SUBCIRCUIT = 45;
+    private static final int REQUEST_EXPORT_PDF = 46;
     private static final int GRID = 10;
+    private static final long AUTO_SAVE_DEBOUNCE_MS = 1200L;
+    private static final int RECENT_OK = 0;
+    private static final int RECENT_PERMISSION_LOST = 1;
+    private static final int RECENT_MISSING = 2;
+    private static final int RECENT_INVALID = 3;
     private static CircProject pendingProject;
+
+    private static final class DraftSnapshot {
+        final int epoch;
+        final long revision;
+        final CircProject project;
+        final String circuitName;
+        final String sourceUri;
+        final String sourceLabel;
+        final long timestamp;
+
+        DraftSnapshot(int epoch, long revision, CircProject project, String circuitName,
+                String sourceUri, String sourceLabel, long timestamp) {
+            this.epoch = epoch;
+            this.revision = revision;
+            this.project = project;
+            this.circuitName = circuitName == null ? "" : circuitName;
+            this.sourceUri = sourceUri == null ? "" : sourceUri;
+            this.sourceLabel = sourceLabel == null ? "" : sourceLabel;
+            this.timestamp = timestamp;
+        }
+    }
 
     /** One searchable catalog entry from shared/component-catalog.json. */
     private record CatalogItem(String library, String name) {
@@ -89,6 +129,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private CircDocumentView canvas;
     private TextView status;
     private TextView simStatus;
+    private TextView saveStatus;
     private TextView outputs;
     private TextView editStatus;
     private Button startButton;
@@ -113,6 +154,21 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private int selectedIndex = -1;
     private CatalogItem pendingPlacement;
     private List<CatalogItem> catalog;
+    private AutoSaveController autoSaveController;
+    private RecentProjectRepository recentRepository;
+    private CircDraftStore draftStore;
+    private String sourceUri = "";
+    private String sourceLabel = "";
+    private boolean closingNormally;
+    private boolean recoveryPromptActive;
+    private boolean draftCheckPending = true;
+    private boolean draftSaveFailed;
+    private volatile boolean workspaceHasOpenDraft;
+    private final Object draftLock = new Object();
+    private int workspaceEpoch;
+    private long draftRevision;
+    private android.window.OnBackInvokedCallback backCallback;
+    private long lastCommittedRevision;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -123,10 +179,18 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = this::normalClose;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        }
         store = new CircFileStore(this);
+        draftStore = new CircDraftStore(new File(getFilesDir(), "circ_drafts"));
+        recentRepository = new RecentProjectRepository(this);
         canvas = findViewById(R.id.circ_canvas);
         status = findViewById(R.id.circ_status);
         simStatus = findViewById(R.id.circ_sim_status);
+        saveStatus = findViewById(R.id.circ_save_status);
         outputs = findViewById(R.id.circ_outputs);
         editStatus = findViewById(R.id.circ_edit_status);
         startButton = findViewById(R.id.btn_circ_start);
@@ -166,22 +230,27 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
         });
         canvas.setListener(this);
+        setupAutoSave();
         findViewById(R.id.btn_circ_open).setOnClickListener(view -> openProject());
+        findViewById(R.id.btn_circ_recent).setOnClickListener(view -> showRecentProjects());
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
         findViewById(R.id.btn_circ_image).setOnClickListener(view -> exportImageDocument());
+        findViewById(R.id.btn_circ_pdf).setOnClickListener(view -> exportPdfDocument());
+        findViewById(R.id.btn_circ_share).setOnClickListener(view -> shareImage());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         startButton.setOnClickListener(view -> toggleRun());
         findViewById(R.id.btn_circ_step).setOnClickListener(view -> stepSimulation(false));
         findViewById(R.id.btn_circ_half_cycle).setOnClickListener(view -> stepSimulation(true));
         findViewById(R.id.btn_circ_reset_time).setOnClickListener(view -> resetSimulationTime());
         findViewById(R.id.btn_circ_speed).setOnClickListener(view -> cycleSpeed());
-        findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
+        findViewById(R.id.btn_circ_back).setOnClickListener(view -> normalClose());
         findViewById(R.id.btn_circ_test_vector).setOnClickListener(view -> {
             if (project != null && circuit != null) {
                 TestVectorActivity.open(this, project, circuit.name());
             }
         });
         findViewById(R.id.btn_circ_hex).setOnClickListener(view -> openHexEditor());
+        findViewById(R.id.btn_circ_pla).setOnClickListener(view -> openPlaEditor());
         findViewById(R.id.btn_circ_truth).setOnClickListener(view -> {
             if (project != null && circuit != null) {
                 TruthTableActivity.open(this, project, circuit.name());
@@ -201,9 +270,12 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         catalogButton.setOnClickListener(view -> openCatalog());
         mergeButton.setOnClickListener(view -> mergeProject());
         exportSubButton.setOnClickListener(view -> exportSubcircuit());
+        checkPendingDraft();
         final CircProject pending = pendingProject;
         pendingProject = null;
         if (pending != null) {
+            sourceUri = "";
+            sourceLabel = getString(R.string.circ_draft_source_memory);
             final int generation = beginLoad();
             io.execute(() -> showProject(pending, generation));
         } else if (getIntent().getData() == null) {
@@ -213,9 +285,425 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         updateRunControls();
         updateEditUi();
+        updateSaveStatusUi();
+    }
+
+    private void setupAutoSave() {
+        autoSaveController = new AutoSaveController(
+                new AutoSaveController.Scheduler() {
+                    @Override
+                    public void schedule(Runnable task, long delayMillis) {
+                        handler.postDelayed(task, delayMillis);
+                    }
+
+                    @Override
+                    public void cancel(Runnable task) {
+                        handler.removeCallbacks(task);
+                    }
+                },
+                this::saveDraftDebounced,
+                AUTO_SAVE_DEBOUNCE_MS);
+        autoSaveController.setListener(new AutoSaveController.Listener() {
+            @Override
+            public void onDirtyChanged(boolean dirty) {
+                updateSaveStatusUi();
+                updateEditUi();
+            }
+
+            @Override
+            public void onSaveResult(boolean success) {
+                if (success) {
+                    draftSaveFailed = false;
+                } else {
+                    draftSaveFailed = true;
+                }
+                updateSaveStatusUi();
+                updateEditUi();
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Draft autosave, recovery and recent projects
+
+    private void checkPendingDraft() {
+        draftCheckPending = true;
+        io.execute(() -> {
+            final CircDraftStore.LoadResult result = draftStore.load();
+            runOnUiThread(() -> {
+                if (!isAlive()) {
+                    return;
+                }
+                draftCheckPending = false;
+                if (result.status() == CircDraftStore.LoadResult.Status.VALID) {
+                    showRecoveryDialog(result.draft());
+                } else if (result.status() == CircDraftStore.LoadResult.Status.CORRUPT) {
+                    showCorruptDraftDialog(result.message());
+                } else if (autoSaveController != null && autoSaveController.isDirty()) {
+                    autoSaveController.saveNow();
+                }
+            });
+        });
+    }
+
+    private void showRecoveryDialog(CircDraftStore.Draft draft) {
+        recoveryPromptActive = true;
+        final String when = draft.timestamp() > 0
+                ? DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                        .format(new Date(draft.timestamp()))
+                : getString(R.string.recovery_unknown_time);
+        final String name = draft.circuitName().isEmpty()
+                ? findDraftCircuitName(draft.project()) : draft.circuitName();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recovery_title)
+                .setMessage(getString(R.string.recovery_message, name, when))
+                .setCancelable(false)
+                .setPositiveButton(R.string.recovery_restore,
+                        (dialog, which) -> restoreDraft(draft))
+                .setNegativeButton(R.string.recovery_discard,
+                        (dialog, which) -> discardDraft())
+                .show();
+    }
+
+    private static String findDraftCircuitName(CircProject project) {
+        final String main = project.mainCircuitName();
+        if (main != null && !main.isEmpty()) {
+            return main;
+        }
+        return project.circuits().isEmpty() ? "" : project.circuits().get(0).name();
+    }
+
+    private void showCorruptDraftDialog(String message) {
+        recoveryPromptActive = true;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recovery_corrupt_title)
+                .setMessage(getString(R.string.recovery_corrupt_message, message))
+                .setCancelable(false)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
+                    clearDraftState(true);
+                    recoveryPromptActive = false;
+                    if (autoSaveController != null) {
+                        autoSaveController.resetClean();
+                    }
+                    updateSaveStatusUi();
+                    updateEditUi();
+                })
+                .show();
+    }
+
+    private void restoreDraft(CircDraftStore.Draft draft) {
+        recoveryPromptActive = false;
+        final CircProject loaded = draft.project();
+        final CircProject.Circuit selected;
+        final CircSimulationMapper.MappingResult mapped;
+        try {
+            CircProject.Circuit candidate = draft.circuitName().isEmpty()
+                    ? null : loaded.circuit(draft.circuitName());
+            if (candidate == null) {
+                candidate = loaded.mainCircuitName() == null
+                        ? loaded.circuits().get(0)
+                        : loaded.circuit(loaded.mainCircuitName());
+            }
+            if (candidate == null) {
+                throw new IOException("Project has no main circuit");
+            }
+            selected = candidate;
+            mapped = SubcircuitExpander.expand(loaded, selected.name());
+        } catch (IOException | RuntimeException error) {
+            showError(error);
+            return;
+        }
+        sourceUri = draft.sourceUri();
+        sourceLabel = draft.sourceLabel();
+        beginLoad();
+        applyCircuit(loaded, selected, mapped, true);
+        workspaceHasOpenDraft = true;
+        draftSaveFailed = false;
+        if (autoSaveController != null) {
+            autoSaveController.resetClean();
+        }
+        if (!sourceUri.isEmpty()) {
+            recordCurrentRecent();
+        }
+        updateSaveStatusUi();
+        updateEditUi();
+        Toast.makeText(this, R.string.recovery_restored, Toast.LENGTH_SHORT).show();
+    }
+
+    private void discardDraft() {
+        recoveryPromptActive = false;
+        clearDraftState(true);
+        if (autoSaveController != null) {
+            autoSaveController.resetClean();
+        }
+        updateSaveStatusUi();
+        updateEditUi();
+        Toast.makeText(this, R.string.recovery_discarded, Toast.LENGTH_SHORT).show();
+    }
+
+    private void clearDraftState(boolean deleteFile) {
+        synchronized (draftLock) {
+            workspaceEpoch++;
+            lastCommittedRevision = ++draftRevision;
+            if (deleteFile) {
+                draftStore.clear();
+            }
+        }
+        workspaceHasOpenDraft = false;
+        draftSaveFailed = false;
+    }
+
+    private void completeDraftAfterExport() {
+        if (autoSaveController != null) {
+            autoSaveController.cancel();
+            autoSaveController.resetClean();
+        }
+        clearDraftState(true);
+        updateSaveStatusUi();
+        updateEditUi();
+    }
+
+    private void normalClose() {
+        if (recoveryPromptActive) {
+            return;
+        }
+        closingNormally = true;
+        if (autoSaveController != null) {
+            autoSaveController.cancel();
+            autoSaveController.resetClean();
+        }
+        clearDraftState(true);
+        finish();
+    }
+
+    @SuppressLint("GestureBackNavigation")
+    @Override
+    public void onBackPressed() {
+        normalClose();
+    }
+
+    private boolean saveDraftDebounced() {
+        if (recoveryPromptActive || draftCheckPending) {
+            return false;
+        }
+        final DraftSnapshot snapshot = captureDraftSnapshot();
+        if (snapshot == null) {
+            return false;
+        }
+        io.execute(() -> {
+            final boolean success = writeDraftSnapshot(snapshot);
+            runOnUiThread(() -> {
+                if (!isAlive() || !isWorkspaceCurrent(snapshot.epoch)) {
+                    return;
+                }
+                if (autoSaveController != null) {
+                    autoSaveController.onBackgroundSaveResult(success);
+                }
+                updateSaveStatusUi();
+                updateEditUi();
+            });
+        });
+        return true;
+    }
+
+    private DraftSnapshot captureDraftSnapshot() {
+        synchronized (draftLock) {
+            if (project == null) {
+                return null;
+            }
+            return new DraftSnapshot(workspaceEpoch, ++draftRevision, project,
+                    circuit == null ? "" : circuit.name(), sourceUri, sourceLabel,
+                    System.currentTimeMillis());
+        }
+    }
+
+    private boolean writeDraftSnapshot(DraftSnapshot snapshot) {
+        synchronized (draftLock) {
+            if (snapshot.epoch != workspaceEpoch) {
+                return true;
+            }
+            if (snapshot.revision <= lastCommittedRevision) {
+                return true;
+            }
+            final boolean saved = draftStore.save(snapshot.project,
+                    snapshot.circuitName, snapshot.sourceUri, snapshot.sourceLabel,
+                    snapshot.timestamp);
+            if (saved) {
+                lastCommittedRevision = snapshot.revision;
+                workspaceHasOpenDraft = true;
+            }
+            return saved;
+        }
+    }
+
+    private boolean isWorkspaceCurrent(int epoch) {
+        synchronized (draftLock) {
+            return epoch == workspaceEpoch;
+        }
+    }
+
+    private void markDraftEdited() {
+        if (recoveryPromptActive || autoSaveController == null || project == null) {
+            return;
+        }
+        draftSaveFailed = false;
+        autoSaveController.markEdited();
+        updateSaveStatusUi();
+        updateEditUi();
+    }
+
+    private void updateSaveStatusUi() {
+        if (saveStatus == null) {
+            return;
+        }
+        final boolean dirty = autoSaveController != null && autoSaveController.isDirty();
+        if (draftSaveFailed) {
+            saveStatus.setText(R.string.circ_save_failed);
+        } else if (dirty) {
+            saveStatus.setText(R.string.circ_save_dirty);
+        } else if (workspaceHasOpenDraft) {
+            saveStatus.setText(R.string.circ_save_saved);
+        } else {
+            saveStatus.setText(R.string.circ_save_clean);
+        }
+    }
+
+    private void recordCurrentRecent() {
+        if (sourceUri == null || sourceUri.isEmpty()) {
+            return;
+        }
+        final String title = sourceLabel == null || sourceLabel.isEmpty()
+                ? getString(R.string.recent_untitled) : sourceLabel;
+        recentRepository.record("uri:" + sourceUri, RecentProjectStore.KIND_URI,
+                title, sourceUri, System.currentTimeMillis());
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    name = cursor.getString(index);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to the URI path below.
+        }
+        if (name == null || name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        return name == null || name.isEmpty() ? getString(R.string.recent_untitled) : name;
+    }
+
+    private void showRecentProjects() {
+        final RecentProjectStore store = recentRepository.load();
+        final List<RecentProjectStore.Entry> entries = new ArrayList<>();
+        for (RecentProjectStore.Entry entry : store.entries()) {
+            if (entry.isUriProject()) {
+                entries.add(entry);
+            }
+        }
+        if (entries.isEmpty()) {
+            Toast.makeText(this, R.string.recent_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final DateFormat timeFormat = DateFormat.getDateTimeInstance(
+                DateFormat.SHORT, DateFormat.SHORT);
+        final String[] labels = new String[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            final RecentProjectStore.Entry entry = entries.get(i);
+            final String status = recentStatusLabel(probeRecent(entry));
+            final String time = entry.lastOpenedAt() > 0
+                    ? timeFormat.format(new Date(entry.lastOpenedAt()))
+                    : getString(R.string.recovery_unknown_time);
+            labels[i] = getString(R.string.recent_item_format, entry.title(),
+                    getString(R.string.recent_kind_uri), status, time);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recent_title)
+                .setItems(labels, (dialog, which) -> handleRecentClick(entries.get(which)))
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private int probeRecent(RecentProjectStore.Entry entry) {
+        if (entry.uri() == null || entry.uri().isEmpty()) {
+            return RECENT_MISSING;
+        }
+        final Uri uri;
+        try {
+            uri = Uri.parse(entry.uri());
+        } catch (RuntimeException error) {
+            return RECENT_INVALID;
+        }
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            return input != null ? RECENT_OK : RECENT_MISSING;
+        } catch (SecurityException error) {
+            return RECENT_PERMISSION_LOST;
+        } catch (java.io.FileNotFoundException error) {
+            return RECENT_MISSING;
+        } catch (Exception error) {
+            return RECENT_INVALID;
+        }
+    }
+
+    private String recentStatusLabel(int status) {
+        switch (status) {
+            case RECENT_OK:
+                return getString(R.string.recent_status_ok);
+            case RECENT_PERMISSION_LOST:
+                return getString(R.string.recent_status_permission);
+            case RECENT_MISSING:
+                return getString(R.string.recent_status_missing);
+            default:
+                return getString(R.string.recent_status_invalid);
+        }
+    }
+
+    private void handleRecentClick(RecentProjectStore.Entry entry) {
+        final int status = probeRecent(entry);
+        if (status != RECENT_OK) {
+            showRecentUnavailable(entry, status);
+            return;
+        }
+        final Uri uri;
+        try {
+            uri = Uri.parse(entry.uri());
+        } catch (RuntimeException error) {
+            showRecentUnavailable(entry, RECENT_INVALID);
+            return;
+        }
+        recentRepository.record(entry.id(), RecentProjectStore.KIND_URI,
+                entry.title(), entry.uri(), System.currentTimeMillis());
+        loadUri(uri);
+        Toast.makeText(this, R.string.recent_opened, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showRecentUnavailable(RecentProjectStore.Entry entry, int status) {
+        final int messageRes = status == RECENT_PERMISSION_LOST
+                ? R.string.recent_permission_message
+                : status == RECENT_MISSING
+                        ? R.string.recent_missing_message
+                        : R.string.recent_invalid_message;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recent_unavailable_title)
+                .setMessage(getString(messageRes, entry.title()))
+                .setPositiveButton(R.string.recent_retry,
+                        (dialog, which) -> handleRecentClick(entry))
+                .setNeutralButton(R.string.recent_remove, (dialog, which) -> {
+                    recentRepository.remove(entry.id());
+                    Toast.makeText(this, R.string.recent_removed,
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
     }
 
     private void loadSample() {
+        sourceUri = "";
+        sourceLabel = getString(R.string.circ_draft_source_sample);
         final int generation = beginLoad();
         io.execute(() -> {
             try (InputStream input = getAssets().open("half-adder.circ")) {
@@ -266,7 +754,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     if (generation != loadGeneration || !isAlive()) {
                         return;
                     }
-                    applyCircuit(loaded, selected, mapped);
+                    applyCircuit(loaded, selected, mapped, false);
                 });
             } catch (RuntimeException error) {
                 showErrorIfCurrent(error, generation);
@@ -275,7 +763,20 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     }
 
     private void applyCircuit(CircProject loaded, CircProject.Circuit selected,
-            CircSimulationMapper.MappingResult mapped) {
+            CircSimulationMapper.MappingResult mapped, boolean newWorkspace) {
+        if (newWorkspace) {
+            synchronized (draftLock) {
+                workspaceEpoch++;
+                lastCommittedRevision = draftRevision;
+            }
+            if (autoSaveController != null) {
+                autoSaveController.cancel();
+                autoSaveController.resetClean();
+            }
+            workspaceHasOpenDraft = false;
+            draftSaveFailed = false;
+            recordCurrentRecent();
+        }
         project = loaded;
         circuit = selected;
         mapping = mapped;
@@ -291,6 +792,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         recompute();
         updateRunControls();
         updateEditUi();
+        updateSaveStatusUi();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -647,6 +1149,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         recompute();
         updateRunControls();
         updateEditUi();
+        markDraftEdited();
         if (restore.hasFailures()) {
             Toast.makeText(this, getString(R.string.circ_pin_restore_failed, restore.failed()),
                     Toast.LENGTH_LONG).show();
@@ -710,6 +1213,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         recompute();
         updateRunControls();
         updateEditUi();
+        markDraftEdited();
         if (restore.hasFailures()) {
             Toast.makeText(this, getString(R.string.circ_pin_restore_failed, restore.failed()),
                     Toast.LENGTH_LONG).show();
@@ -751,19 +1255,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         if (editStatus != null) {
             editStatus.setVisibility(editMode && hasProject ? TextView.VISIBLE : TextView.GONE);
             if (editMode && hasProject) {
+                final String line;
                 if (pendingPlacement != null) {
-                    editStatus.setText(getString(R.string.circ_placement_armed,
-                            pendingPlacement.name() + " · " + pendingPlacement.library()));
+                    line = getString(R.string.circ_placement_armed,
+                            pendingPlacement.name() + " · " + pendingPlacement.library());
                 } else if (hasSelection) {
                     final CircProject.Component component = circuit.components().get(selectedIndex);
                     final String label = component.attribute("label");
                     final String shown = label == null || label.isEmpty()
                             ? component.name() : label;
-                    editStatus.setText(getString(R.string.circ_edit_selected,
-                            shown, component.name()));
+                    line = getString(R.string.circ_edit_selected,
+                            shown, component.name());
                 } else {
-                    editStatus.setText(R.string.circ_edit_none);
+                    line = getString(R.string.circ_edit_none);
                 }
+                final boolean dirty = autoSaveController != null
+                        && autoSaveController.isDirty();
+                editStatus.setText(dirty
+                        ? line + getString(R.string.circ_dirty_suffix) : line);
             }
         }
     }
@@ -991,13 +1500,20 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         startActivityForResult(intent, REQUEST_EXPORT);
     }
 
-    private void exportImageDocument() {
+    private boolean requireExportableCircuit() {
         if (project == null || circuit == null) {
             Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
-            return;
+            return false;
         }
         if (circuit.components().isEmpty() && circuit.wires().isEmpty()) {
             Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        return true;
+    }
+
+    private void exportImageDocument() {
+        if (!requireExportableCircuit()) {
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -1005,6 +1521,123 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 .setType("image/png")
                 .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".png");
         startActivityForResult(intent, REQUEST_EXPORT_IMAGE);
+    }
+
+    private void exportPdfDocument() {
+        if (!requireExportableCircuit()) {
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/pdf")
+                .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".pdf");
+        startActivityForResult(intent, REQUEST_EXPORT_PDF);
+    }
+
+    private void writePdf(Uri uri) {
+        final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport(
+                CircExportHelper.PDF_MAX_BITMAP_SIDE,
+                CircExportHelper.PDF_MAX_BITMAP_PIXELS);
+        if (snapshot == null) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final android.content.ContentResolver resolver = getContentResolver();
+        io.execute(() -> {
+            try {
+                Bitmap bitmap = snapshot.render();
+                try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                    if (out == null) {
+                        throw new IOException("Cannot open output stream");
+                    }
+                    CircExportHelper.writePdf(bitmap, out);
+                } finally {
+                    bitmap.recycle();
+                }
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this, R.string.circ_pdf_exported,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                showExportError(R.string.circ_pdf_error, error, true);
+            }
+        });
+    }
+
+    private void shareImage() {
+        if (!requireExportableCircuit()) {
+            return;
+        }
+        final String circuitName = circuit.name();
+        final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
+        if (snapshot == null) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final android.content.Context appContext = getApplicationContext();
+        io.execute(() -> {
+            try {
+                Bitmap bitmap = snapshot.render();
+                final File file;
+                try {
+                    file = CircExportHelper.createSharePng(appContext, circuitName, bitmap);
+                } finally {
+                    bitmap.recycle();
+                }
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        launchShare(file);
+                    }
+                });
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                showExportError(R.string.circ_share_error, error, false);
+            }
+        });
+    }
+
+    private void launchShare(File file) {
+        final Uri uri;
+        try {
+            uri = CircFileProvider.getUriForFile(this, file);
+        } catch (RuntimeException error) {
+            showExportError(R.string.circ_share_error, error, false);
+            return;
+        }
+        final Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newUri(getContentResolver(), file.getName(), uri));
+        final List<ResolveInfo> targets = getPackageManager().queryIntentActivities(
+                send, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+        if (targets == null || targets.isEmpty()) {
+            Toast.makeText(this, R.string.circ_share_no_target, Toast.LENGTH_LONG).show();
+            return;
+        }
+        final Intent chooser = Intent.createChooser(send, getString(R.string.circ_share_chooser));
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(chooser);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, R.string.circ_share_no_target, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showExportError(int messageFormat, Throwable error, boolean updateStatus) {
+        final String message = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        runOnUiThread(() -> {
+            if (!isAlive()) {
+                return;
+            }
+            final String text = getString(messageFormat, message);
+            if (updateStatus) {
+                status.setText(text);
+            }
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        });
     }
 
     private void writeImage(Uri uri) {
@@ -1065,18 +1698,37 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         Uri uri = data.getData();
         if (requestCode == REQUEST_OPEN) {
-            getContentResolver().takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException | IllegalArgumentException ignored) {
+                // Some providers grant only transient access; the read still works.
+            }
             loadUri(uri);
         } else if (requestCode == REQUEST_EXPORT_IMAGE) {
             writeImage(uri);
+        } else if (requestCode == REQUEST_EXPORT_PDF) {
+            writePdf(uri);
         } else if (requestCode == REQUEST_EXPORT) {
             final CircProject exportSnapshot = project;
+            final String exportUri = uri.toString();
+            final String exportLabel = displayName(uri);
             io.execute(() -> {
                 try {
                     store.writeProject(uri, exportSnapshot);
-                    runOnUiThread(() -> Toast.makeText(this, R.string.circ_exported,
-                            Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> {
+                        if (!isAlive()) {
+                            return;
+                        }
+                        if (project == exportSnapshot) {
+                            completeDraftAfterExport();
+                        }
+                        recentRepository.record("uri:" + exportUri,
+                                RecentProjectStore.KIND_URI, exportLabel, exportUri,
+                                System.currentTimeMillis());
+                        Toast.makeText(this, R.string.circ_exported,
+                                Toast.LENGTH_SHORT).show();
+                    });
                 } catch (IOException | RuntimeException error) {
                     showError(error);
                 }
@@ -1091,6 +1743,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     }
 
     private void loadUri(Uri uri) {
+        sourceUri = uri == null ? "" : uri.toString();
+        sourceLabel = uri == null ? "" : displayName(uri);
         final int generation = beginLoad();
         status.setText(R.string.circ_loading);
         io.execute(() -> {
@@ -1120,8 +1774,53 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             if (generation != loadGeneration || !isAlive()) {
                 return;
             }
-            applyCircuit(loaded, main, mapped);
+            applyCircuit(loaded, main, mapped, true);
         });
+    }
+
+    private void openPlaEditor() {
+        if (project == null || circuit == null || mapping == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final var indices = new ArrayList<Integer>();
+        final var labels = new ArrayList<String>();
+        for (int i = 0; i < circuit.components().size(); i++) {
+            final var info = mapping.info("c" + i);
+            final var component = circuit.components().get(i);
+            if (info == null || info.kind() != CircSimulationMapper.Kind.PLA
+                    || !"PLA".equalsIgnoreCase(component.name())) {
+                continue;
+            }
+            indices.add(i);
+            final String label = component.attribute("label");
+            labels.add((label == null || label.isBlank() ? "PLA" : label) + " · #" + i);
+        }
+        if (indices.isEmpty()) {
+            Toast.makeText(this, R.string.circ_no_pla, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String circuitName = circuit.name();
+        if (indices.size() == 1) {
+            PlaEditorActivity.open(this, project, circuitName, indices.get(0), updated -> {
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        applyEdit(updated);
+                    }
+                });
+            });
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.circ_select_pla)
+                .setItems(labels.toArray(new String[0]), (dialog, which) ->
+                        PlaEditorActivity.open(this, project, circuitName, indices.get(which),
+                                updated -> runOnUiThread(() -> {
+                                    if (isAlive()) {
+                                        applyEdit(updated);
+                                    }
+                                })))
+                .show();
     }
 
     private void openHexEditor() {
@@ -1316,13 +2015,42 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     @Override
     protected void onPause() {
         controller.pause();
+        if (autoSaveController != null) {
+            autoSaveController.cancel();
+        }
         handler.removeCallbacksAndMessages(null);
+        if (!closingNormally && !recoveryPromptActive && !draftCheckPending
+                && project != null && autoSaveController != null) {
+            final boolean needsFlush;
+            synchronized (draftLock) {
+                needsFlush = autoSaveController.isDirty()
+                        || workspaceHasOpenDraft
+                        || draftRevision > lastCommittedRevision;
+            }
+            if (needsFlush) {
+                final DraftSnapshot snapshot = captureDraftSnapshot();
+                if (snapshot != null) {
+                    final boolean saved = writeDraftSnapshot(snapshot);
+                    if (saved) {
+                        autoSaveController.resetClean();
+                        draftSaveFailed = false;
+                    } else {
+                        autoSaveController.onBackgroundSaveResult(false);
+                    }
+                    updateSaveStatusUi();
+                }
+            }
+        }
         updateRunControls();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            backCallback = null;
+        }
         controller.detach();
         handler.removeCallbacksAndMessages(null);
         io.shutdownNow();

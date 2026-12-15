@@ -82,6 +82,7 @@ public final class CircXmlReader {
     private static CircProject parseProject(XmlPullParser parser)
             throws IOException, XmlPullParserException {
         int event = parser.getEventType();
+        final var prologue = new ArrayList<CircProject.XmlNode>();
         while (true) {
             rejectForbiddenEvent(parser, event);
             if (event == XmlPullParser.END_DOCUMENT) {
@@ -89,11 +90,19 @@ public final class CircXmlReader {
             }
             if (event == XmlPullParser.START_TAG) {
                 if (isSentinel(parser)) {
-                    parseSentinel(parser);
+                    prologue.add(parseSentinel(parser));
                     event = parser.next();
                     continue;
                 }
                 break;
+            }
+            if (event == XmlPullParser.COMMENT) {
+                prologue.add(CircProject.XmlNode.comment(parser.getText()));
+            } else if (event == XmlPullParser.CDSECT) {
+                prologue.add(CircProject.XmlNode.cdata(parser.getText()));
+            } else if (event == XmlPullParser.TEXT && parser.getText() != null
+                    && !isWhitespace(parser.getText())) {
+                prologue.add(CircProject.XmlNode.text(parser.getText()));
             }
             event = parser.next();
         }
@@ -186,20 +195,28 @@ public final class CircXmlReader {
         }
 
         int trailing = parser.next();
+        final var epilogue = new ArrayList<CircProject.XmlNode>();
         while (trailing != XmlPullParser.END_DOCUMENT) {
             rejectForbiddenEvent(parser, trailing);
             if (trailing == XmlPullParser.START_TAG) {
                 if (isSentinel(parser)) {
-                    parseSentinel(parser);
+                    epilogue.add(parseSentinel(parser));
                 } else {
                     throw new IOException(
                             "Unexpected element after </project>: <" + parser.getName() + ">");
                 }
+            } else if (trailing == XmlPullParser.COMMENT) {
+                epilogue.add(CircProject.XmlNode.comment(parser.getText()));
+            } else if (trailing == XmlPullParser.CDSECT) {
+                epilogue.add(CircProject.XmlNode.cdata(parser.getText()));
+            } else if (trailing == XmlPullParser.TEXT && parser.getText() != null
+                    && !isWhitespace(parser.getText())) {
+                epilogue.add(CircProject.XmlNode.text(parser.getText()));
             }
             trailing = parser.next();
         }
         return new CircProject(attributes, mainCircuitName, libraries, circuits, parts,
-                mainExtraAttributes, mainExtraChildren);
+                mainExtraAttributes, mainExtraChildren, prologue, epilogue);
     }
 
     private static CircProject.Circuit parseCircuit(XmlPullParser parser)

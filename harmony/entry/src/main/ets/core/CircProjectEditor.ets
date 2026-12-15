@@ -270,6 +270,35 @@ export class CircProjectEditor {
     return true;
   }
 
+  /** Applies free-form component attributes (for example a PLA table) as one undo step. */
+  updateComponentAttributes(index: number, changes: Record<string, string>): boolean {
+    const circuit: CircCircuit | null = this.currentCircuit();
+    if (circuit === null || index < 0 || index >= circuit.components.length) {
+      return false;
+    }
+    const component: CircComponent = circuit.components[index];
+    const names: string[] = Object.keys(changes);
+    const planned: PlannedAttribute[] = [];
+    for (let i: number = 0; i < names.length; i++) {
+      const name: string = names[i];
+      const value: string = changes[name];
+      if (typeof value !== 'string') {
+        throw new Error('Attribute "' + name + '" must be a string');
+      }
+      if (component.attributes[name] !== value) {
+        planned.push({ name: name, value: value });
+      }
+    }
+    if (planned.length === 0) {
+      return false;
+    }
+    this.history.record(circuit);
+    for (let i: number = 0; i < planned.length; i++) {
+      component.attributes[planned[i].name] = planned[i].value;
+    }
+    return true;
+  }
+
   setComponentAttribute(index: number, name: string, value: string): boolean {
     if (name === 'label') {
       return this.updateComponent(index, { label: value });

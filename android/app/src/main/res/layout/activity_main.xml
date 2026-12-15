@@ -18,6 +18,18 @@
         android:textColor="@color/text_primary"
         android:textSize="13sp" />
 
+    <TextView
+        android:id="@+id/save_status_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="6dp"
+        android:text="@string/save_status_saved"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
     <com.logisim.evolution.mobile.CircuitView
         android:id="@+id/circuit_view"
         android:layout_width="match_parent"
@@ -141,6 +153,11 @@
                     android:id="@+id/btn_save"
                     style="@style/Widget.LogisimMobile.Button"
                     android:text="@string/btn_save" />
+
+                <Button
+                    android:id="@+id/btn_recent"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/recent_projects" />
 
                 <Button
                     android:id="@+id/btn_open_circ"

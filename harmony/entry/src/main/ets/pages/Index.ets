@@ -1,8 +1,14 @@
-import { CompType } from '../model/CircuitEngine';
+import { CompType, parseCircuitJson } from '../model/CircuitEngine';
+import type { Circuit } from '../model/CircuitEngine';
 import { LegacyCircMigrator } from '../core/LegacyCircMigrator';
 import type { CircProject } from '../core/CircProject';
 import { CircDocumentPanel } from '../view/CircDocumentPanel';
 import { CircuitStore } from '../store/CircuitStore';
+import { AutoSaveSession, AUTO_SAVE_DELAY_MS } from '../store/AutoSaveSession';
+import type { SaveReason } from '../store/AutoSaveSession';
+import { SystemTimerScheduler } from '../store/AutoSaveController';
+import { DEFAULT_RECENT_LIMIT, RECENT_KIND_LEGACY, RecentProjects } from '../store/RecentProjects';
+import type { RecentProject } from '../store/RecentProjects';
 import { CircuitCanvas, MODE_SELECT, MODE_CONNECT, MODE_DELETE } from '../view/CircuitCanvas';
 
 interface PaletteItem {
@@ -40,7 +46,14 @@ struct Index {
   @State editLabel: string = '';
   @State clipboardReady: boolean = false;
   @State showCirc: boolean = false;
+  @State dirty: boolean = false;
+  @State saveStateText: string = '已保存';
+  @State showRecent: boolean = false;
+  @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
+  private session: AutoSaveSession | null = null;
+  private recoveryPendingDecision: boolean = false;
+  private recoveryChecked: boolean = false;
 
   aboutToAppear(): void {
     this.canvas.onStatus = (text: string): void => {
@@ -55,7 +68,11 @@ struct Index {
     this.canvas.onZoom = (value: number): void => {
       this.zoomText = Math.round(value * 100) + '%';
     };
-    this.ensureStore();
+    this.ensureSession();
+    if (this.session === null) {
+      return;
+    }
+    this.recentItems = this.session.loadStoredRecent();
     const saved: string = this.store.load();
     if (saved.length > 0) {
       const error: string | null = this.canvas.engine.loadJson(saved);
@@ -63,13 +80,56 @@ struct Index {
         this.status = '已恢复上次保存的电路：' + this.canvas.engine.circuit.name;
       }
     }
+    this.session.initialize(this.canvas.engine.saveJson(), this.canvas.engine.circuit.name);
     this.refreshInfo();
+  }
+
+  onPageShow(): void {
+    if (this.recoveryChecked) {
+      return;
+    }
+    this.recoveryChecked = true;
+    setTimeout((): void => {
+      this.promptRecoveryIfNeeded();
+    }, 0);
+  }
+
+  onPageHide(): void {
+    this.flushForLifecycle('hide');
+  }
+
+  aboutToDisappear(): void {
+    this.flushForLifecycle('hide');
   }
 
   private ensureStore(): void {
     if (!this.store.isOpen()) {
       this.store.open(this.getUIContext().getHostContext());
     }
+  }
+
+  private ensureSession(): void {
+    this.ensureStore();
+    if (this.session !== null) {
+      return;
+    }
+    const session: AutoSaveSession = new AutoSaveSession(
+      this.store,
+      new SystemTimerScheduler(),
+      AUTO_SAVE_DELAY_MS,
+      DEFAULT_RECENT_LIMIT
+    );
+    session.onStateChanged = (dirty: boolean, stateText: string): void => {
+      this.dirty = dirty;
+      this.saveStateText = stateText;
+    };
+    session.onRecentChanged = (items: RecentProject[]): void => {
+      this.recentItems = items;
+    };
+    session.onSaved = (reason: SaveReason, name: string, json: string): void => {
+      this.handleSaved(reason, name);
+    };
+    this.session = session;
   }
 
   private syncSelection(resetInput: boolean): void {
@@ -97,6 +157,9 @@ struct Index {
     } else {
       this.simText = '已稳定';
     }
+    if (this.session !== null) {
+      this.session.noteModel(engine.saveJson(), engine.circuit.name);
+    }
   }
 
   private toast(message: string): void {
@@ -115,24 +178,50 @@ struct Index {
     }
   }
 
+  private handleSaved(reason: SaveReason, name: string): void {
+    if (reason === 'manual') {
+      this.toast('已保存 ' + name + '（' + this.canvas.engine.circuit.components.length + ' 个元件）');
+      this.status = '电路已保存到本机 preferences';
+    } else if (reason === 'auto') {
+      this.status = '已自动保存：' + name;
+    }
+  }
+
+  private flushForLifecycle(reason: SaveReason): void {
+    if (this.recoveryPendingDecision) {
+      return;
+    }
+    if (this.session === null || !this.store.isOpen()) {
+      return;
+    }
+    this.session.saveNow(reason);
+  }
+
+  private flushBeforeSwitch(): void {
+    this.showRecent = false;
+    this.flushForLifecycle('switch');
+  }
+
   private saveCircuit(): void {
-    this.ensureStore();
+    this.ensureSession();
+    if (this.session === null) {
+      return;
+    }
     if (!this.store.isOpen()) {
       this.toast('本机存储不可用，无法保存');
       return;
     }
-    const json: string = this.canvas.engine.saveJson();
-    if (this.store.save(json)) {
-      this.toast('已保存 ' + this.canvas.engine.circuit.name + '（' +
-        this.canvas.engine.circuit.components.length + ' 个元件）');
-      this.status = '电路已保存到本机 preferences';
-    } else {
+    const ok: boolean = this.session.saveNow('manual');
+    if (!ok) {
       this.toast('保存失败');
     }
   }
 
   private restoreCircuit(): void {
-    this.ensureStore();
+    this.ensureSession();
+    if (this.session === null) {
+      return;
+    }
     const saved: string = this.store.load();
     if (saved.length === 0) {
       this.toast('还没有保存过电路');
@@ -143,12 +232,193 @@ struct Index {
       this.toast(error);
       return;
     }
-    this.status = '已读取：' + this.canvas.engine.circuit.name;
+    const name: string = this.canvas.engine.circuit.name;
     this.canvas.clearSelection();
     this.canvas.pendingSource = '';
     this.canvas.fitView();
     this.canvas.redraw();
+    this.session.adoptProject(this.canvas.engine.saveJson(), name, false, 'restore');
+    this.status = '已读取：' + name;
     this.refreshInfo();
+  }
+
+  private promptRecoveryIfNeeded(): void {
+    if (this.session === null) {
+      return;
+    }
+    if (!this.session.hasPendingRecovery()) {
+      if (this.session.hasCorruptRecovery()) {
+        this.session.discardRecovery();
+        this.status = '已忽略损坏的恢复快照';
+        this.toast('恢复快照已损坏，已忽略');
+      }
+      return;
+    }
+    const snapshot = this.session.pendingRecovery();
+    if (snapshot === null) {
+      return;
+    }
+    const parsed: Circuit | null = parseCircuitJson(snapshot.json);
+    if (parsed === null) {
+      this.session.discardRecovery();
+      this.status = '恢复快照已失效，已丢弃';
+      this.toast('恢复快照已失效，已丢弃');
+      return;
+    }
+    const snapshotName: string = parsed.name;
+    this.recoveryPendingDecision = true;
+    AlertDialog.show({
+      title: '恢复未保存的电路',
+      message: '上次编辑未正常结束，发现「' + snapshotName + '」的临时恢复快照。是否恢复？',
+      primaryButton: {
+        value: '丢弃',
+        fontColor: '#ef4444',
+        action: () => {
+          this.discardRecovery();
+        }
+      },
+      secondaryButton: {
+        value: '恢复',
+        action: () => {
+          this.recoverSnapshot();
+        }
+      }
+    });
+  }
+
+  private recoverSnapshot(): void {
+    this.recoveryPendingDecision = false;
+    if (this.session === null) {
+      return;
+    }
+    const snapshot = this.session.pendingRecovery();
+    if (snapshot === null) {
+      this.toast('没有可恢复的临时快照');
+      return;
+    }
+    const error: string | null = this.canvas.engine.loadJson(snapshot.json);
+    if (error !== null) {
+      this.session.discardRecovery();
+      this.toast('恢复失败：' + error);
+      return;
+    }
+    this.canvas.clearSelection();
+    this.canvas.pendingSource = '';
+    this.canvas.fitView();
+    this.canvas.redraw();
+    this.status = '已恢复临时快照：' + this.canvas.engine.circuit.name + '（尚未保存）';
+    this.refreshInfo();
+  }
+
+  private discardRecovery(): void {
+    this.recoveryPendingDecision = false;
+    if (this.session === null) {
+      return;
+    }
+    this.session.discardRecovery();
+    const saved: string = this.store.load();
+    let loaded: boolean = false;
+    if (saved.length > 0) {
+      const error: string | null = this.canvas.engine.loadJson(saved);
+      loaded = error === null;
+    }
+    if (!loaded) {
+      this.canvas.engine.loadSample();
+    }
+    this.canvas.clearSelection();
+    this.canvas.pendingSource = '';
+    this.canvas.fitView();
+    this.canvas.redraw();
+    this.session.adoptProject(
+      this.canvas.engine.saveJson(),
+      this.canvas.engine.circuit.name,
+      false,
+      'restore'
+    );
+    this.status = '已丢弃临时恢复快照，保留上次保存的电路';
+    this.refreshInfo();
+  }
+
+  private deleteRecent(id: string): void {
+    if (this.session === null) {
+      return;
+    }
+    if (this.session.removeRecent(id)) {
+      this.toast('已删除最近项目');
+    }
+  }
+
+  private openRecent(id: string): void {
+    this.ensureSession();
+    if (this.session === null) {
+      return;
+    }
+    const item: RecentProject | null = this.session.findRecent(id);
+    if (item === null) {
+      this.recentItems = this.session.recentList();
+      this.toast('最近项目不存在');
+      return;
+    }
+    if (item.kind !== RECENT_KIND_LEGACY) {
+      this.toast('该项目需在对应编辑器中打开');
+      return;
+    }
+    if (RecentProjects.isUnusable(item)) {
+      this.session.removeRecent(id);
+      this.toast('该项目内容缺失，已从最近列表移除');
+      return;
+    }
+    if (parseCircuitJson(item.payload) === null) {
+      this.session.removeRecent(id);
+      this.toast('该项目已失效，已从最近列表移除');
+      return;
+    }
+    if (this.session.isDirty()) {
+      this.session.saveNow('switch');
+    }
+    const error: string | null = this.canvas.engine.loadJson(item.payload);
+    if (error !== null) {
+      this.session.removeRecent(id);
+      this.toast(error);
+      return;
+    }
+    this.canvas.clearSelection();
+    this.canvas.pendingSource = '';
+    this.canvas.fitView();
+    this.canvas.redraw();
+    this.session.removeRecent(item.id);
+    const canonical: string = this.canvas.engine.saveJson();
+    const name: string = this.canvas.engine.circuit.name;
+    this.session.adoptProject(canonical, name, true, 'recent');
+    this.status = '已打开最近项目：' + name;
+    this.refreshInfo();
+  }
+
+  private pad2(value: number): string {
+    return value < 10 ? '0' + value : '' + value;
+  }
+
+  private formatRecentTime(timestamp: number): string {
+    if (timestamp <= 0) {
+      return '未知时间';
+    }
+    const date: Date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) {
+      return '未知时间';
+    }
+    return date.getFullYear() + '-' + this.pad2(date.getMonth() + 1) + '-' + this.pad2(date.getDate()) +
+      ' ' + this.pad2(date.getHours()) + ':' + this.pad2(date.getMinutes());
+  }
+
+  private recentSubtitle(item: RecentProject): string {
+    const time: string = this.formatRecentTime(item.updatedAt);
+    if (RecentProjects.isUnusable(item)) {
+      return time + ' · 内容缺失';
+    }
+    if (item.kind === RECENT_KIND_LEGACY && parseCircuitJson(item.payload) === null) {
+      return time + ' · 已失效';
+    }
+    return time + ' · ' + item.kind;
   }
 
   private loadSample(): void {
@@ -253,15 +523,23 @@ struct Index {
     } else if (actionId === 3) {
       this.clearCircuit();
     } else if (actionId === 4) {
+      this.flushBeforeSwitch();
       this.migrationProject = null;
       this.showCirc = true;
     } else if (actionId === 5) {
+      this.flushBeforeSwitch();
       this.migrationProject = LegacyCircMigrator.toProject(this.canvas.engine.circuit);
       this.showCirc = true;
     } else if (actionId === 6) {
       this.undoAction();
-    } else {
+    } else if (actionId === 7) {
       this.redoAction();
+    } else {
+      this.ensureSession();
+      if (this.session !== null) {
+        this.recentItems = this.session.recentList();
+      }
+      this.showRecent = !this.showRecent;
     }
   }
 
@@ -357,12 +635,22 @@ struct Index {
             .fontSize(19)
             .fontWeight(700)
             .fontColor('#e2e8f0')
-          Text(this.status)
-            .fontSize(11)
-            .fontColor('#8fa2ba')
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 3 })
+          Row({ space: 6 }) {
+            Text(this.saveStateText)
+              .fontSize(10)
+              .fontColor(this.saveStateText === '保存失败' ? '#f87171' : (this.dirty ? '#fbbf24' : '#4ade80'))
+              .backgroundColor(this.saveStateText === '保存失败' ? '#2b1215' : (this.dirty ? '#2b2110' : '#10281c'))
+              .borderRadius(8)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            Text(this.status)
+              .fontSize(11)
+              .fontColor('#8fa2ba')
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .margin({ top: 3 })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -390,6 +678,86 @@ struct Index {
           .fontColor('#7dd3fc')
           .width('100%')
           .padding({ left: 16, right: 16, bottom: 6 })
+      }
+
+      if (this.showRecent) {
+        Column() {
+          Row() {
+            Text('最近项目')
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor('#e2e8f0')
+              .layoutWeight(1)
+            Text('关闭')
+              .fontSize(12)
+              .fontColor('#94a3b8')
+              .padding({ left: 8, right: 4, top: 2, bottom: 2 })
+              .onClick(() => {
+                this.showRecent = false;
+              })
+          }
+          .width('100%')
+          .padding({ bottom: 4 })
+
+          if (this.recentItems.length === 0) {
+            Text('暂无最近项目，保存或编辑后会自动记录')
+              .fontSize(12)
+              .fontColor('#64748b')
+              .padding({ top: 8, bottom: 8 })
+          } else {
+            List({ space: 4 }) {
+              ForEach(this.recentItems, (item: RecentProject) => {
+                ListItem() {
+                  Row({ space: 6 }) {
+                    Column() {
+                      Text(item.name)
+                        .fontSize(12)
+                        .fontColor('#e2e8f0')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(this.recentSubtitle(item))
+                        .fontSize(10)
+                        .fontColor(RecentProjects.isUnusable(item) ? '#f87171' : '#64748b')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .margin({ top: 2 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+
+                    Text('打开')
+                      .fontSize(11)
+                      .fontColor('#7dd3fc')
+                      .backgroundColor('#152238')
+                      .borderRadius(8)
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .onClick(() => {
+                        this.openRecent(item.id);
+                      })
+                    Text('删除')
+                      .fontSize(11)
+                      .fontColor('#fca5a5')
+                      .backgroundColor('#2a1518')
+                      .borderRadius(8)
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .onClick(() => {
+                        this.deleteRecent(item.id);
+                      })
+                  }
+                  .width('100%')
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .backgroundColor('#111c2e')
+                  .borderRadius(8)
+                }
+              }, (item: RecentProject) => item.id + ':' + item.updatedAt + ':' + item.payload.length)
+            }
+            .width('100%')
+            .height(180)
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 6 })
+        .backgroundColor('#0a1322')
       }
 
       Stack({ alignContent: Alignment.BottomEnd }) {
@@ -507,6 +875,7 @@ struct Index {
         this.fileButton('清空', 3, true)
         this.fileButton('.circ', 4, true)
         this.fileButton('迁移', 5, true)
+        this.fileButton('最近', 8, true)
       }
       .width('100%')
       .padding({ left: 12, right: 12, bottom: 10 })

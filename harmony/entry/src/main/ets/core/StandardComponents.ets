@@ -24,6 +24,7 @@ import { AddResult, Arithmetic, SubResult } from './Arithmetic';
 import { Plexers } from './Plexers';
 import { MAX_WIDTH, Sig, Value } from './Value';
 import { createBitExtender } from './WiringComponents';
+import { PlaTable, PlaTerm } from './PlaTable';
 
 enum GateOp {
   AND = 0,
@@ -506,76 +507,131 @@ export class PlaRow {
   readonly outputs: string;
 
   constructor(inputs: string, outputs: string) {
-    checkPlaBits(inputs, 'PLA row inputs');
-    checkPlaBits(outputs, 'PLA row outputs');
+    checkPlaBits(inputs, 'PLA row inputs', true);
+    checkPlaBits(outputs, 'PLA row outputs', false);
     this.inputs = inputs;
     this.outputs = outputs;
   }
 }
 
-function checkPlaBits(bits: string, name: string): void {
+function checkPlaBits(bits: string, name: string, allowDontCareInput: boolean): void {
   if (typeof bits !== 'string' || bits.length === 0) {
     throw new Error(name + ' must be a non-empty string');
   }
   for (let i: number = 0; i < bits.length; i++) {
     const ch: string = bits.charAt(i);
-    if (ch !== '0' && ch !== '1' && ch !== 'x') {
+    if (allowDontCareInput) {
+      if (ch !== '0' && ch !== '1' && ch !== 'x' && ch !== 'X' && ch !== '-') {
+        throw new Error(name + ' has invalid bit "' + ch + '"');
+      }
+    } else if (ch !== '0' && ch !== '1' && ch !== 'x' && ch !== 'X' && ch !== '-') {
       throw new Error(name + ' has invalid bit "' + ch + '"');
     }
   }
 }
 
-class PlaEvaluator implements Evaluator {
-  private readonly inWidth: number;
-  private readonly outWidth: number;
-  private readonly rows: PlaRow[];
+/**
+ * Live PLA evaluator and state holder.
+ *
+ * getTable() returns the mutable model that evaluate() reads, so editing the
+ * table (widths, negations, terms, cells) immediately changes the real
+ * component output.  setTable()/replaceTable() attach a new model; the node
+ * port widths themselves are fixed by ComponentNode, so a width change needs
+ * the caller to rebuild/remap the component ports to see the new bus width.
+ */
+export class PlaEvaluator implements Evaluator {
+  private table: PlaTable;
 
-  constructor(inWidth: number, outWidth: number, rows: PlaRow[]) {
-    this.inWidth = inWidth;
-    this.outWidth = outWidth;
-    this.rows = rows.slice();
+  constructor(inWidth: number, outWidth: number, rows: PlaRow[],
+    inputNegations: boolean[] = [], outputNegations: boolean[] = []) {
+    checkCount(inWidth, 1, MAX_WIDTH, 'PLA inWidth');
+    checkCount(outWidth, 1, MAX_WIDTH, 'PLA outWidth');
+    this.table = new PlaTable(inWidth, outWidth,
+      PlaEvaluator.toTerms(rows, inWidth, outWidth), inputNegations,
+      outputNegations);
+  }
+
+  private static toTerms(rows: PlaRow[], inWidth: number,
+    outWidth: number): PlaTerm[] {
+    if (!Array.isArray(rows)) {
+      throw new Error('PLA rows must be an array');
+    }
+    const terms: PlaTerm[] = new Array<PlaTerm>(rows.length);
+    for (let i: number = 0; i < rows.length; i++) {
+      const row: PlaRow = rows[i];
+      if (row === null || row === undefined) {
+        throw new Error('PLA row ' + i + ' is missing');
+      }
+      if (row.inputs.length !== inWidth) {
+        throw new Error('PLA row ' + i + ' has ' + row.inputs.length +
+          ' input bits but expected ' + inWidth);
+      }
+      if (row.outputs.length !== outWidth) {
+        throw new Error('PLA row ' + i + ' has ' + row.outputs.length +
+          ' output bits but expected ' + outWidth);
+      }
+      terms[i] = new PlaTerm(row.inputs, row.outputs);
+    }
+    return terms;
+  }
+
+  getTable(): PlaTable {
+    return this.table;
+  }
+
+  setTable(table: PlaTable): void {
+    if (table === null || table === undefined || !(table instanceof PlaTable)) {
+      throw new Error('PLA evaluator requires a PlaTable');
+    }
+    this.table = table;
+  }
+
+  replaceTable(table: PlaTable): void {
+    if (table === null || table === undefined || !(table instanceof PlaTable)) {
+      throw new Error('PLA evaluator requires a PlaTable');
+    }
+    this.table = table.clone();
+  }
+
+  getInWidth(): number {
+    return this.table.inSize();
+  }
+
+  getOutWidth(): number {
+    return this.table.outSize();
+  }
+
+  getAndCount(): number {
+    return this.table.rowCount();
+  }
+
+  getRows(): PlaRow[] {
+    const terms: PlaTerm[] = this.table.rows();
+    const out: PlaRow[] = new Array<PlaRow>(terms.length);
+    for (let i: number = 0; i < terms.length; i++) {
+      out[i] = new PlaRow(terms[i].inputs, terms[i].outputs);
+    }
+    return out;
+  }
+
+  setRows(rows: PlaRow[]): void {
+    const terms: PlaTerm[] = PlaEvaluator.toTerms(rows, this.table.inSize(),
+      this.table.outSize());
+    this.table = new PlaTable(this.table.inSize(), this.table.outSize(), terms,
+      this.table.inputNegations(), this.table.outputNegations());
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
-    const input: Value = inputs.length > 0 ? inputs[0] : Value.unknown(this.inWidth);
-    const special: boolean = !input.isFullyDefined();
+    const input: Value = inputs.length > 0 ? inputs[0] :
+      Value.unknown(this.table.inSize());
     const out: Value[] = new Array<Value>(1);
-    for (let r: number = 0; r < this.rows.length; r++) {
-      const row: PlaRow = this.rows[r];
-      let matches: boolean = true;
-      for (let i: number = 0; i < this.inWidth; i++) {
-        const want: string = row.inputs.charAt(this.inWidth - 1 - i);
-        if (want === 'x') {
-          continue;
-        }
-        const bit: boolean = special ? true : input.get(i).equals(Value.TRUE);
-        if (want === '1' && !bit) {
-          matches = false;
-          break;
-        }
-        if (want === '0' && bit) {
-          matches = false;
-          break;
-        }
-      }
-      if (matches) {
-        const bits: Sig[] = new Array<Sig>(this.outWidth);
-        for (let j: number = 0; j < this.outWidth; j++) {
-          const ch: string = row.outputs.charAt(this.outWidth - 1 - j);
-          bits[j] = ch === '1' ? Sig.ONE : Sig.ZERO;
-        }
-        out[0] = Value.create(bits);
-        return out;
-      }
-    }
-    const zero: Sig[] = new Array<Sig>(this.outWidth);
-    for (let j: number = 0; j < this.outWidth; j++) {
-      zero[j] = Sig.ZERO;
-    }
-    out[0] = Value.create(zero);
+    out[0] = this.table.evaluateValue(input);
     return out;
   }
 }
+
+const PLA_EVALUATORS: Map<ComponentNode, PlaEvaluator> =
+  new Map<ComponentNode, PlaEvaluator>();
 
 export class StandardComponents {
   /** A source driven directly by a caller-owned boolean[] state array. */
@@ -684,8 +740,73 @@ export class StandardComponents {
     inputs[0] = new Port(inWidth);
     const outputs: Port[] = new Array<Port>(1);
     outputs[0] = new Port(outWidth, delay);
-    return new ComponentNode(id, inputs, outputs,
-      new PlaEvaluator(inWidth, outWidth, checked));
+    const evaluator: PlaEvaluator = new PlaEvaluator(inWidth, outWidth, checked);
+    const node: ComponentNode = new ComponentNode(id, inputs, outputs, evaluator);
+    PLA_EVALUATORS.set(node, evaluator);
+    return node;
+  }
+
+  /**
+   * Creates a Gates PLA backed by an editable PlaTable.  The table object is
+   * used directly as live state, so subsequent table edits are reflected by
+   * the node and can be retrieved through plaStateFor(node).
+   */
+  static plaFromTable(id: string, table: PlaTable,
+    delay: number = MIN_DELAY): ComponentNode {
+    if (table === null || table === undefined || !(table instanceof PlaTable)) {
+      throw new Error('PLA table is missing');
+    }
+    const inWidth: number = table.inSize();
+    const outWidth: number = table.outSize();
+    checkCount(inWidth, 1, MAX_WIDTH, 'PLA inWidth');
+    checkCount(outWidth, 1, MAX_WIDTH, 'PLA outWidth');
+    const inputs: Port[] = new Array<Port>(1);
+    inputs[0] = new Port(inWidth);
+    const outputs: Port[] = new Array<Port>(1);
+    outputs[0] = new Port(outWidth, delay);
+    const evaluator: PlaEvaluator = new PlaEvaluator(inWidth, outWidth, []);
+    evaluator.setTable(table);
+    const node: ComponentNode = new ComponentNode(id, inputs, outputs, evaluator);
+    PLA_EVALUATORS.set(node, evaluator);
+    return node;
+  }
+
+  /** Parses standard PLA text and builds a live table-backed PLA node. */
+  static plaFromText(id: string, inWidth: number, outWidth: number,
+    table: string, delay: number = MIN_DELAY): ComponentNode {
+    checkCount(inWidth, 1, MAX_WIDTH, 'PLA inWidth');
+    checkCount(outWidth, 1, MAX_WIDTH, 'PLA outWidth');
+    return StandardComponents.plaFromTable(id,
+      PlaTable.parse(table, inWidth, outWidth), delay);
+  }
+
+  /** Returns the live PlaTable behind a PLA node, or null for other nodes. */
+  static plaTable(node: ComponentNode): PlaTable | null {
+    const state: PlaEvaluator | null = StandardComponents.plaStateFor(node);
+    return state === null ? null : state.getTable();
+  }
+
+  /** Alias for plaTable exposing the PLA state object. */
+  static plaState(node: ComponentNode): PlaTable | null {
+    return StandardComponents.plaTable(node);
+  }
+
+  /** Returns the live PlaEvaluator attached to a Gates PLA node, or null. */
+  static plaStateFor(node: ComponentNode): PlaEvaluator | null {
+    if (node === null || node === undefined) {
+      return null;
+    }
+    const state: PlaEvaluator | undefined = PLA_EVALUATORS.get(node);
+    return state === undefined ? null : state;
+  }
+
+  /** Like plaStateFor but throws when the node is not a PLA. */
+  static requirePlaStateFor(node: ComponentNode): PlaEvaluator {
+    const state: PlaEvaluator | null = StandardComponents.plaStateFor(node);
+    if (state === null) {
+      throw new Error('Component node is not a PLA');
+    }
+    return state;
   }
 
   /**

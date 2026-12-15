@@ -269,8 +269,16 @@ public final class CircDocumentView extends View {
 
     /** Captures an export sized from the full circuit content bounds, or null when empty. */
     public ExportSnapshot snapshotForExport() {
+        return snapshotForExport(MAX_EXPORT_SIDE, MAX_EXPORT_PIXELS);
+    }
+
+    /** Captures an export bounded by the given pixel side and pixel-count limits, or null when empty. */
+    public ExportSnapshot snapshotForExport(int maxSide, int maxPixels) {
         if (circuit == null) {
             return null;
+        }
+        if (maxSide <= 0 || maxPixels <= 0) {
+            throw new IllegalArgumentException("Export limits must be positive");
         }
         RectF bounds = contentBounds(circuit, EXPORT_PADDING);
         if (bounds == null) {
@@ -278,12 +286,12 @@ public final class CircDocumentView extends View {
         }
         float worldWidth = bounds.width();
         float worldHeight = bounds.height();
-        float scale = MAX_EXPORT_SIDE / Math.max(worldWidth, worldHeight);
+        float scale = maxSide / Math.max(worldWidth, worldHeight);
         int pixelWidth = Math.max(1, Math.round(worldWidth * scale));
         int pixelHeight = Math.max(1, Math.round(worldHeight * scale));
         long pixels = (long) pixelWidth * pixelHeight;
-        if (pixels > MAX_EXPORT_PIXELS) {
-            float factor = (float) Math.sqrt((double) MAX_EXPORT_PIXELS / pixels);
+        if (pixels > maxPixels) {
+            float factor = (float) Math.sqrt((double) maxPixels / pixels);
             pixelWidth = Math.max(1, Math.round(pixelWidth * factor));
             pixelHeight = Math.max(1, Math.round(pixelHeight * factor));
         }

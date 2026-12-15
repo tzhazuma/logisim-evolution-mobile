@@ -90,6 +90,8 @@ public final class CircProject {
     private final List<XmlPart> parts;
     private final Map<String, String> mainExtraAttributes;
     private final List<XmlNode> mainExtraChildren;
+    private final List<XmlNode> prologueNodes;
+    private final List<XmlNode> epilogueNodes;
 
     CircProject(Map<String, String> attributes, String mainCircuitName, List<Circuit> circuits) {
         this(attributes, mainCircuitName, List.of(), circuits);
@@ -108,6 +110,14 @@ public final class CircProject {
     CircProject(Map<String, String> attributes, String mainCircuitName,
             List<Library> libraries, List<Circuit> circuits, List<XmlPart> parts,
             Map<String, String> mainExtraAttributes, List<XmlNode> mainExtraChildren) {
+        this(attributes, mainCircuitName, libraries, circuits, parts, mainExtraAttributes,
+                mainExtraChildren, List.of(), List.of());
+    }
+
+    CircProject(Map<String, String> attributes, String mainCircuitName,
+            List<Library> libraries, List<Circuit> circuits, List<XmlPart> parts,
+            Map<String, String> mainExtraAttributes, List<XmlNode> mainExtraChildren,
+            List<XmlNode> prologueNodes, List<XmlNode> epilogueNodes) {
         this.attributes = copyAttributes(attributes);
         this.mainCircuitName = mainCircuitName;
         this.libraries = copyList(libraries, "libraries");
@@ -119,6 +129,10 @@ public final class CircProject {
                 mainExtraAttributes == null ? Map.of() : mainExtraAttributes);
         this.mainExtraChildren = copyList(
                 mainExtraChildren == null ? List.of() : mainExtraChildren, "mainExtraChildren");
+        this.prologueNodes = copyList(
+                prologueNodes == null ? List.of() : prologueNodes, "prologueNodes");
+        this.epilogueNodes = copyList(
+                epilogueNodes == null ? List.of() : epilogueNodes, "epilogueNodes");
     }
 
     private static List<XmlPart> defaultProjectParts(String mainCircuitName,
@@ -160,6 +174,14 @@ public final class CircProject {
 
     public List<XmlNode> mainExtraChildren() {
         return mainExtraChildren;
+    }
+
+    public List<XmlNode> prologueNodes() {
+        return prologueNodes;
+    }
+
+    public List<XmlNode> epilogueNodes() {
+        return epilogueNodes;
     }
 
     /** Unknown or comment child nodes of {@code <project>}, in document order. */

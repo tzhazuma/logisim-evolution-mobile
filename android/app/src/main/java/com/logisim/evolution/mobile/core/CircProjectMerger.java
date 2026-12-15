@@ -168,7 +168,7 @@ public final class CircProjectMerger {
         final var parts = buildMergedParts(target, libraries.size(), circuits.size());
         final var merged = new CircProject(target.attributes(), target.mainCircuitName(),
                 libraries, circuits, parts, target.mainExtraAttributes(),
-                target.mainExtraChildren());
+                target.mainExtraChildren(), target.prologueNodes(), target.epilogueNodes());
         validateProjectGraph(merged, "merged project");
         return new MergeResult(merged, mergedNames, renames,
                 libraryMerge.addedNames, libraryMerge.renamedTokens);
@@ -222,7 +222,7 @@ public final class CircProjectMerger {
 
         final var standalone = new CircProject(project.attributes(), circuitName,
                 libraries, circuits, parts, project.mainExtraAttributes(),
-                project.mainExtraChildren());
+                project.mainExtraChildren(), project.prologueNodes(), project.epilogueNodes());
         validateProjectGraph(standalone, "exported subcircuit");
         return new ExportResult(standalone, exportedNames, libraryNames);
     }

@@ -12,7 +12,10 @@
 - 时序与存储器件、8/16/32/64 位浮点、TTL、受限 HDL/BLIF/Tcl 和 SoC 模型。
 - 多电路切换、子电路展开、独立实例状态、Clock/POR 时间步进、项目合并与独立子电路导出。
 - 真值表、布尔表达式与 Quine-McCluskey 最小化、1–4 变量 Karnaugh 图、带采集选项和 WaveDrom 的 Chronogram、信号过滤、游标和 CSV 导出。
-- 测试向量组合/顺序执行、RAM/ROM HEX 编辑、触控结构编辑、标签、复制/粘贴、旋转、属性、撤销/重做、仿真速度与时间控制、完整电路 PNG 导出。
+- 测试向量组合/顺序执行、RAM/ROM HEX 编辑、PLA 表格编辑、触控结构编辑、标签、复制/粘贴、旋转、属性、撤销/重做、仿真速度与时间控制。
+- 真值表 CSV/TXT 导入、CSV/TXT/TeX 导出与由表达式/真值表生成电路。
+- 自动保存、离线草稿恢复与最近项目；电路 PNG、单页 PDF 导出与 PNG 系统分享。
+- 31 块 FPGA 板卡的模型、引脚数据与约束/DRC 核心。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
 共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准。

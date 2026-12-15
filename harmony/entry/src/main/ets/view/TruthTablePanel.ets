@@ -1,6 +1,11 @@
+import { common } from '@kit.AbilityKit';
+import { fileIo, picker } from '@kit.CoreFileKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
 import { ComponentNode, Evaluator } from '../core/ComponentNode';
 import { CircProject } from '../core/CircProject';
-import type { CircCircuit } from '../core/CircProject';
+import type { CircCircuit, CircComponent, CircPoint } from '../core/CircProject';
+import { writeCircProject } from '../core/CircXmlWriter';
 import {
   CircuitMappingResult,
   PinBinding,
@@ -12,6 +17,17 @@ import {
   ColumnExpression,
   deriveBooleanExpressions
 } from '../core/BooleanExpression';
+import {
+  AnalysisTable,
+  AnalysisTableError,
+  AnalysisTableFormat,
+  analysisFormatFromFileName,
+  parseAnalysisTable
+} from '../core/AnalysisTableIO';
+import {
+  ExpressionCircuitBuilder,
+  GeneratedCircuitResult
+} from '../core/ExpressionCircuitBuilder';
 import { MAX_TRUTH_TABLE_INPUTS, Row as TruthTableRow, TruthTable } from '../core/TruthTable';
 import { Value } from '../core/Value';
 import { KarnaughMapPanel } from './KarnaughMapPanel';
@@ -19,6 +35,177 @@ import { KarnaughMapPanel } from './KarnaughMapPanel';
 const BACKGROUND_COLOR: string = '#0b1220';
 const PANEL_COLOR: string = '#111c2e';
 const BORDER_COLOR: string = '#23334d';
+const PICKER_CANCELLED_CODE: number = 13900042;
+const MAX_IMPORT_BYTES: number = 2 * 1024 * 1024;
+const MAX_PREVIEW_COMPONENTS: number = 120;
+
+class PickedTableFile {
+  readonly uri: string;
+  readonly name: string;
+  readonly text: string;
+
+  constructor(uri: string, name: string, text: string) {
+    this.uri = uri;
+    this.name = name;
+    this.text = text;
+  }
+}
+
+function fileNameFromUri(uri: string): string {
+  let raw: string = uri;
+  const slash: number = raw.lastIndexOf('/');
+  if (slash >= 0) {
+    raw = raw.substring(slash + 1);
+  }
+  const query: number = raw.indexOf('?');
+  if (query >= 0) {
+    raw = raw.substring(0, query);
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch (err) {
+    return raw;
+  }
+}
+
+function safeBaseName(name: string): string {
+  let out: string = '';
+  for (let i: number = 0; i < name.length; i++) {
+    const ch: string = name.charAt(i);
+    const code: number = name.charCodeAt(i);
+    const bad: boolean = ch === '/' || ch === '\\' || ch === ':' || ch === '*' ||
+      ch === '?' || ch === '"' || ch === '<' || ch === '>' || ch === '|' ||
+      code < 32;
+    out += bad ? '_' : ch;
+  }
+  out = out.trim();
+  return out.length > 0 ? out : 'truth-table';
+}
+
+function stripExtension(name: string): string {
+  const dot: number = name.lastIndexOf('.');
+  if (dot > 0) {
+    return name.substring(0, dot);
+  }
+  return name;
+}
+
+function describeErrorValue(err: Object): string {
+  const error: Error = err as Error;
+  if (error !== null && error !== undefined && error.message !== undefined &&
+    error.message.length > 0) {
+    return error.message;
+  }
+  return String(err);
+}
+
+function pickerMessage(err: Error, action: string): string {
+  const error: BusinessError = err as BusinessError;
+  const message: string = error.message;
+  const detail: string = message === undefined || message.length === 0 ?
+    '错误码 ' + error.code : message;
+  return action + '失败：' + detail;
+}
+
+/** Picks one CSV/TXT truth table through the system document picker. */
+async function pickTableFile(context: common.Context): Promise<PickedTableFile | null> {
+  const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+  options.maxSelectNumber = 1;
+  options.fileSuffixFilters = [
+    '真值表 CSV (.csv)|.csv',
+    '真值表 TXT (.txt)|.txt'
+  ];
+  let uri: string = '';
+  try {
+    const uris: string[] = await new picker.DocumentViewPicker(context).select(options);
+    if (uris.length === 0) {
+      return null;
+    }
+    uri = uris[0];
+  } catch (err) {
+    const error: BusinessError = err as BusinessError;
+    if (error.code === PICKER_CANCELLED_CODE) {
+      return null;
+    }
+    throw new Error(pickerMessage(err as Error, '打开文件选择器'));
+  }
+
+  let file: fileIo.File | null = null;
+  try {
+    file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+    const stat: fileIo.Stat = await fileIo.stat(file.fd);
+    if (stat.size > MAX_IMPORT_BYTES) {
+      throw new Error('文件过大：' + stat.size + ' 字节，超过上限 ' +
+        MAX_IMPORT_BYTES + ' 字节');
+    }
+    let text: string = '';
+    if (stat.size > 0) {
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      const readLength: number = await fileIo.read(file.fd, buffer);
+      const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
+      text = decoder.decodeToString(new Uint8Array(buffer, 0, readLength));
+    }
+    return new PickedTableFile(uri, fileNameFromUri(uri), text);
+  } catch (err) {
+    const error: BusinessError = err as BusinessError;
+    const message: string = error.message;
+    const detail: string = message !== undefined && message.length > 0 ?
+      message : describeErrorValue(err as Object);
+    throw new Error('读取真值表文件失败：' + detail);
+  } finally {
+    if (file !== null) {
+      try {
+        await fileIo.close(file);
+      } catch (err) {
+        // Content was already read; close failure cannot be acted on here.
+      }
+    }
+  }
+}
+
+/** Asks the system picker for a save URI and writes UTF-8 text; false on cancel. */
+async function saveTextFile(context: common.Context, suggestedName: string,
+  suffixChoices: string[], text: string): Promise<boolean> {
+  const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+  options.newFileNames = [suggestedName];
+  options.fileSuffixChoices = suffixChoices;
+  let uri: string = '';
+  try {
+    const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
+    if (uris.length === 0) {
+      return false;
+    }
+    uri = uris[0];
+  } catch (err) {
+    const error: BusinessError = err as BusinessError;
+    if (error.code === PICKER_CANCELLED_CODE) {
+      return false;
+    }
+    throw new Error(pickerMessage(err as Error, '打开保存对话框'));
+  }
+  let file: fileIo.File | null = null;
+  try {
+    const mode: number = fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE |
+      fileIo.OpenMode.TRUNC;
+    file = await fileIo.open(uri, mode);
+    await fileIo.write(file.fd, text);
+  } catch (err) {
+    const error: BusinessError = err as BusinessError;
+    const message: string = error.message;
+    const detail: string = message !== undefined && message.length > 0 ?
+      message : describeErrorValue(err as Object);
+    throw new Error('写入文件失败：' + detail);
+  } finally {
+    if (file !== null) {
+      try {
+        await fileIo.close(file);
+      } catch (err) {
+        // The write already completed; close failure cannot be acted on here.
+      }
+    }
+  }
+  return true;
+}
 
 interface InputBitBinding {
   pinIndex: number;
@@ -132,6 +319,7 @@ export struct TruthTablePanel {
   project: CircProject | null = null;
   circuitName: string = '';
   onBack: () => void = () => {};
+  onProjectGenerated: (project: CircProject, circuitName: string) => void = () => {};
 
   @State currentCircuit: string = '';
   @State status: string = '';
@@ -146,7 +334,25 @@ export struct TruthTablePanel {
   @State tableWidth: number = 0;
   @State hasTable: boolean = false;
   @State showKarnaugh: boolean = false;
+  @State working: boolean = false;
+  @State tableOrigin: string = 'circuit';
+  @State importedFileName: string = '';
+  @State importError: string = '';
+  @State showGenerated: boolean = false;
+  @State hasGenerated: boolean = false;
+  @State generatedTitle: string = '';
+  @State generatedSummary: string = '';
+  @State generatedOutputLines: string[] = [];
+  @State generatedComponentLines: string[] = [];
   private currentTable: TruthTable | null = null;
+  private generatedProject: CircProject | null = null;
+  private generatedCircuitName: string = '';
+  private busy: boolean = false;
+  private disposed: boolean = false;
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
 
   aboutToAppear(): void {
     const names: string[] = this.project !== null ? this.project.circuitNames() : [];
@@ -182,6 +388,10 @@ export struct TruthTablePanel {
     this.tableWidth = 0;
     this.hasTable = false;
     this.showKarnaugh = false;
+    this.tableOrigin = 'circuit';
+    this.importedFileName = '';
+    this.importError = '';
+    this.clearGenerated();
     this.currentTable = null;
 
     const project: CircProject | null = this.project;
@@ -302,49 +512,366 @@ export struct TruthTablePanel {
       const table: TruthTable =
         new TruthTable(inputNames, evaluator, outputNames, outputWidths);
 
-      const tableRows: TableRowData[] = new Array<TableRowData>(table.rows.length);
-      for (let r: number = 0; r < table.rows.length; r++) {
-        const row: TruthTableRow = table.rows[r];
-        const inCells: string[] = new Array<string>(row.inputs.length);
-        for (let i: number = 0; i < row.inputs.length; i++) {
-          inCells[i] = row.inputs[i].toBinaryString();
-        }
-        const outCells: string[] = new Array<string>(row.outputs.length);
-        for (let j: number = 0; j < row.outputs.length; j++) {
-          outCells[j] = row.outputs[j].toBinaryString();
-        }
-        tableRows[r] = new TableRowData(r, inCells, outCells);
+      const outputWidthsForDisplay: number[] = new Array<number>(outputs.length);
+      for (let i: number = 0; i < outputs.length; i++) {
+        outputWidthsForDisplay[i] = outputs[i].width;
       }
-
-      let maxChars: number = 2;
-      for (let i: number = 0; i < inputNames.length; i++) {
-        maxChars = Math.max(maxChars, inputNames[i].length);
-      }
-      for (let i: number = 0; i < outputNames.length; i++) {
-        maxChars = Math.max(maxChars, outputNames[i].length,
-          Math.min(outputs[i].width, 16));
-      }
-      const cellWidth: number = Math.min(220, Math.max(56, maxChars * 9 + 14));
-
-      const derived: ColumnExpression[] = deriveBooleanExpressions(table);
-      const expressionItems: ExpressionItem[] = new Array<ExpressionItem>(derived.length);
-      for (let i: number = 0; i < derived.length; i++) {
-        expressionItems[i] = new ExpressionItem(derived[i]);
-      }
-
-      this.inputColumns = inputNames;
-      this.outputColumns = outputNames;
-      this.rows = tableRows;
-      this.expressions = expressionItems;
-      this.cellWidth = cellWidth;
-      this.tableWidth = cellWidth * (inputNames.length + outputNames.length) + 2;
-      this.currentTable = table;
-      this.hasTable = true;
-      this.status = '已生成 ' + tableRows.length + ' 行 · ' + inputNames.length +
+      this.setTableData(table, inputNames, outputNames, outputWidthsForDisplay,
+        'circuit', '');
+      this.status = '已生成 ' + table.rows.length + ' 行 · ' + inputNames.length +
         ' 位输入 · ' + outputs.length + ' 个输出';
     } catch (err) {
       this.status = '生成失败';
       this.notice = '生成真值表失败：' + TruthTablePanel.describe(err);
+    }
+  }
+
+  /** Replaces displayed table data from an evaluated or imported TruthTable. */
+  private setTableData(table: TruthTable, inputNames: string[], outputNames: string[],
+    outputWidths: number[], origin: string, fileName: string): void {
+    const tableRows: TableRowData[] = new Array<TableRowData>(table.rows.length);
+    for (let r: number = 0; r < table.rows.length; r++) {
+      const row: TruthTableRow = table.rows[r];
+      const inCells: string[] = new Array<string>(row.inputs.length);
+      for (let i: number = 0; i < row.inputs.length; i++) {
+        inCells[i] = row.inputs[i].toBinaryString();
+      }
+      const outCells: string[] = new Array<string>(row.outputs.length);
+      for (let j: number = 0; j < row.outputs.length; j++) {
+        outCells[j] = row.outputs[j].toBinaryString();
+      }
+      tableRows[r] = new TableRowData(r, inCells, outCells);
+    }
+
+    let maxChars: number = 2;
+    for (let i: number = 0; i < inputNames.length; i++) {
+      maxChars = Math.max(maxChars, inputNames[i].length);
+    }
+    for (let i: number = 0; i < outputNames.length; i++) {
+      const width: number = i < outputWidths.length ? outputWidths[i] : 1;
+      maxChars = Math.max(maxChars, outputNames[i].length, Math.min(width, 16));
+    }
+    const cellWidth: number = Math.min(220, Math.max(56, maxChars * 9 + 14));
+
+    const derived: ColumnExpression[] = deriveBooleanExpressions(table);
+    const expressionItems: ExpressionItem[] = new Array<ExpressionItem>(derived.length);
+    for (let i: number = 0; i < derived.length; i++) {
+      expressionItems[i] = new ExpressionItem(derived[i]);
+    }
+
+    this.clearGenerated();
+    this.showChooser = false;
+    this.showKarnaugh = false;
+    this.notice = '';
+    this.importError = '';
+    this.tableOrigin = origin;
+    this.importedFileName = fileName;
+    this.inputColumns = inputNames;
+    this.outputColumns = outputNames;
+    this.rows = tableRows;
+    this.expressions = expressionItems;
+    this.cellWidth = cellWidth;
+    this.tableWidth = cellWidth * (inputNames.length + outputNames.length) + 2;
+    this.currentTable = table;
+    this.hasTable = true;
+  }
+
+  private clearGenerated(): void {
+    this.generatedProject = null;
+    this.generatedCircuitName = '';
+    this.hasGenerated = false;
+    this.showGenerated = false;
+    this.generatedTitle = '';
+    this.generatedSummary = '';
+    this.generatedOutputLines = [];
+    this.generatedComponentLines = [];
+  }
+
+  private beginBusy(): boolean {
+    if (this.busy) {
+      this.status = '正在处理，请稍候';
+      return false;
+    }
+    this.busy = true;
+    this.working = true;
+    return true;
+  }
+
+  private endBusy(): void {
+    this.busy = false;
+    if (!this.disposed) {
+      this.working = false;
+    }
+  }
+
+  private defaultBaseName(): string {
+    if (this.tableOrigin === 'imported' && this.importedFileName.length > 0) {
+      return safeBaseName(stripExtension(this.importedFileName));
+    }
+    if (this.currentCircuit.length > 0) {
+      return safeBaseName(this.currentCircuit);
+    }
+    return 'truth-table';
+  }
+
+  private displayTitle(): string {
+    if (this.tableOrigin === 'imported') {
+      const label: string = this.importedFileName.length > 0 ?
+        this.importedFileName : '导入';
+      return '真值表 · ' + label;
+    }
+    return this.currentCircuit.length > 0 ? '真值表 · ' + this.currentCircuit : '真值表';
+  }
+
+  /** Picks and parses a CSV/TXT truth table into the panel. */
+  async importTable(): Promise<void> {
+    if (!this.beginBusy()) {
+      return;
+    }
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const picked: PickedTableFile | null = await pickTableFile(context);
+      if (this.disposed) {
+        return;
+      }
+      if (picked === null) {
+        this.status = '已取消导入';
+        return;
+      }
+      const format: AnalysisTableFormat = analysisFormatFromFileName(picked.name);
+      const analysis: AnalysisTable = parseAnalysisTable(picked.text, format);
+      const table: TruthTable = analysis.toTruthTable();
+      const widths: number[] = new Array<number>(analysis.outputNames.length);
+      for (let i: number = 0; i < widths.length; i++) {
+        widths[i] = 1;
+      }
+      this.circuitNames = this.project !== null ? this.project.circuitNames() : [];
+      this.setTableData(table, analysis.inputNames, analysis.outputNames, widths,
+        'imported', picked.name);
+      this.status = '已导入 ' + analysis.rows.length + ' 行 · ' +
+        analysis.inputNames.length + ' 位输入 · ' +
+        analysis.outputNames.length + ' 个输出';
+    } catch (err) {
+      if (this.disposed) {
+        return;
+      }
+      if (err instanceof AnalysisTableError) {
+        this.importError = TruthTablePanel.describe(err);
+        this.status = '导入失败：' + TruthTablePanel.describe(err);
+      } else {
+        this.importError = '导入失败：' + TruthTablePanel.describe(err);
+        this.status = '导入失败';
+      }
+    } finally {
+      this.endBusy();
+    }
+  }
+
+  private async saveExportText(suggestedName: string, suffixChoices: string[],
+    text: string, kindLabel: string): Promise<void> {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const saved: boolean = await saveTextFile(context, suggestedName, suffixChoices, text);
+    if (this.disposed) {
+      return;
+    }
+    this.status = saved ? '已导出 ' + kindLabel + '：' + suggestedName : '已取消导出';
+  }
+
+  /** Exports the current table (circuit or imported) as CSV. */
+  async exportCsv(): Promise<void> {
+    if (!this.beginBusy()) {
+      return;
+    }
+    try {
+      const table: TruthTable | null = this.currentTable;
+      if (table === null) {
+        this.status = '没有可导出的真值表';
+        return;
+      }
+      let content: string = '';
+      try {
+        content = AnalysisTable.fromTruthTable(table).toCsv();
+      } catch (err) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        return;
+      }
+      await this.saveExportText(this.defaultBaseName() + '.csv',
+        ['CSV 文本 (.csv)|.csv'], content, 'CSV');
+    } catch (err) {
+      if (!this.disposed) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+      }
+    } finally {
+      this.endBusy();
+    }
+  }
+
+  /** Exports the current table (circuit or imported) as whitespace-separated TXT. */
+  async exportTxt(): Promise<void> {
+    if (!this.beginBusy()) {
+      return;
+    }
+    try {
+      const table: TruthTable | null = this.currentTable;
+      if (table === null) {
+        this.status = '没有可导出的真值表';
+        return;
+      }
+      let content: string = '';
+      try {
+        content = AnalysisTable.fromTruthTable(table).toTxt();
+      } catch (err) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        return;
+      }
+      await this.saveExportText(this.defaultBaseName() + '.txt',
+        ['文本真值表 (.txt)|.txt'], content, 'TXT');
+    } catch (err) {
+      if (!this.disposed) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+      }
+    } finally {
+      this.endBusy();
+    }
+  }
+
+  /** Exports the current table as a LaTeX tabular environment. */
+  async exportLatex(): Promise<void> {
+    if (!this.beginBusy()) {
+      return;
+    }
+    try {
+      const table: TruthTable | null = this.currentTable;
+      if (table === null) {
+        this.status = '没有可导出的真值表';
+        return;
+      }
+      let content: string = '';
+      try {
+        content = AnalysisTable.fromTruthTable(table).toLatex();
+      } catch (err) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        return;
+      }
+      await this.saveExportText(this.defaultBaseName() + '.tex',
+        ['LaTeX 文档 (.tex)|.tex'], content, 'LaTeX');
+    } catch (err) {
+      if (!this.disposed) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+      }
+    } finally {
+      this.endBusy();
+    }
+  }
+
+  /** Synthesizes a circuit from the current table's derived expressions. */
+  generateCircuit(): void {
+    if (this.busy) {
+      this.status = '正在处理，请稍候';
+      return;
+    }
+    const table: TruthTable | null = this.currentTable;
+    if (table === null) {
+      this.status = '没有可生成电路的真值表';
+      return;
+    }
+    const circuitName: string = safeBaseName(this.defaultBaseName() + '_generated');
+    try {
+      const result: GeneratedCircuitResult =
+        ExpressionCircuitBuilder.fromTruthTable(table, circuitName);
+      this.generatedProject = result.project;
+      this.generatedCircuitName = result.circuitName;
+      this.importError = '';
+      this.hasGenerated = true;
+      this.showGenerated = true;
+      this.showKarnaugh = false;
+      this.showChooser = false;
+      this.generatedTitle = '已生成电路 · ' + result.circuitName;
+      this.generatedSummary = result.gateCount + ' 个门 · ' +
+        result.componentCount + ' 个元件（含引脚与隧道）';
+      const outputLines: string[] = new Array<string>(result.expressions.length);
+      for (let i: number = 0; i < result.expressions.length; i++) {
+        outputLines[i] = result.expressions[i].label + ' = ' +
+          result.expressions[i].expression;
+      }
+      this.generatedOutputLines = outputLines;
+      const componentLines: string[] = [];
+      const circuit: CircCircuit | undefined = result.project.circuits.length > 0 ?
+        result.project.circuits[0] : undefined;
+      if (circuit !== undefined) {
+        const components: CircComponent[] = circuit.components;
+        const limit: number = Math.min(components.length, MAX_PREVIEW_COMPONENTS);
+        for (let i: number = 0; i < limit; i++) {
+          const comp: CircComponent = components[i];
+          const loc: CircPoint = comp.loc;
+          const label: string = comp.attributes['label'] !== undefined ?
+            comp.attributes['label'] : '';
+          componentLines.push(comp.name + (label.length > 0 ? ' [' + label + ']' : '') +
+            ' @ (' + loc.x + ',' + loc.y + ')');
+        }
+        if (components.length > limit) {
+          componentLines.push('… 其余 ' + (components.length - limit) + ' 个元件已省略');
+        }
+      }
+      this.generatedComponentLines = componentLines;
+      this.status = '已生成等价电路：' + result.circuitName;
+      try {
+        this.onProjectGenerated(result.project, result.circuitName);
+      } catch (cbErr) {
+        this.status = '已生成电路，回调失败：' + TruthTablePanel.describe(cbErr);
+      }
+    } catch (err) {
+      this.showGenerated = false;
+      this.importError = '生成电路失败：' + TruthTablePanel.describe(err);
+      this.status = '生成电路失败';
+    }
+  }
+
+  /** Exports the generated CircProject through the system save picker. */
+  async exportGeneratedCircuit(): Promise<void> {
+    if (!this.beginBusy()) {
+      return;
+    }
+    try {
+      const project: CircProject | null = this.generatedProject;
+      if (project === null) {
+        this.status = '尚未生成电路';
+        return;
+      }
+      const content: string = writeCircProject(project);
+      const base: string = this.generatedCircuitName.length > 0 ?
+        safeBaseName(this.generatedCircuitName) : this.defaultBaseName() + '_generated';
+      await this.saveExportText(base + '.circ',
+        ['Logisim 电路 (.circ)|.circ'], content, '生成电路');
+    } catch (err) {
+      if (!this.disposed) {
+        this.status = '导出失败：' + TruthTablePanel.describe(err);
+      }
+    } finally {
+      this.endBusy();
+    }
+  }
+
+  /** Returns the most recently generated project, or null before generation. */
+  getGeneratedProject(): CircProject | null {
+    return this.generatedProject;
+  }
+
+  /** Returns the generated circuit name, or an empty string before generation. */
+  getGeneratedCircuitName(): string {
+    return this.generatedCircuitName;
+  }
+
+  /** Toggles the built-in generated circuit preview. */
+  toggleGeneratedPreview(): void {
+    if (this.generatedProject === null) {
+      this.status = '尚未生成电路';
+      return;
+    }
+    this.showGenerated = !this.showGenerated;
+    if (this.showGenerated) {
+      this.showKarnaugh = false;
+      this.showChooser = false;
     }
   }
 
@@ -361,12 +888,7 @@ export struct TruthTablePanel {
   }
 
   private static describe(err: Object): string {
-    const error: Error = err as Error;
-    if (error !== null && error !== undefined && error.message !== undefined &&
-      error.message.length > 0) {
-      return error.message;
-    }
-    return String(err);
+    return describeErrorValue(err);
   }
 
   private static valueColor(text: string): string {
@@ -399,10 +921,12 @@ export struct TruthTablePanel {
     Column() {
       Row() {
         Column() {
-          Text(this.currentCircuit.length > 0 ? '真值表 · ' + this.currentCircuit : '真值表')
+          Text(this.displayTitle())
             .fontSize(17)
             .fontWeight(700)
             .fontColor('#e2e8f0')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.status)
             .fontSize(11)
             .fontColor('#8fa2ba')
@@ -425,6 +949,20 @@ export struct TruthTablePanel {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 10, bottom: 8 })
+
+      if (this.importError.length > 0) {
+        Text(this.importError)
+          .fontSize(11)
+          .fontColor('#fca5a5')
+          .backgroundColor('#2a1414')
+          .border({ width: 1, color: '#7f1d1d' })
+          .borderRadius(8)
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .margin({ left: 16, right: 16, bottom: 6 })
+          .width('92%')
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
 
       if (this.showChooser) {
         Scroll() {
@@ -466,6 +1004,87 @@ export struct TruthTablePanel {
         .borderRadius(12)
         .layoutWeight(1)
         .width('92%')
+      } else if (this.showGenerated && this.hasGenerated && this.generatedProject !== null) {
+        Column() {
+          Scroll() {
+            Column() {
+              Text(this.generatedTitle)
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor('#7dd3fc')
+                .width('100%')
+              Text(this.generatedSummary)
+                .fontSize(12)
+                .fontColor('#94a3b8')
+                .width('100%')
+                .margin({ top: 4, bottom: 8 })
+
+              Text('输出表达式')
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor('#94a3b8')
+                .width('100%')
+                .margin({ bottom: 4 })
+              ForEach(this.generatedOutputLines, (line: string, index: number) => {
+                Text(line)
+                  .fontSize(13)
+                  .fontColor('#7dd3fc')
+                  .width('100%')
+                  .wordBreak(WordBreak.BREAK_ALL)
+                  .margin({ bottom: 4 })
+              }, (line: string, index: number) => index + ':' + line)
+
+              Text('生成元件预览（共 ' + this.generatedComponentLines.length + ' 行）')
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor('#94a3b8')
+                .width('100%')
+                .margin({ top: 8, bottom: 4 })
+              ForEach(this.generatedComponentLines, (line: string, index: number) => {
+                Text(line)
+                  .fontSize(11)
+                  .fontColor('#cbd5e1')
+                  .width('100%')
+                  .margin({ bottom: 2 })
+              }, (line: string, index: number) => index + ':' + line)
+            }
+            .width('100%')
+            .padding(14)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .layoutWeight(1)
+          .width('100%')
+
+          Row({ space: 8 }) {
+            Text('导出生成电路 (.circ)')
+              .fontSize(13)
+              .fontColor('#0b1220')
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .padding({ top: 9, bottom: 9 })
+              .backgroundColor('#7dd3fc')
+              .borderRadius(9)
+              .opacity(this.working ? 0.5 : 1)
+              .onClick(() => {
+                this.exportGeneratedCircuit();
+              })
+            Text('返回表格')
+              .fontSize(13)
+              .fontColor('#cbd5e1')
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .padding({ top: 9, bottom: 9 })
+              .backgroundColor(PANEL_COLOR)
+              .borderRadius(9)
+              .onClick(() => {
+                this.showGenerated = false;
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 6, bottom: 8 })
+        }
+        .layoutWeight(1)
+        .width('100%')
       } else if (this.showKarnaugh && this.hasTable && this.currentTable !== null) {
         KarnaughMapPanel({
           table: this.currentTable as TruthTable,
@@ -597,43 +1216,135 @@ export struct TruthTablePanel {
         .width('100%')
       }
 
-      Row({ space: 8 }) {
-        if (this.hasTable) {
-          Text(this.showKarnaugh ? '返回表格' : 'K 图')
+      Column({ space: 6 }) {
+        Row({ space: 8 }) {
+          if (this.hasTable) {
+            Text(this.showKarnaugh || this.showGenerated ? '返回表格' : 'K 图')
+              .fontSize(13)
+              .fontColor(this.showKarnaugh || this.showGenerated ? '#0b1220' : '#cbd5e1')
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .padding({ top: 9, bottom: 9 })
+              .backgroundColor(this.showKarnaugh || this.showGenerated ? '#7dd3fc' : PANEL_COLOR)
+              .borderRadius(9)
+              .onClick(() => {
+                this.showChooser = false;
+                if (this.showGenerated) {
+                  this.showGenerated = false;
+                  this.showKarnaugh = false;
+                } else {
+                  this.showKarnaugh = !this.showKarnaugh;
+                  if (this.showKarnaugh) {
+                    this.showGenerated = false;
+                  }
+                }
+              })
+          }
+          Text('切换电路')
             .fontSize(13)
-            .fontColor(this.showKarnaugh ? '#0b1220' : '#cbd5e1')
+            .fontColor('#cbd5e1')
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
             .padding({ top: 9, bottom: 9 })
-            .backgroundColor(this.showKarnaugh ? '#7dd3fc' : PANEL_COLOR)
+            .backgroundColor(PANEL_COLOR)
             .borderRadius(9)
             .onClick(() => {
-              this.showChooser = false;
-              this.showKarnaugh = !this.showKarnaugh;
+              this.showChooser = !this.showChooser;
+            })
+          Text('重新生成')
+            .fontSize(13)
+            .fontColor('#cbd5e1')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 9, bottom: 9 })
+            .backgroundColor(PANEL_COLOR)
+            .borderRadius(9)
+            .onClick(() => {
+              this.regenerate();
+            })
+          if (this.hasTable) {
+            Text(this.hasGenerated ? '预览电路' : '生成电路')
+              .fontSize(13)
+              .fontColor('#cbd5e1')
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .padding({ top: 9, bottom: 9 })
+              .backgroundColor(PANEL_COLOR)
+              .borderRadius(9)
+              .onClick(() => {
+                if (this.hasGenerated) {
+                  this.toggleGeneratedPreview();
+                } else {
+                  this.generateCircuit();
+                }
+              })
+          }
+        }
+        .width('100%')
+
+        Row({ space: 6 }) {
+          Text('导入表')
+            .fontSize(11)
+            .fontColor('#cbd5e1')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 8, bottom: 8 })
+            .backgroundColor(PANEL_COLOR)
+            .borderRadius(8)
+            .opacity(this.working ? 0.5 : 1)
+            .onClick(() => {
+              this.importTable();
+            })
+          Text('导出CSV')
+            .fontSize(11)
+            .fontColor('#cbd5e1')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 8, bottom: 8 })
+            .backgroundColor(PANEL_COLOR)
+            .borderRadius(8)
+            .opacity(this.working ? 0.5 : 1)
+            .onClick(() => {
+              this.exportCsv();
+            })
+          Text('导出TXT')
+            .fontSize(11)
+            .fontColor('#cbd5e1')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 8, bottom: 8 })
+            .backgroundColor(PANEL_COLOR)
+            .borderRadius(8)
+            .opacity(this.working ? 0.5 : 1)
+            .onClick(() => {
+              this.exportTxt();
+            })
+          Text('导出TeX')
+            .fontSize(11)
+            .fontColor('#cbd5e1')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 8, bottom: 8 })
+            .backgroundColor(PANEL_COLOR)
+            .borderRadius(8)
+            .opacity(this.working ? 0.5 : 1)
+            .onClick(() => {
+              this.exportLatex();
+            })
+          Text('导出电路')
+            .fontSize(11)
+            .fontColor(this.hasGenerated ? '#cbd5e1' : '#4b5b73')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 8, bottom: 8 })
+            .backgroundColor(PANEL_COLOR)
+            .borderRadius(8)
+            .opacity(this.working ? 0.5 : 1)
+            .onClick(() => {
+              this.exportGeneratedCircuit();
             })
         }
-        Text('切换电路')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor(PANEL_COLOR)
-          .borderRadius(9)
-          .onClick(() => {
-            this.showChooser = !this.showChooser;
-          })
-        Text('重新生成')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor(PANEL_COLOR)
-          .borderRadius(9)
-          .onClick(() => {
-            this.regenerate();
-          })
+        .width('100%')
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 12 })

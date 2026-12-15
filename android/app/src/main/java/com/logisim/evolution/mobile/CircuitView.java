@@ -34,6 +34,10 @@ public class CircuitView extends View {
 
         default void onClipboardChanged(boolean hasClipboard) {
         }
+
+        /** Called after any mutation (edit, undo, redo, input toggle) that changes the circuit. */
+        default void onCircuitEdited(Circuit circuit) {
+        }
     }
 
     private static final int COLOR_BG = 0xFF0F172A;
@@ -171,6 +175,7 @@ public class CircuitView extends View {
         }
         installCircuit(newCircuit, true);
         notifyHistoryChanged();
+        notifyCircuitEdited();
     }
 
     private void installCircuit(Circuit newCircuit, boolean fit) {
@@ -235,6 +240,13 @@ public class CircuitView extends View {
         notifySelectionChanged();
         recompute();
         notifyHistoryChanged();
+        notifyCircuitEdited();
+    }
+
+    private void notifyCircuitEdited() {
+        if (listener != null && circuit != null) {
+            listener.onCircuitEdited(circuit);
+        }
     }
 
     private void recordEdit(Circuit snapshot) {
@@ -308,6 +320,7 @@ public class CircuitView extends View {
         recompute();
         notifySelectionChanged();
         notifyEditingState();
+        notifyCircuitEdited();
         invalidate();
         return true;
     }
@@ -368,6 +381,7 @@ public class CircuitView extends View {
         setSelected(copy);
         recompute();
         notifyEditingState();
+        notifyCircuitEdited();
         invalidate();
         return copy;
     }
@@ -825,6 +839,7 @@ public class CircuitView extends View {
                 } else {
                     if (dragging != null && dragSnapshot != null && dragPositionChanged()) {
                         recordEdit(dragSnapshot);
+                        notifyCircuitEdited();
                     }
                     clearDragSnapshot();
                     dragging = null;
@@ -874,6 +889,7 @@ public class CircuitView extends View {
             setSelected(component);
             recompute();
             notifyEditingState();
+            notifyCircuitEdited();
             invalidate();
             return;
         }
@@ -898,6 +914,7 @@ public class CircuitView extends View {
         if (hit.type == ComponentType.INPUT) {
             hit.value = !hit.value;
             recompute();
+            notifyCircuitEdited();
         } else {
             invalidate();
         }
@@ -960,6 +977,7 @@ public class CircuitView extends View {
         toast(getContext().getString(existingDrivers > 0
                 ? R.string.toast_port_busy : R.string.toast_wire_created));
         notifyEditingState();
+        notifyCircuitEdited();
         invalidate();
     }
 
@@ -976,6 +994,7 @@ public class CircuitView extends View {
             }
             recompute();
             notifyEditingState();
+            notifyCircuitEdited();
             invalidate();
             return;
         }
@@ -985,6 +1004,7 @@ public class CircuitView extends View {
             circuit.removeConnectionAt(connectionIndex);
             recompute();
             notifyEditingState();
+            notifyCircuitEdited();
             invalidate();
         }
     }

@@ -243,7 +243,7 @@ public final class CircProjectEditor {
         }
         return new CircProject(project.attributes(), project.mainCircuitName(),
                 project.libraries(), circuits, project.parts(), project.mainExtraAttributes(),
-                project.mainExtraChildren());
+                project.mainExtraChildren(), project.prologueNodes(), project.epilogueNodes());
     }
 
     /** Returns the library token to write on {@code lib="..."}, creating one when needed. */
@@ -283,7 +283,7 @@ public final class CircProjectEditor {
         parts.add(insertAt, CircProject.XmlPart.library(libraries.size() - 1));
         return new CircProject(project.attributes(), project.mainCircuitName(),
                 libraries, project.circuits(), parts, project.mainExtraAttributes(),
-                project.mainExtraChildren());
+                project.mainExtraChildren(), project.prologueNodes(), project.epilogueNodes());
     }
 
     private static String findLibraryToken(CircProject project, String canonical) {

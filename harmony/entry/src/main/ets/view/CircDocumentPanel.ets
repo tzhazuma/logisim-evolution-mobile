@@ -4,9 +4,29 @@ import { CircFileStore, CircFileError, CircFileErrorKind } from '../core/CircFil
 import { CircProject } from '../core/CircProject';
 import type { CircCircuit, CircComponent, CircPoint, CircWire } from '../core/CircProject';
 import { CircXmlReader } from '../core/CircXmlReader';
+import { CircXmlWriter } from '../core/CircXmlWriter';
+import { AutoSaveSession, AUTO_SAVE_DELAY_MS } from '../store/AutoSaveSession';
+import type { SaveReason } from '../store/AutoSaveSession';
+import { SystemTimerScheduler } from '../store/AutoSaveController';
+import { CircuitStore } from '../store/CircuitStore';
+import { DEFAULT_RECENT_LIMIT, RecentProjects } from '../store/RecentProjects';
+import type { RecentProject } from '../store/RecentProjects';
+import {
+  CIRC_DOC_COMPLETED_KEY,
+  CIRC_DOC_DRAFT_KEY,
+  CIRC_DOC_RECENT_ID_PREFIX,
+  CIRC_DOC_RECENT_KEY,
+  CIRC_DOC_RECENT_KIND,
+  CIRC_DOC_SNAPSHOT_KEY,
+  CircDocumentDraftCodec
+} from '../store/CircDocumentDraft';
+import type { CircDocumentDraft } from '../store/CircDocumentDraft';
 import { CircProjectEditor } from '../core/CircProjectEditor';
 import type { CircComponentChanges } from '../core/CircProjectEditor';
 import { CircProjectMerger, exportSubcircuitProject } from '../core/CircProjectMerger';
+import { PlaEditorPanel } from './PlaEditorPanel';
+import { PlaEvaluator, StandardComponents } from '../core/StandardComponents';
+import type { PlaTable } from '../core/PlaTable';
 import type { MergeResult } from '../core/CircProjectMerger';
 import { captureInputPinStates, restoreInputPinStates } from '../core/CircPinStateRestore';
 import type { PinRestoreResult, SavedPinState } from '../core/CircPinStateRestore';
@@ -26,6 +46,7 @@ import { ClockState } from '../core/WiringStateComponents';
 import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ChronogramPanel } from './ChronogramPanel';
 import { CircPngExporter } from './CircImageExport';
+import { CircPdfExporter, CircPngSharer } from './CircDocumentExport';
 import { SIM_SPEEDS, SimulationController } from './SimulationController';
 import { TruthTablePanel } from './TruthTablePanel';
 import { TestVectorPanel } from './TestVectorPanel';
@@ -67,6 +88,13 @@ interface Box {
   y: number;
   w: number;
   h: number;
+}
+
+interface ExportCanvas {
+  offscreen: OffscreenCanvas;
+  ctx: OffscreenCanvasRenderingContext2D;
+  width: number;
+  height: number;
 }
 
 @Component
@@ -111,6 +139,11 @@ export struct CircDocumentPanel {
   @State analysisMode: string = '';
   @State hexChoiceIds: string[] = [];
   @State hexMemory: MemoryDefinition | null = null;
+  @State plaLabels: string[] = [];
+  @State plaActive: PlaEvaluator | null = null;
+  private plaEvaluators: PlaEvaluator[] = [];
+  private plaIndices: number[] = [];
+  private plaActiveIndex: number = -1;
   @State running: boolean = false;
   @State tickCount: number = 0;
   @State elapsedMs: number = 0;
@@ -130,6 +163,10 @@ export struct CircDocumentPanel {
   @State mergeChooser: boolean = false;
   @State mergeCircuitNames: string[] = [];
   @State mergeSourceLabel: string = '';
+  @State dirty: boolean = false;
+  @State saveStateText: string = '已保存';
+  @State showRecent: boolean = false;
+  @State recentItems: RecentProject[] = [];
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -137,6 +174,15 @@ export struct CircDocumentPanel {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private store: CircFileStore | null = null;
+  private draftStore: CircuitStore = new CircuitStore();
+  private autoSession: AutoSaveSession | null = null;
+  private documentSource: string = EXAMPLE_FILE;
+  private lastDraftContentKey: string = '';
+  private lastDraftEnvelope: string = '';
+  private cleanContentKey: string = '';
+  private cleanEnvelope: string = '';
+  private recoveryPromptPending: boolean = false;
+  private recoveryChecked: boolean = false;
   private timedSimulation: TimedSimulation | null = null;
   private controller: SimulationController = new SimulationController();
   private editor: CircProjectEditor | null = null;
@@ -164,6 +210,8 @@ export struct CircDocumentPanel {
   private viewFitted: boolean = false;
   private busy: boolean = false;
   private exportingImage: boolean = false;
+  private exportingPdf: boolean = false;
+  private sharingPng: boolean = false;
 
   private zoom: number = 1;
   private panX: number = 0;
@@ -183,18 +231,388 @@ export struct CircDocumentPanel {
 
   aboutToAppear(): void {
     this.loadCatalog();
-    if (this.initialProject !== null) {
-      this.setProject(this.initialProject);
-    } else {
-      this.loadExample();
-    }
+    this.ensureAutoSave();
+    this.loadStoredRecentItems();
+    this.loadInitialDocument();
+  }
+
+  onPageHide(): void {
+    this.flushDraftForLifecycle('hide');
   }
 
   aboutToDisappear(): void {
+    this.flushDraftForLifecycle('hide');
     this.cancelEditDrag();
     this.stopAuto();
     this.controller.bind(null, 1);
     this.analysisMode = '';
+  }
+
+  private async loadInitialDocument(): Promise<void> {
+    if (this.initialProject !== null) {
+      this.setProject(this.initialProject);
+    } else {
+      await this.loadExample();
+    }
+    this.checkRecoveryIfNeeded();
+  }
+
+  private ensureAutoSave(): boolean {
+    if (this.autoSession !== null) {
+      return true;
+    }
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      this.draftStore.open(context);
+    } catch (err) {
+      return false;
+    }
+    if (!this.draftStore.isOpen()) {
+      return false;
+    }
+    const session: AutoSaveSession = new AutoSaveSession(
+      this.draftStore,
+      new SystemTimerScheduler(),
+      AUTO_SAVE_DELAY_MS,
+      DEFAULT_RECENT_LIMIT,
+      {
+        projectKey: CIRC_DOC_DRAFT_KEY,
+        snapshotKey: CIRC_DOC_SNAPSHOT_KEY,
+        completedKey: CIRC_DOC_COMPLETED_KEY,
+        recentKey: CIRC_DOC_RECENT_KEY,
+        recentKind: CIRC_DOC_RECENT_KIND,
+        recentIdPrefix: CIRC_DOC_RECENT_ID_PREFIX
+      }
+    );
+    session.onStateChanged = (dirty: boolean, stateText: string): void => {
+      this.dirty = dirty;
+      this.saveStateText = stateText;
+    };
+    session.onRecentChanged = (items: RecentProject[]): void => {
+      this.recentItems = items;
+    };
+    session.onSaved = (reason: SaveReason, name: string, json: string): void => {
+      this.cleanEnvelope = json;
+      this.cleanContentKey = this.lastDraftContentKey;
+      if (reason === 'auto' && !this.status.startsWith('仿真失败') &&
+        !this.status.startsWith('仿真振荡')) {
+        this.status = '已自动保存草稿：' + name;
+      }
+    };
+    this.autoSession = session;
+    return true;
+  }
+
+  private loadStoredRecentItems(): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session !== null) {
+      this.recentItems = session.loadStoredRecent();
+    }
+  }
+
+  private serializeCurrentXml(): string {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      return '';
+    }
+    try {
+      return CircXmlWriter.write(project);
+    } catch (err) {
+      return '';
+    }
+  }
+
+  /** Feeds the current project into the debounced auto-save session. */
+  private submitDraft(): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    const project: CircProject | null = this.project;
+    if (session === null || project === null) {
+      return;
+    }
+    const xml: string = this.serializeCurrentXml();
+    if (xml.length === 0) {
+      return;
+    }
+    const name: string = this.currentCircuitName();
+    const source: string = this.documentSource;
+    const contentKey: string = CircDocumentDraftCodec.contentKey(xml, name, source);
+    if (contentKey === this.lastDraftContentKey) {
+      return;
+    }
+    let envelope: string = '';
+    if (contentKey === this.cleanContentKey && this.cleanEnvelope.length > 0) {
+      envelope = this.cleanEnvelope;
+    } else {
+      envelope = CircDocumentDraftCodec.encode(xml, name, Date.now(), source);
+    }
+    this.lastDraftContentKey = contentKey;
+    this.lastDraftEnvelope = envelope;
+    session.noteModel(envelope, name);
+  }
+
+  /** Sets a clean baseline for a freshly loaded/selected document. */
+  private resetDraftBaseline(): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    const project: CircProject | null = this.project;
+    if (session === null || project === null) {
+      return;
+    }
+    const xml: string = this.serializeCurrentXml();
+    if (xml.length === 0) {
+      return;
+    }
+    const name: string = this.currentCircuitName();
+    const source: string = this.documentSource;
+    const contentKey: string = CircDocumentDraftCodec.contentKey(xml, name, source);
+    const envelope: string = CircDocumentDraftCodec.encode(xml, name, Date.now(), source);
+    this.lastDraftContentKey = contentKey;
+    this.lastDraftEnvelope = envelope;
+    this.cleanContentKey = contentKey;
+    this.cleanEnvelope = envelope;
+    session.initialize(envelope, name);
+  }
+
+  private flushDraftForLifecycle(reason: SaveReason): void {
+    if (this.recoveryPromptPending) {
+      return;
+    }
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null || this.project === null) {
+      return;
+    }
+    this.submitDraft();
+    session.flushNow(reason);
+  }
+
+  /** Explicit export success or normal workspace completion. */
+  private completeWorkspace(recordRecent: boolean): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null) {
+      return;
+    }
+    if (this.project !== null) {
+      this.submitDraft();
+    }
+    session.completeAndClearDraft(recordRecent);
+    this.cleanContentKey = this.lastDraftContentKey;
+    this.cleanEnvelope = this.lastDraftEnvelope;
+  }
+
+  private finishWorkspace(): void {
+    this.showRecent = false;
+    this.completeWorkspace(true);
+  }
+
+  private recordCurrentAsRecent(): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null || this.project === null || this.lastDraftEnvelope.length === 0) {
+      return;
+    }
+    session.adoptProject(this.lastDraftEnvelope, this.currentCircuitName(), true, 'recent');
+  }
+
+  private checkRecoveryIfNeeded(): void {
+    if (this.recoveryChecked) {
+      return;
+    }
+    this.recoveryChecked = true;
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null) {
+      return;
+    }
+    if (!session.hasPendingRecovery()) {
+      if (session.hasCorruptRecovery()) {
+        this.ignoreRecoveryDraft('已忽略损坏的未完成草稿');
+      }
+      return;
+    }
+    const snapshot = session.pendingRecovery();
+    if (snapshot === null) {
+      return;
+    }
+    const draft: CircDocumentDraft | null = CircDocumentDraftCodec.decode(snapshot.json);
+    const project: CircProject | null = draft !== null ?
+      CircDocumentDraftCodec.decodeProject(snapshot.json) : null;
+    if (draft === null || project === null) {
+      this.ignoreRecoveryDraft('已忽略损坏的未完成草稿');
+      return;
+    }
+    const restoredDraft: CircDocumentDraft = draft;
+    const restoredProject: CircProject = project;
+    const circuitText: string = restoredDraft.circuitName.length > 0 ?
+      restoredDraft.circuitName : restoredProject.mainName;
+    const timeValue: number = snapshot.savedAt > 0 ? snapshot.savedAt : restoredDraft.savedAt;
+    const timeText: string = this.formatRecentTime(timeValue);
+    const sourceText: string = restoredDraft.sourceTemplate.length > 0 ?
+      restoredDraft.sourceTemplate : '未知来源';
+    this.recoveryPromptPending = true;
+    setTimeout((): void => {
+      AlertDialog.show({
+        title: '恢复未完成的草稿',
+        message: '上次编辑未正常结束，发现「' + circuitText + '」的草稿（' + timeText +
+          '，来源 ' + sourceText + '）。是否恢复？',
+        primaryButton: {
+          value: '丢弃',
+          fontColor: '#ef4444',
+          action: (): void => {
+            this.discardRecoveryDraft();
+          }
+        },
+        secondaryButton: {
+          value: '恢复',
+          action: (): void => {
+            this.restoreRecoveryDraft();
+          }
+        }
+      });
+    }, 0);
+  }
+
+  private ignoreRecoveryDraft(message: string): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session !== null) {
+      session.discardRecovery();
+      session.completeAndClearDraft(false);
+    }
+    this.status = message;
+    if (this.project !== null) {
+      this.redraw();
+    }
+  }
+
+  private restoreRecoveryDraft(): void {
+    this.recoveryPromptPending = false;
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null) {
+      return;
+    }
+    const snapshot = session.pendingRecovery();
+    if (snapshot === null) {
+      this.status = '没有可恢复的草稿';
+      return;
+    }
+    const draft: CircDocumentDraft | null = CircDocumentDraftCodec.decode(snapshot.json);
+    if (draft === null) {
+      this.ignoreRecoveryDraft('草稿已损坏，已忽略');
+      return;
+    }
+    let project: CircProject | null = CircDocumentDraftCodec.decodeProject(snapshot.json);
+    if (project === null) {
+      this.ignoreRecoveryDraft('草稿已损坏，已忽略');
+      return;
+    }
+    const restoredProject: CircProject = project;
+    this.documentSource = draft.sourceTemplate.length > 0 ?
+      draft.sourceTemplate : 'recovered.circ';
+    this.applyProject(restoredProject, draft.circuitName, '已恢复未完成草稿', false);
+    this.submitDraft();
+    const circuitText: string = draft.circuitName.length > 0 ?
+      draft.circuitName : restoredProject.mainName;
+    this.status = '已恢复草稿：' + circuitText + '（尚未导出）';
+    this.redraw();
+  }
+
+  private discardRecoveryDraft(): void {
+    this.recoveryPromptPending = false;
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session !== null) {
+      session.completeAndClearDraft(false);
+    }
+    this.cleanContentKey = this.lastDraftContentKey;
+    this.cleanEnvelope = this.lastDraftEnvelope;
+    this.status = '已丢弃未完成草稿，保留当前文档';
+    if (this.project !== null) {
+      this.redraw();
+    }
+  }
+
+  private toggleRecent(): void {
+    this.showRecent = !this.showRecent;
+    if (this.showRecent) {
+      this.circuitChooser = false;
+      this.mergeChooser = false;
+      this.catalogOpen = false;
+    }
+    this.redraw();
+  }
+
+  private deleteRecent(id: string): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null) {
+      return;
+    }
+    if (session.removeRecent(id)) {
+      this.recentItems = session.recentList();
+      this.status = '已移除最近文档';
+    }
+    this.redraw();
+  }
+
+  private openRecent(id: string): void {
+    const session: AutoSaveSession | null = this.autoSession;
+    if (session === null) {
+      return;
+    }
+    const item: RecentProject | null = session.findRecent(id);
+    if (item === null) {
+      this.recentItems = session.recentList();
+      this.status = '最近文档不存在';
+      return;
+    }
+    const draft: CircDocumentDraft | null = CircDocumentDraftCodec.decode(item.payload);
+    const project: CircProject | null = draft !== null ?
+      CircDocumentDraftCodec.decodeProject(item.payload) : null;
+    if (draft === null || project === null) {
+      session.removeRecent(id);
+      this.recentItems = session.recentList();
+      this.status = '最近文档已损坏，已从列表移除';
+      this.redraw();
+      return;
+    }
+    const openedProject: CircProject = project;
+    if (session.isDirty()) {
+      this.flushDraftForLifecycle('switch');
+    }
+    this.showRecent = false;
+    this.documentSource = draft.sourceTemplate.length > 0 ?
+      draft.sourceTemplate : 'recent.circ';
+    this.applyProject(openedProject, draft.circuitName, '已打开最近文档');
+    this.recordCurrentAsRecent();
+    const circuitText: string = draft.circuitName.length > 0 ?
+      draft.circuitName : openedProject.mainName;
+    this.status = '已打开最近文档：' + circuitText;
+    this.redraw();
+  }
+
+  private pad2(value: number): string {
+    return value < 10 ? '0' + value : '' + value;
+  }
+
+  private formatRecentTime(timestamp: number): string {
+    if (timestamp <= 0) {
+      return '未知时间';
+    }
+    const date: Date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) {
+      return '未知时间';
+    }
+    return date.getFullYear() + '-' + this.pad2(date.getMonth() + 1) + '-' +
+      this.pad2(date.getDate()) + ' ' + this.pad2(date.getHours()) + ':' +
+      this.pad2(date.getMinutes());
+  }
+
+  private recentSubtitle(item: RecentProject): string {
+    const time: string = this.formatRecentTime(item.updatedAt);
+    if (RecentProjects.isUnusable(item)) {
+      return time + ' · 内容缺失';
+    }
+    const draft: CircDocumentDraft | null = CircDocumentDraftCodec.decode(item.payload);
+    if (draft === null) {
+      return time + ' · 已损坏';
+    }
+    const source: string = draft.sourceTemplate.length > 0 ?
+      draft.sourceTemplate : '未知来源';
+    return time + ' · ' + source + ' · ' + draft.circuitName;
   }
 
   private async loadCatalog(): Promise<void> {
@@ -260,6 +678,90 @@ export struct CircDocumentPanel {
     }
   }
 
+  private openPlaEditor(): void {
+    const mapping: CircuitMappingResult | null = this.mapping;
+    const circuit: CircCircuit | null = this.circuit;
+    if (this.project === null || mapping === null || circuit === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    this.plaEvaluators = [];
+    this.plaIndices = [];
+    this.plaLabels = [];
+    this.plaActive = null;
+    this.plaActiveIndex = -1;
+    for (let i: number = 0; i < circuit.components.length; i++) {
+      const component: CircComponent = circuit.components[i];
+      if (component.name !== 'PLA') {
+        continue;
+      }
+      const mapped: MappedComponent | null = mapping.component('c' + i);
+      if (mapped === null) {
+        continue;
+      }
+      const state: PlaEvaluator | null = StandardComponents.plaStateFor(mapped.node);
+      if (state === null) {
+        continue;
+      }
+      const labelAttr: string | undefined = component.attributes['label'];
+      const label: string = labelAttr !== undefined && labelAttr.length > 0 ?
+        labelAttr : ('PLA #' + i);
+      this.plaEvaluators.push(state);
+      this.plaIndices.push(i);
+      this.plaLabels.push(label);
+    }
+    if (this.plaEvaluators.length === 0) {
+      this.status = '当前电路没有可编辑的标准 PLA 器件';
+      return;
+    }
+    if (this.plaEvaluators.length === 1) {
+      this.plaActive = this.plaEvaluators[0];
+      this.plaActiveIndex = 0;
+    }
+    this.openAnalysis('pla');
+  }
+
+  private selectPla(choice: number): void {
+    if (choice < 0 || choice >= this.plaEvaluators.length) {
+      return;
+    }
+    this.plaActive = this.plaEvaluators[choice];
+    this.plaActiveIndex = choice;
+  }
+
+  private finishPlaEditor(): void {
+    const state: PlaEvaluator | null = this.plaActive;
+    const editor: CircProjectEditor | null = this.editor;
+    if (state === null || editor === null || this.plaActiveIndex < 0 ||
+      this.plaActiveIndex >= this.plaIndices.length) {
+      this.analysisMode = '';
+      this.plaActive = null;
+      return;
+    }
+    const index: number = this.plaIndices[this.plaActiveIndex];
+    const updates: Record<string, string> = {};
+    let changed: boolean = false;
+    try {
+      state.getTable().writeToAttributes(updates);
+      changed = editor.updateComponentAttributes(index, updates);
+    } catch (err) {
+      this.status = 'PLA 更新失败：' + CircDocumentPanel.describe(err);
+      changed = false;
+    }
+    this.analysisMode = '';
+    this.plaActive = null;
+    this.plaEvaluators = [];
+    this.plaIndices = [];
+    this.plaLabels = [];
+    this.plaActiveIndex = -1;
+    if (changed) {
+      this.rebuildAfterEdit('已更新 PLA 表格');
+    } else {
+      this.status = 'PLA 表格没有变化';
+      this.redraw();
+    }
+  }
+
   /** Loads the bundled rawfile example, parses it, maps it and simulates. */
   async loadExample(): Promise<void> {
     if (this.busy) {
@@ -273,6 +775,7 @@ export struct CircDocumentPanel {
       const decoder: util.TextDecoder = util.TextDecoder.create(UTF8);
       const text: string = decoder.decodeToString(raw);
       const project: CircProject = CircXmlReader.read(text);
+      this.documentSource = EXAMPLE_FILE;
       this.applyProject(project, project.mainName, '已加载示例 ' + EXAMPLE_FILE);
     } catch (err) {
       this.status = '加载示例失败：' + CircDocumentPanel.describe(err);
@@ -287,8 +790,12 @@ export struct CircDocumentPanel {
   /** Parses .circ text and replaces the current document. */
   loadText(text: string, sourceLabel: string = ''): void {
     this.stopAuto();
+    if (this.autoSession !== null && this.autoSession.isDirty()) {
+      this.flushDraftForLifecycle('switch');
+    }
     try {
       const project: CircProject = CircXmlReader.read(text);
+      this.documentSource = sourceLabel.length > 0 ? sourceLabel : 'loaded.circ';
       this.applyProject(project, project.mainName,
         sourceLabel.length > 0 ? '已读取 ' + sourceLabel : '已读取 .circ 文档');
     } catch (err) {
@@ -300,6 +807,10 @@ export struct CircDocumentPanel {
   /** Replaces the current document with an already parsed project. */
   setProject(project: CircProject, circuitName: string = ''): void {
     this.stopAuto();
+    if (this.autoSession !== null && this.autoSession.isDirty()) {
+      this.flushDraftForLifecycle('switch');
+    }
+    this.documentSource = 'initial-project';
     this.applyProject(project, circuitName, '已读取 .circ 文档');
     this.redraw();
   }
@@ -307,6 +818,9 @@ export struct CircDocumentPanel {
   /** Switches to another circuit in the current project. */
   selectCircuit(name: string): void {
     if (this.project !== null && this.project.circuit(name) !== null) {
+      if (this.autoSession !== null && this.autoSession.isDirty()) {
+        this.flushDraftForLifecycle('switch');
+      }
       this.applyProject(this.project, name, '已切换电路');
       this.redraw();
     }
@@ -702,6 +1216,7 @@ export struct CircDocumentPanel {
     }
     this.refreshSelectionFields();
     this.syncHistoryState();
+    this.submitDraft();
     this.redraw();
   }
 
@@ -714,12 +1229,18 @@ export struct CircDocumentPanel {
       return;
     }
     try {
-      const project: CircProject | null = await store.pickAndReadProject();
-      if (project === null) {
+      const uri: string | null = await store.pickReadUri();
+      if (uri === null) {
         this.status = '已取消打开';
         return;
       }
+      const project: CircProject = await store.readProject(uri);
+      if (this.autoSession !== null && this.autoSession.isDirty()) {
+        this.flushDraftForLifecycle('switch');
+      }
+      this.documentSource = CircDocumentDraftCodec.sourceLabel(uri, 'opened.circ');
       this.applyProject(project, project.mainName, '已打开文档');
+      this.recordCurrentAsRecent();
     } catch (err) {
       if (err instanceof CircFileError && err.kind === CircFileErrorKind.Cancelled) {
         this.status = '已取消打开';
@@ -750,6 +1271,7 @@ export struct CircDocumentPanel {
         this.status = '已取消导出';
         return;
       }
+      this.completeWorkspace(true);
       this.status = '已导出 .circ 文档';
     } catch (err) {
       if (err instanceof CircFileError && err.kind === CircFileErrorKind.Cancelled) {
@@ -861,6 +1383,7 @@ export struct CircDocumentPanel {
         this.status = '已取消导出子电路';
         return;
       }
+      this.completeWorkspace(true);
       this.status = formatExportMessage(exported, rootName);
     } catch (err) {
       if (err instanceof CircFileError && err.kind === CircFileErrorKind.Cancelled) {
@@ -869,6 +1392,39 @@ export struct CircDocumentPanel {
         this.status = '导出子电路失败：' + describeMergeFailure(err);
       }
     }
+  }
+
+  /**
+   * Renders the circuit into an offscreen canvas, sized to the whole drawing
+   * and capped at IMAGE_MAX_DIM pixels on its longest side.
+   */
+  private buildExportCanvas(circuit: CircCircuit): ExportCanvas {
+    const bounds: Box = this.circuitBounds(circuit);
+    const contentW: number = bounds.w + IMAGE_PADDING * 2;
+    const contentH: number = bounds.h + IMAGE_PADDING * 2;
+    const fitScale: number = IMAGE_MAX_DIM / Math.max(contentW, contentH);
+    const scale: number = Math.max(0.1, Math.min(IMAGE_MAX_SCALE, fitScale));
+    const pxW: number = Math.max(1, Math.ceil(contentW * scale));
+    const pxH: number = Math.max(1, Math.ceil(contentH * scale));
+    const offscreen: OffscreenCanvas = new OffscreenCanvas(pxW, pxH, LengthMetricsUnit.PX);
+    const ctx: OffscreenCanvasRenderingContext2D | undefined = offscreen.getContext('2d',
+      new RenderingContextSettings(true));
+    if (ctx === undefined) {
+      throw new Error('无法创建离屏画布');
+    }
+    ctx.fillStyle = BACKGROUND_COLOR;
+    ctx.fillRect(0, 0, pxW, pxH);
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(IMAGE_PADDING - bounds.x, IMAGE_PADDING - bounds.y);
+    this.drawWires(ctx, circuit);
+    this.drawComponents(ctx, circuit);
+    ctx.restore();
+    return { offscreen: offscreen, ctx: ctx, width: pxW, height: pxH };
+  }
+
+  private static exportName(circuit: CircCircuit): string {
+    return circuit.name.length > 0 ? circuit.name : 'circuit';
   }
 
   /**
@@ -890,6 +1446,10 @@ export struct CircDocumentPanel {
       this.status = '正在导出图片，请稍候';
       return;
     }
+    if (this.exportingPdf || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
     if (this.ensureStore() === null) {
       this.status = '无法获取应用上下文';
       return;
@@ -897,30 +1457,10 @@ export struct CircDocumentPanel {
     this.exportingImage = true;
     this.status = '正在导出图片…';
     try {
-      const bounds: Box = this.circuitBounds(circuit);
-      const contentW: number = bounds.w + IMAGE_PADDING * 2;
-      const contentH: number = bounds.h + IMAGE_PADDING * 2;
-      const fitScale: number = IMAGE_MAX_DIM / Math.max(contentW, contentH);
-      const scale: number = Math.max(0.1, Math.min(IMAGE_MAX_SCALE, fitScale));
-      const pxW: number = Math.max(1, Math.ceil(contentW * scale));
-      const pxH: number = Math.max(1, Math.ceil(contentH * scale));
-      const offscreen: OffscreenCanvas = new OffscreenCanvas(pxW, pxH, LengthMetricsUnit.PX);
-      const ctx: OffscreenCanvasRenderingContext2D | undefined = offscreen.getContext('2d',
-        new RenderingContextSettings(true));
-      if (ctx === undefined) {
-        throw new Error('无法创建离屏画布');
-      }
-      ctx.fillStyle = BACKGROUND_COLOR;
-      ctx.fillRect(0, 0, pxW, pxH);
-      ctx.save();
-      ctx.scale(scale, scale);
-      ctx.translate(IMAGE_PADDING - bounds.x, IMAGE_PADDING - bounds.y);
-      this.drawWires(ctx, circuit);
-      this.drawComponents(ctx, circuit);
-      ctx.restore();
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const uri: string | null = await CircPngExporter.saveCanvas(context, ctx, pxW, pxH,
-        circuit.name.length > 0 ? circuit.name : 'circuit');
+      const uri: string | null = await CircPngExporter.saveCanvas(context, canvas.ctx,
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
       if (uri === null) {
         this.status = '已取消导出图片';
         return;
@@ -930,6 +1470,94 @@ export struct CircDocumentPanel {
       this.status = '图片导出失败：' + CircDocumentPanel.describe(err);
     } finally {
       this.exportingImage = false;
+    }
+  }
+
+  /**
+   * Renders the whole circuit into an offscreen canvas and saves it as a
+   * single-page PDF (auto portrait/landscape) through the system save picker.
+   */
+  async exportPdf(): Promise<void> {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可导出的 PDF';
+      return;
+    }
+    if (this.exportingPdf) {
+      this.status = '正在导出 PDF，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingPdf = true;
+    this.status = '正在导出 PDF…';
+    try {
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircPdfExporter.saveCanvas(context, canvas.ctx,
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit));
+      if (uri === null) {
+        this.status = '已取消导出 PDF';
+        return;
+      }
+      this.status = '已导出 PDF ' + CircPdfExporter.fileName(circuit.name);
+    } catch (err) {
+      this.status = 'PDF 导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingPdf = false;
+    }
+  }
+
+  /**
+   * Renders the whole circuit as PNG in the app cache directory and opens the
+   * system share panel for that temporary file URI.
+   */
+  async sharePng(): Promise<void> {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可分享的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可分享的图片';
+      return;
+    }
+    if (this.sharingPng) {
+      this.status = '正在分享图片，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    this.sharingPng = true;
+    this.status = '正在准备分享图片…';
+    try {
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const stillOpen: boolean = await CircPngSharer.shareCanvas(context, canvas.ctx,
+        canvas.width, canvas.height, CircDocumentPanel.exportName(circuit), (): void => {
+          this.status = '已取消分享';
+          this.sharingPng = false;
+        });
+      if (stillOpen) {
+        this.status = '已打开分享面板，请选择接收应用';
+      }
+    } catch (err) {
+      this.sharingPng = false;
+      this.status = '分享失败：' + CircDocumentPanel.describe(err);
     }
   }
 
@@ -1288,7 +1916,8 @@ export struct CircDocumentPanel {
     return component.loc;
   }
 
-  private applyProject(project: CircProject, circuitName: string, okMessage: string): void {
+  private applyProject(project: CircProject, circuitName: string, okMessage: string,
+    resetDraft: boolean = true): void {
     this.stopAuto();
     this.controller.bind(null, 1);
     this.cancelEditDrag();
@@ -1301,6 +1930,11 @@ export struct CircDocumentPanel {
     this.mergeSourceLabel = '';
     this.hexChoiceIds = [];
     this.hexMemory = null;
+    this.plaLabels = [];
+    this.plaEvaluators = [];
+    this.plaIndices = [];
+    this.plaActive = null;
+    this.plaActiveIndex = -1;
     this.historyActions.length = 0;
     this.redoActions.length = 0;
     let targetName: string = circuitName.length > 0 ? circuitName : project.mainName;
@@ -1333,6 +1967,9 @@ export struct CircDocumentPanel {
         this.status = okMessage + '：' + (this.circuit !== null ? this.circuit.name : '');
       }
       this.syncHistoryState();
+      if (resetDraft) {
+        this.resetDraftBaseline();
+      }
       this.fitView();
     } catch (err) {
       this.timedSimulation = null;
@@ -1883,6 +2520,60 @@ export struct CircDocumentPanel {
       .width('100%')
       .height('100%')
       .backgroundColor('#0b1220')
+    } else if (this.analysisMode === 'pla' && this.project !== null) {
+      if (this.plaActive !== null) {
+        PlaEditorPanel({
+          plaState: this.plaActive,
+          onBack: (): void => {
+            this.finishPlaEditor();
+          },
+          onTableChanged: (_table: PlaTable): void => {
+            this.status = 'PLA 表格已更新';
+          }
+        })
+          .width('100%')
+          .height('100%')
+      } else {
+        Column() {
+          Row({ space: 10 }) {
+            Text('← 返回')
+              .fontSize(13)
+              .fontColor('#cbd5e1')
+              .backgroundColor('#111c2e')
+              .borderRadius(9)
+              .padding(8)
+              .onClick(() => {
+                this.analysisMode = '';
+                this.plaEvaluators = [];
+                this.plaIndices = [];
+                this.plaLabels = [];
+                this.plaActiveIndex = -1;
+              })
+            Text('PLA 表格编辑')
+              .fontSize(17)
+              .fontColor('#e2e8f0')
+          }
+          .width('100%')
+          .padding(10)
+          Text('选择要编辑的 PLA 器件')
+            .fontSize(14)
+            .fontColor('#cbd5e1')
+            .padding(12)
+          ForEach(this.plaLabels, (label: string, index: number) => {
+            Text(label)
+              .fontSize(14)
+              .fontColor('#7dd3fc')
+              .width('100%')
+              .padding(12)
+              .onClick(() => {
+                this.selectPla(index);
+              })
+          }, (label: string, index: number) => index + ':' + label)
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#0b1220')
+      }
     } else {
     Column() {
       Row() {
@@ -1891,12 +2582,25 @@ export struct CircDocumentPanel {
             .fontSize(17)
             .fontWeight(700)
             .fontColor('#e2e8f0')
-          Text(this.status)
-            .fontSize(11)
-            .fontColor('#8fa2ba')
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 3 })
+          Row({ space: 6 }) {
+            Text(this.saveStateText)
+              .fontSize(10)
+              .fontColor(this.saveStateText === '保存失败' ? '#f87171' :
+                (this.dirty ? '#fbbf24' : '#4ade80'))
+              .backgroundColor(this.saveStateText === '保存失败' ? '#2b1215' :
+                (this.dirty ? '#2b2110' : '#10281c'))
+              .borderRadius(8)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            Text(this.status)
+              .fontSize(11)
+              .fontColor('#8fa2ba')
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 3 })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -1982,6 +2686,81 @@ export struct CircDocumentPanel {
               this.placeCatalogEntry(entry);
             }
           })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.showRecent) {
+        Scroll() {
+          Column() {
+            Row() {
+              Text('最近文档')
+                .fontSize(14)
+                .fontWeight(600)
+                .fontColor('#e2e8f0')
+                .layoutWeight(1)
+              Text('关闭')
+                .fontSize(12)
+                .fontColor('#94a3b8')
+                .padding(8)
+                .onClick(() => {
+                  this.showRecent = false;
+                })
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+            if (this.recentItems.length === 0) {
+              Text('暂无最近文档，编辑或导出后会自动记录')
+                .fontSize(12)
+                .fontColor('#64748b')
+                .padding(12)
+            } else {
+              ForEach(this.recentItems, (item: RecentProject) => {
+                Row({ space: 8 }) {
+                  Column() {
+                    Text(item.name)
+                      .fontSize(13)
+                      .fontColor('#e2e8f0')
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(this.recentSubtitle(item))
+                      .fontSize(10)
+                      .fontColor(RecentProjects.isUnusable(item) ? '#f87171' : '#64748b')
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .margin({ top: 2 })
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+
+                  Text('打开')
+                    .fontSize(11)
+                    .fontColor('#7dd3fc')
+                    .backgroundColor('#152238')
+                    .borderRadius(8)
+                    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                    .onClick(() => {
+                      this.openRecent(item.id);
+                    })
+                  Text('移除')
+                    .fontSize(11)
+                    .fontColor('#fca5a5')
+                    .backgroundColor('#2a1518')
+                    .borderRadius(8)
+                    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                    .onClick(() => {
+                      this.deleteRecent(item.id);
+                    })
+                }
+                .width('100%')
+                .padding(10)
+                .backgroundColor('#111c2e')
+                .borderRadius(10)
+                .margin({ bottom: 4 })
+              }, (item: RecentProject) => item.id + ':' + item.updatedAt + ':' + item.payload.length)
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12 })
         }
         .width('100%')
         .layoutWeight(1)
@@ -2154,6 +2933,13 @@ export struct CircDocumentPanel {
           }
         })
         CircActionButton({
+          label: '最近',
+          highlighted: this.showRecent,
+          onTap: (): void => {
+            this.toggleRecent();
+          }
+        })
+        CircActionButton({
           label: '合并',
           onTap: (): void => {
             this.startMerge();
@@ -2189,6 +2975,7 @@ export struct CircDocumentPanel {
           label: '返回',
           onTap: (): void => {
             this.stopAuto();
+            this.finishWorkspace();
             this.onBack();
           }
         })
@@ -2217,9 +3004,27 @@ export struct CircDocumentPanel {
           }
         })
         CircActionButton({
+          label: 'PLA',
+          onTap: (): void => {
+            this.openPlaEditor();
+          }
+        })
+        CircActionButton({
           label: '图片',
           onTap: (): void => {
             this.exportImage();
+          }
+        })
+        CircActionButton({
+          label: 'PDF',
+          onTap: (): void => {
+            this.exportPdf();
+          }
+        })
+        CircActionButton({
+          label: '分享',
+          onTap: (): void => {
+            this.sharePng();
           }
         })
         CircActionButton({

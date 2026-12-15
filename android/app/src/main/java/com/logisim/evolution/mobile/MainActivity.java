@@ -2,21 +2,49 @@ package com.logisim.evolution.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.view.KeyEvent;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.AutoSaveController;
 import com.logisim.evolution.mobile.core.LegacyCircMigrator;
+import com.logisim.evolution.mobile.core.RecentProjectStore;
+
+import java.io.FileNotFoundException;
+import java.io.InputStream;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.List;
 
 public class MainActivity extends Activity implements CircuitView.Listener {
 
+    private static final long AUTO_SAVE_DEBOUNCE_MS = 1200L;
+    private static final String LEGACY_RECENT_ID = "legacy:default";
+    private static final int REQUEST_OPEN_CIRC = 40;
+
+    private static final int RECENT_OK = 0;
+    private static final int RECENT_PERMISSION_LOST = 1;
+    private static final int RECENT_MISSING = 2;
+    private static final int RECENT_INVALID = 3;
+
     private CircuitStore store;
+    private RecoveryRepository recoveryRepository;
+    private RecentProjectRepository recentRepository;
+    private RecentProjectStore recentProjects;
+    private AutoSaveController autoSaveController;
     private CircuitView circuitView;
     private TextView statusText;
+    private TextView saveStatusText;
     private TextView hintText;
     private TextView selectedText;
 
@@ -30,6 +58,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     private Button pasteButton;
     private Button duplicateButton;
     private Button[] addButtons;
+    private boolean recoveryPromptActive;
     private final ComponentType[] addTypes = {
             ComponentType.INPUT,
             ComponentType.OUTPUT,
@@ -55,22 +84,146 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         });
 
         store = new CircuitStore(this);
+        recoveryRepository = new RecoveryRepository(this);
+        recentRepository = new RecentProjectRepository(this);
+        recentProjects = recentRepository.load();
         circuitView = findViewById(R.id.circuit_view);
         statusText = findViewById(R.id.status_text);
+        saveStatusText = findViewById(R.id.save_status_text);
         hintText = findViewById(R.id.hint_text);
         selectedText = findViewById(R.id.selected_text);
 
+        setupAutoSave();
         setupButtons();
         circuitView.setListener(this);
 
-        Circuit circuit = store.load();
-        if (circuit == null) {
-            circuit = CircuitStore.loadDefault(this);
-        }
+        Circuit saved = store.load();
+        Circuit circuit = saved != null ? saved : CircuitStore.loadDefault(this);
         circuitView.setCircuit(circuit);
+        autoSaveController.resetClean();
         updateModeButtons(CircuitView.Mode.SELECT, null);
         updateHistoryButtons(false, false);
         hintText.setText(R.string.hint_select);
+        rememberLegacy(circuit);
+        maybeOfferRecovery();
+    }
+
+    private void setupAutoSave() {
+        Handler handler = new Handler(Looper.getMainLooper());
+        autoSaveController = new AutoSaveController(
+                new AutoSaveController.Scheduler() {
+                    @Override
+                    public void schedule(Runnable task, long delayMillis) {
+                        handler.postDelayed(task, delayMillis);
+                    }
+
+                    @Override
+                    public void cancel(Runnable task) {
+                        handler.removeCallbacks(task);
+                    }
+                },
+                this::saveCurrentCircuit,
+                AUTO_SAVE_DEBOUNCE_MS);
+        autoSaveController.setListener(new AutoSaveController.Listener() {
+            @Override
+            public void onDirtyChanged(boolean dirty) {
+                if (saveStatusText != null) {
+                    saveStatusText.setText(dirty
+                            ? R.string.save_status_dirty : R.string.save_status_saved);
+                }
+            }
+
+            @Override
+            public void onSaveResult(boolean success) {
+                if (saveStatusText != null) {
+                    saveStatusText.setText(success
+                            ? R.string.save_status_saved : R.string.save_status_failed);
+                }
+            }
+        });
+    }
+
+    private boolean saveCurrentCircuit() {
+        Circuit circuit = circuitView == null ? null : circuitView.getCircuit();
+        if (circuit == null) {
+            return false;
+        }
+        String json = CircuitJson.toJson(circuit);
+        if (json == null) {
+            return false;
+        }
+        boolean saved = store.save(circuit);
+        if (saved) {
+            recoveryRepository.markCompleted(System.currentTimeMillis());
+            rememberLegacy(circuit);
+        }
+        return saved;
+    }
+
+    private void rememberLegacy(Circuit circuit) {
+        if (circuit == null) {
+            return;
+        }
+        String title = circuit.name == null || circuit.name.isEmpty()
+                ? getString(R.string.recent_untitled) : circuit.name;
+        recentProjects = recentRepository.load();
+        recentProjects.record(LEGACY_RECENT_ID, RecentProjectStore.KIND_LEGACY,
+                title, "", System.currentTimeMillis());
+        recentRepository.save(recentProjects);
+    }
+
+    private void maybeOfferRecovery() {
+        String draftJson = recoveryRepository.pendingDraftJson();
+        if (draftJson == null) {
+            return;
+        }
+        Circuit pending = CircuitJson.fromJson(draftJson);
+        if (pending == null) {
+            return;
+        }
+        showRecoveryDialog(pending, recoveryRepository.pendingTimestamp());
+    }
+
+    private void showRecoveryDialog(Circuit pending, long timestamp) {
+        recoveryPromptActive = true;
+        String when = timestamp > 0
+                ? DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                        .format(new Date(timestamp))
+                : getString(R.string.recovery_unknown_time);
+        String name = pending.name == null || pending.name.isEmpty()
+                ? getString(R.string.recent_untitled) : pending.name;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recovery_title)
+                .setMessage(getString(R.string.recovery_message, name, when))
+                .setCancelable(false)
+                .setPositiveButton(R.string.recovery_restore,
+                        (dialog, which) -> restorePendingDraft(pending))
+                .setNegativeButton(R.string.recovery_discard,
+                        (dialog, which) -> discardPendingDraft())
+                .show();
+    }
+
+    private void restorePendingDraft(Circuit pending) {
+        recoveryPromptActive = false;
+        circuitView.setCircuit(pending);
+        circuitView.setMode(CircuitView.Mode.SELECT);
+        autoSaveController.resetClean();
+        String json = CircuitJson.toJson(pending);
+        if (json != null) {
+            recoveryRepository.recordDraft(json, System.currentTimeMillis());
+        }
+        autoSaveController.markEdited();
+        Toast.makeText(this, R.string.recovery_restored, Toast.LENGTH_SHORT).show();
+    }
+
+    private void discardPendingDraft() {
+        recoveryPromptActive = false;
+        recoveryRepository.discardPending(System.currentTimeMillis());
+        autoSaveController.resetClean();
+        if (saveStatusText != null) {
+            saveStatusText.setText(R.string.save_status_saved);
+        }
+        Toast.makeText(this, R.string.recovery_discarded, Toast.LENGTH_SHORT).show();
     }
 
     private void setupButtons() {
@@ -103,6 +256,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         findViewById(R.id.btn_clear).setOnClickListener(view -> confirmClear());
         findViewById(R.id.btn_reset).setOnClickListener(view -> confirmReset());
         findViewById(R.id.btn_save).setOnClickListener(view -> saveCircuit(true));
+        findViewById(R.id.btn_recent).setOnClickListener(view -> showRecentProjects());
         findViewById(R.id.btn_circ_sample).setOnClickListener(view ->
                 startActivity(new Intent(this, CircDocumentActivity.class)));
         findViewById(R.id.btn_circ_migrate).setOnClickListener(view ->
@@ -112,7 +266,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*");
-            startActivityForResult(intent, 40);
+            startActivityForResult(intent, REQUEST_OPEN_CIRC);
         });
 
         int[] ids = {
@@ -136,12 +290,204 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 40 && resultCode == RESULT_OK && data != null && data.getData() != null) {
+        if (requestCode == REQUEST_OPEN_CIRC && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            int granted = data.getFlags()
+                    & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if ((granted & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                try {
+                    getContentResolver().takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (SecurityException | IllegalArgumentException ignored) {
+                    // Provider may not support persistable grants; the transient grant still works.
+                }
+            }
+            rememberUri(uri);
             Intent open = new Intent(this, CircDocumentActivity.class)
-                    .setData(data.getData())
+                    .setData(uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivity(open);
+            } catch (ActivityNotFoundException | SecurityException error) {
+                Toast.makeText(this, R.string.recent_open_failed, Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void rememberUri(Uri uri) {
+        String title = displayName(uri);
+        recentRepository.record("uri:" + uri, RecentProjectStore.KIND_URI,
+                title, uri.toString(), System.currentTimeMillis());
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    name = cursor.getString(index);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to the URI path below.
+        }
+        if (name == null || name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        return name == null || name.isEmpty() ? uri.toString() : name;
+    }
+
+    private void showRecentProjects() {
+        recentProjects = recentRepository.load();
+        final List<RecentProjectStore.Entry> entries = recentProjects.entries();
+        if (entries.isEmpty()) {
+            Toast.makeText(this, R.string.recent_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final RecentProjectStore.Entry[] items =
+                entries.toArray(new RecentProjectStore.Entry[0]);
+        String[] labels = new String[items.length];
+        DateFormat timeFormat = DateFormat.getDateTimeInstance(
+                DateFormat.SHORT, DateFormat.SHORT);
+        for (int i = 0; i < items.length; i++) {
+            RecentProjectStore.Entry entry = items[i];
+            String kind = entry.isUriProject()
+                    ? getString(R.string.recent_kind_uri)
+                    : getString(R.string.recent_kind_legacy);
+            String status;
+            if (entry.isUriProject()) {
+                status = recentStatusLabel(probeRecent(entry));
+            } else {
+                status = getString(R.string.recent_status_ok);
+            }
+            String time = entry.lastOpenedAt() > 0
+                    ? timeFormat.format(new Date(entry.lastOpenedAt()))
+                    : getString(R.string.recovery_unknown_time);
+            labels[i] = getString(R.string.recent_item_format,
+                    entry.title(), kind, status, time);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recent_title)
+                .setItems(labels, (dialog, which) -> handleRecentClick(items[which]))
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private int probeRecent(RecentProjectStore.Entry entry) {
+        if (!entry.isUriProject()) {
+            return RECENT_OK;
+        }
+        if (entry.uri() == null || entry.uri().isEmpty()) {
+            return RECENT_MISSING;
+        }
+        Uri uri;
+        try {
+            uri = Uri.parse(entry.uri());
+        } catch (RuntimeException error) {
+            return RECENT_INVALID;
+        }
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            return input != null ? RECENT_OK : RECENT_MISSING;
+        } catch (SecurityException error) {
+            return RECENT_PERMISSION_LOST;
+        } catch (FileNotFoundException error) {
+            return RECENT_MISSING;
+        } catch (Exception error) {
+            return RECENT_INVALID;
+        }
+    }
+
+    private String recentStatusLabel(int status) {
+        switch (status) {
+            case RECENT_OK:
+                return getString(R.string.recent_status_ok);
+            case RECENT_PERMISSION_LOST:
+                return getString(R.string.recent_status_permission);
+            case RECENT_MISSING:
+                return getString(R.string.recent_status_missing);
+            default:
+                return getString(R.string.recent_status_invalid);
+        }
+    }
+
+    private void handleRecentClick(RecentProjectStore.Entry entry) {
+        if (entry.isUriProject()) {
+            openUriRecent(entry);
+            return;
+        }
+        if (autoSaveController.isDirty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.recent_open_legacy_title)
+                    .setMessage(R.string.recent_open_legacy_message)
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .setPositiveButton(R.string.dialog_confirm,
+                            (dialog, which) -> openLegacyRecent(entry))
+                    .show();
+            return;
+        }
+        openLegacyRecent(entry);
+    }
+
+    private void openLegacyRecent(RecentProjectStore.Entry entry) {
+        autoSaveController.cancel();
+        Circuit saved = store.load();
+        if (saved == null) {
+            saved = CircuitStore.loadDefault(this);
+        }
+        circuitView.setCircuit(saved);
+        circuitView.setMode(CircuitView.Mode.SELECT);
+        autoSaveController.resetClean();
+        long now = System.currentTimeMillis();
+        recoveryRepository.markCompleted(now);
+        recentRepository.touch(entry.id(), saved.name, now);
+        if (saveStatusText != null) {
+            saveStatusText.setText(R.string.save_status_saved);
+        }
+        Toast.makeText(this, R.string.recent_opened, Toast.LENGTH_SHORT).show();
+    }
+
+    private void openUriRecent(RecentProjectStore.Entry entry) {
+        int status = probeRecent(entry);
+        if (status != RECENT_OK) {
+            showRecentUnavailable(entry, status);
+            return;
+        }
+        Uri uri = Uri.parse(entry.uri());
+        recentRepository.touch(entry.id(), entry.title(), System.currentTimeMillis());
+        try {
+            Intent open = new Intent(this, CircDocumentActivity.class)
+                    .setData(uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(open);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            showRecentUnavailable(entry, RECENT_INVALID);
         }
+    }
+
+    private void showRecentUnavailable(RecentProjectStore.Entry entry, int status) {
+        int messageRes;
+        if (status == RECENT_PERMISSION_LOST) {
+            messageRes = R.string.recent_permission_message;
+        } else if (status == RECENT_MISSING) {
+            messageRes = R.string.recent_missing_message;
+        } else {
+            messageRes = R.string.recent_invalid_message;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.recent_unavailable_title)
+                .setMessage(getString(messageRes, entry.title()))
+                .setPositiveButton(R.string.recent_retry,
+                        (dialog, which) -> openUriRecent(entry))
+                .setNeutralButton(R.string.recent_remove, (dialog, which) -> {
+                    recentRepository.remove(entry.id());
+                    Toast.makeText(this, R.string.recent_removed, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
     }
 
     private void confirmClear() {
@@ -173,7 +519,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
                     Circuit circuit = CircuitStore.loadDefault(this);
                     circuitView.applyEdit(circuit);
                     circuitView.setMode(CircuitView.Mode.SELECT);
-                    store.save(circuit);
+                    autoSaveController.saveNow();
                     Toast.makeText(this, R.string.toast_loaded_default, Toast.LENGTH_SHORT).show();
                 })
                 .show();
@@ -184,7 +530,8 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         if (circuit == null) {
             return;
         }
-        boolean saved = store.save(circuit);
+        boolean saved = autoSaveController != null
+                ? autoSaveController.saveNow() : store.save(circuit);
         if (showToast) {
             Toast.makeText(this, saved ? R.string.toast_saved : R.string.toast_save_failed,
                     Toast.LENGTH_SHORT).show();
@@ -194,7 +541,9 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     @Override
     protected void onPause() {
         super.onPause();
-        saveCircuit(false);
+        if (autoSaveController != null && !recoveryPromptActive) {
+            autoSaveController.saveNow();
+        }
     }
 
     @Override
@@ -208,6 +557,19 @@ public class MainActivity extends Activity implements CircuitView.Listener {
             text += getString(R.string.status_oscillating);
         }
         statusText.setText(text);
+    }
+
+    @Override
+    public void onCircuitEdited(Circuit circuit) {
+        if (recoveryPromptActive || circuit == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        String json = CircuitJson.toJson(circuit);
+        if (json != null) {
+            recoveryRepository.recordDraft(json, now);
+        }
+        autoSaveController.markEdited();
     }
 
     @Override

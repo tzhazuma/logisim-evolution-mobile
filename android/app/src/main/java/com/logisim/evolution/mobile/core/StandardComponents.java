@@ -237,6 +237,10 @@ public final class StandardComponents {
         return gate(id, width, inputCount, Value::xor, 0L, true, negated);
     }
 
+    /** Live PLA states created by {@link #pla(String, PlaTable)} for editor binding. */
+    private static final Map<ComponentNode, PlaTable> PLA_TABLES =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
     /**
      * A programmable logic array following upstream {@code Pla} / {@code PlaTable} semantics.
      *
@@ -248,14 +252,29 @@ public final class StandardComponents {
      * character is the most significant bit). An input containing {@code X} or {@code E} yields
      * the same value as upstream {@code Value.toLongValue()}, namely {@code -1L} (all ones).
      *
+     * <p>The returned node retains a live {@link PlaTable}; edits made through
+     * {@link #plaTable(ComponentNode)} (or the PLA editor) are seen by the evaluator immediately.
+     *
      * @throws IllegalArgumentException if a table line is malformed or its width does not match
      *     the declared input/output widths
      */
     public static ComponentNode pla(String id, int inWidth, int outWidth, String table) {
         checkWidth(inWidth);
         checkWidth(outWidth);
-        final var rows = parsePlaTable(table, inWidth, outWidth);
-        return new ComponentNode(id, List.of("in0"), List.of("out"), inputs -> {
+        final var parsed = PlaTable.parse(table, inWidth, outWidth);
+        return pla(id, parsed);
+    }
+
+    /**
+     * Creates a PLA backed by {@code table}. The table is retained by reference so later edits
+     * (cells, added/removed terms, width or polarity changes) take effect on the next evaluation.
+     */
+    public static ComponentNode pla(String id, PlaTable table) {
+        Objects.requireNonNull(table, "table must not be null");
+        table.validate();
+        final var node = new ComponentNode(id, List.of("in0"), List.of("out"), inputs -> {
+            final int inWidth = table.inSize();
+            final int outWidth = table.outSize();
             final var value = lowBits(inputs.get("in0"), inWidth);
             long input = 0L;
             var unknown = false;
@@ -271,112 +290,24 @@ public final class StandardComponents {
             if (unknown) {
                 input = -1L;
             }
-            for (final var row : rows) {
-                if (row.matches(input)) {
-                    return Map.of("out", Value.known(outWidth, row.output()));
-                }
-            }
-            return Map.of("out", Value.known(outWidth, 0L));
+            return Map.of("out", Value.known(outWidth, table.valueFor(input)));
         });
-    }
-
-    private static final class PlaRow {
-        final char[] inBits;
-        final char[] outBits;
-
-        PlaRow(char[] inBits, char[] outBits) {
-            this.inBits = inBits;
-            this.outBits = outBits;
-        }
-
-        boolean matches(long input) {
-            for (final var bit : inBits) {
-                final long b = input & 1L;
-                if ((bit == '1' && b != 1L) || (bit == '0' && b != 0L)) {
-                    return false;
-                }
-                input >>= 1;
-            }
-            return true;
-        }
-
-        long output() {
-            long out = 0L;
-            long bit = 1L;
-            for (final var c : outBits) {
-                if (c == '1') {
-                    out |= bit;
-                }
-                bit <<= 1;
-            }
-            return out;
-        }
+        PLA_TABLES.put(node, table);
+        return node;
     }
 
     /**
-     * Parses an upstream {@code PlaTable} program. Throws on malformed lines and on rows whose
-     * input/output bit counts do not match the declared widths.
+     * Returns the live {@link PlaTable} behind a node created by
+     * {@link #pla(String, int, int, String)} or {@link #pla(String, PlaTable)}, or {@code null}
+     * when {@code node} is not a PLA.
      */
-    private static List<PlaRow> parsePlaTable(String table, int inWidth, int outWidth) {
-        final var rows = new ArrayList<PlaRow>();
-        if (table == null || table.isEmpty()) {
-            return rows;
-        }
-        final var lines = table.split("\\r?\\n|\\r", -1);
-        for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-            final var rawLine = lines[lineIndex];
-            final var hash = rawLine.indexOf('#');
-            final var code = (hash >= 0 ? rawLine.substring(0, hash) : rawLine).trim();
-            if (code.isEmpty()) {
-                continue;
-            }
-            final String inBits;
-            final String outBits;
-            if (code.contains("||")) {
-                final var sep = code.indexOf("||");
-                inBits = stripPlaSeparators(code.substring(0, sep));
-                outBits = stripPlaSeparators(code.substring(sep + 1));
-            } else if (code.matches("[01x]+\\s+[01]+")) {
-                final var parts = code.trim().split("\\s+");
-                inBits = parts[0];
-                outBits = parts[1];
-            } else {
-                throw new IllegalArgumentException("Invalid PLA table line "
-                        + (lineIndex + 1) + ": '" + rawLine + "'");
-            }
-            if (inBits.length() != inWidth) {
-                throw new IllegalArgumentException("PLA table line " + (lineIndex + 1)
-                        + " input width " + inBits.length() + " does not match in_width "
-                        + inWidth);
-            }
-            if (outBits.length() != outWidth) {
-                throw new IllegalArgumentException("PLA table line " + (lineIndex + 1)
-                        + " output width " + outBits.length() + " does not match out_width "
-                        + outWidth);
-            }
-            final var inChars = parsePlaBits(inBits, "input", lineIndex + 1, rawLine);
-            final var outChars = parsePlaBits(outBits, "output", lineIndex + 1, rawLine);
-            rows.add(new PlaRow(inChars, outChars));
-        }
-        return rows;
+    public static PlaTable plaTable(ComponentNode node) {
+        return node == null ? null : PLA_TABLES.get(node);
     }
 
-    private static String stripPlaSeparators(String text) {
-        return text.replaceAll("[|\\s]", "").trim();
-    }
-
-    /** Validates the bit characters and returns them LSB-first, like upstream PlaTable. */
-    private static char[] parsePlaBits(String bits, String kind, int lineNumber, String line) {
-        final var result = new char[bits.length()];
-        for (var i = 0; i < bits.length(); i++) {
-            final var ch = bits.charAt(bits.length() - 1 - i);
-            if (ch != '0' && ch != '1' && ch != 'x') {
-                throw new IllegalArgumentException("Invalid PLA " + kind + " bit '" + ch
-                        + "' in table line " + lineNumber + ": '" + line + "'");
-            }
-            result[i] = ch;
-        }
-        return result;
+    /** Alias for {@link #plaTable(ComponentNode)} exposing the PLA state object. */
+    public static PlaTable plaState(ComponentNode node) {
+        return plaTable(node);
     }
 
     /** A buffer passing the single input {@code in} to {@code out}. */

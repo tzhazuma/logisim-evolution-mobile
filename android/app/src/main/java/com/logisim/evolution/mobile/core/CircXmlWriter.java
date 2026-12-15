@@ -59,6 +59,9 @@ public final class CircXmlWriter {
 
         out.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>");
         out.write("\n");
+        for (final var node : project.prologueNodes()) {
+            writeXmlPart(node, out, "");
+        }
         out.write("<project");
         writeAttributes(project.attributes(), out);
         out.write(">\n");
@@ -78,6 +81,9 @@ public final class CircXmlWriter {
         }
 
         out.write("</project>\n");
+        for (final var node : project.epilogueNodes()) {
+            writeXmlPart(node, out, "");
+        }
     }
 
     private static void writeLibrary(CircProject.Library library, Writer out) throws IOException {
