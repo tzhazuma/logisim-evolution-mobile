@@ -154,7 +154,7 @@ export struct FpgaCommanderPanel {
   @State hdlText: string = '';
   @State drcSummary: string = '';
   @State drcOk: boolean = true;
-  @State status: string = '正在载入 FPGA 开发板目录…';
+  @State status: string = '';
   @State statusError: boolean = false;
   @State busy: boolean = false;
   @State exporting: boolean = false;
@@ -206,6 +206,7 @@ export struct FpgaCommanderPanel {
   // Catalog and board loading
 
   private async loadCatalog(): Promise<void> {
+    this.setStatus(this.t('正在载入 FPGA 开发板目录…', 'Loading FPGA board catalog…'), false);
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const raw: Uint8Array = await context.resourceManager.getRawFileContent(BOARDS_CATALOG_RAWFILE);
@@ -213,10 +214,10 @@ export struct FpgaCommanderPanel {
       const text: string = decoder.decodeToString(raw);
       const parsed: FpgaBoardCatalog = FpgaBoardCatalog.parse(text);
       this.catalogEntries = parsed.entries.slice();
-      this.setStatus('已载入 ' + parsed.entries.length + ' 个开发板，请选择板卡', false);
+      this.setStatus(this.t('已载入 ', 'Loaded ') + parsed.entries.length + this.t(' 个开发板，请选择板卡', ' boards. Please select a board.'), false);
     } catch (err) {
       this.catalogEntries = [];
-      this.setStatus('开发板目录加载失败：' + FpgaCommanderPanel.describe(err), true);
+      this.setStatus(this.t('开发板目录加载失败：', 'Failed to load board catalog: ') + FpgaCommanderPanel.describe(err), true);
     }
   }
 
@@ -231,7 +232,7 @@ export struct FpgaCommanderPanel {
     const text: string = decoder.decodeToString(raw);
     const board: FpgaBoard = parseFpgaBoardXml(text, entry.rawfilePath, entry.id);
     if (board.name !== entry.name) {
-      throw new Error('板卡 XML 根名称 ' + board.name + ' 与目录名称 ' + entry.name + ' 不一致');
+      throw new Error(this.t('板卡 XML 根名称 ', 'Board XML root name ') + board.name + this.t(' 与目录名称 ', ' does not match catalog name ') + entry.name);
     }
     this.boardCache.set(entry.id, board);
     return board;
@@ -243,12 +244,12 @@ export struct FpgaCommanderPanel {
     }
     this.boardChooserOpen = false;
     this.busy = true;
-    this.setStatus('正在载入开发板 ' + entry.id + '…', false);
+    this.setStatus(this.t('正在载入开发板 ', 'Loading board ') + entry.id + '…', false);
     try {
       const board: FpgaBoard = await this.loadBoardModel(entry);
       this.applySelectedBoard(entry, board);
     } catch (err) {
-      this.setStatus('开发板加载失败：' + FpgaCommanderPanel.describe(err), true);
+      this.setStatus(this.t('开发板加载失败：', 'Failed to load board: ') + FpgaCommanderPanel.describe(err), true);
     } finally {
       this.busy = false;
     }
@@ -267,16 +268,16 @@ export struct FpgaCommanderPanel {
       }
       warnings += board.warnings[i].message;
     }
-    this.boardWarnings = warnings.length > 0 ? '警告：' + warnings : '';
+    this.boardWarnings = warnings.length > 0 ? this.t('警告：', 'Warning: ') + warnings : '';
     this.editingIndex = -1;
     this.editingText = '';
     this.lastDrcReport = null;
     this.lastDrcErrorText = '';
     if (this.specs.length > 0) {
-      this.doAutoAssignWithStatus('已选择 ' + board.name + ' · ');
+      this.doAutoAssignWithStatus(this.t('已选择 ', 'Selected ') + board.name + ' · ');
     } else {
       this.refreshRows();
-      this.setStatus('已选择开发板 ' + board.id, false);
+      this.setStatus(this.t('已选择开发板 ', 'Selected board ') + board.id, false);
     }
   }
 
@@ -287,15 +288,15 @@ export struct FpgaCommanderPanel {
       standards = board.ioStandards.join(', ');
     }
     const lines: string[] = [];
-    lines.push(board.name + '（' + board.id + '）');
-    lines.push('FPGA：' + board.fpga.vendor + ' ' + board.fpga.family + ' ' +
-      board.fpga.part + ' · 封装 ' + board.fpga.packageName + ' · 速度 ' +
+    lines.push(board.name + this.t('（', ' (') + board.id + this.t('）', ')'));
+    lines.push('FPGA' + this.t('：', ': ') + board.fpga.vendor + ' ' + board.fpga.family + ' ' +
+      board.fpga.part + this.t(' · 封装 ', ' · Package ') + board.fpga.packageName + this.t(' · 速度 ', ' · Speed ') +
       board.fpga.speedGrade);
-    lines.push('时钟：' + board.clock.pin + ' @ ' + clockMhz + ' MHz（' +
-      board.clock.ioStandard + '，' + board.clock.pullBehavior + '）');
-    lines.push('资源：' + board.components.length + ' 个组件 · ' +
-      board.pins.length + ' 个引脚（' + board.uniquePinCount() + ' 个唯一引脚）');
-    lines.push('IO 标准：' + standards);
+    lines.push(this.t('时钟：', 'Clock: ') + board.clock.pin + ' @ ' + clockMhz + ' MHz' + this.t('（', ' (') +
+      board.clock.ioStandard + this.t('，', ', ') + board.clock.pullBehavior + this.t('）', ')'));
+    lines.push(this.t('资源：', 'Resources: ') + board.components.length + this.t(' 个组件 · ', ' components · ') +
+      board.pins.length + this.t(' 个引脚（', ' pins (') + board.uniquePinCount() + this.t(' 个唯一引脚）', ' unique pins)'));
+    lines.push(this.t('IO 标准：', 'IO standards: ') + standards);
     return lines.join('\n');
   }
 
@@ -312,7 +313,7 @@ export struct FpgaCommanderPanel {
     this.lastDrcErrorText = '';
     const project: CircProject | null = this.project;
     if (project === null) {
-      this.portsMessage = '未提供电路工程';
+      this.portsMessage = this.t('未提供电路工程', 'No circuit project provided');
       return;
     }
     try {
@@ -320,10 +321,10 @@ export struct FpgaCommanderPanel {
       this.specs = extracted;
       this.portCount = extracted.length;
       this.portsMessage = extracted.length === 0 ?
-        '当前工程没有顶层 Pin 端口' : '已提取 ' + extracted.length + ' 个顶层端口';
+        this.t('当前工程没有顶层 Pin 端口', 'No top-level Pin ports in this project') : this.t('已提取 ', 'Extracted ') + extracted.length + this.t(' 个顶层端口', ' top-level ports');
       this.refreshRows();
     } catch (err) {
-      this.portsMessage = '端口提取失败：' + FpgaCommanderPanel.describe(err);
+      this.portsMessage = this.t('端口提取失败：', 'Port extraction failed: ') + FpgaCommanderPanel.describe(err);
       this.setStatus(this.portsMessage, true);
     }
   }
@@ -397,11 +398,11 @@ export struct FpgaCommanderPanel {
   private doAutoAssignWithStatus(prefix: string): void {
     const board: FpgaBoard | null = this.selectedBoard;
     if (board === null) {
-      this.setStatus('请先选择开发板', true);
+      this.setStatus(this.t('请先选择开发板', 'Please select a board first'), true);
       return;
     }
     if (this.specs.length === 0) {
-      this.setStatus('当前工程没有顶层端口', true);
+      this.setStatus(this.t('当前工程没有顶层端口', 'No top-level ports in this project'), true);
       return;
     }
     try {
@@ -417,10 +418,10 @@ export struct FpgaCommanderPanel {
       this.autoAssignRuns++;
       this.lastAutoAssignedPorts = this.specs.length;
       this.lastAutoAssignedPins = pinCount;
-      this.setStatus(prefix + '已自动分配 ' + this.specs.length + ' 个端口（' +
-        pinCount + ' 个引脚）', false);
+      this.setStatus(prefix + this.t('已自动分配 ', 'Auto-assigned ') + this.specs.length + this.t(' 个端口（', ' ports (') +
+        pinCount + this.t(' 个引脚）', ' pins)'), false);
     } catch (err) {
-      this.setStatus('自动分配失败：' + FpgaCommanderPanel.describe(err), true);
+      this.setStatus(this.t('自动分配失败：', 'Auto-assignment failed: ') + FpgaCommanderPanel.describe(err), true);
     }
   }
 
@@ -465,7 +466,7 @@ export struct FpgaCommanderPanel {
         }
       }
       const pinsText: string = spec.pins.length > 0 ?
-        spec.pins.join(', ') : '（未分配）';
+        spec.pins.join(', ') : this.t('（未分配）', '(unassigned)');
       rows.push(new FpgaPortRow(i, spec.name, spec.direction, spec.width,
         pinsText, ioText, componentText));
     }
@@ -512,7 +513,7 @@ export struct FpgaCommanderPanel {
     this.editingText = '';
     this.refreshRows();
     this.runDrcInternal();
-    this.setStatus('已更新 ' + spec.name + ' 的引脚分配', false);
+    this.setStatus(this.t('已更新 ', 'Updated pin assignment for ') + spec.name, false);
   }
 
   private clearPort(index: number): void {
@@ -533,7 +534,7 @@ export struct FpgaCommanderPanel {
     }
     this.refreshRows();
     this.runDrcInternal();
-    this.setStatus('已清除 ' + spec.name + ' 的引脚分配', false);
+    this.setStatus(this.t('已清除 ', 'Cleared pin assignment for ') + spec.name, false);
   }
 
   private clearAll(): void {
@@ -551,7 +552,7 @@ export struct FpgaCommanderPanel {
     this.drcSummary = '';
     this.lastDrcReport = null;
     this.lastDrcErrorText = '';
-    this.setStatus('已清空全部引脚分配', false);
+    this.setStatus(this.t('已清空全部引脚分配', 'Cleared all pin assignments'), false);
   }
 
   // -------------------------------------------------------------------------------------------
@@ -569,26 +570,26 @@ export struct FpgaCommanderPanel {
       this.drcText = formatFpgaDrcReport(report);
       this.drcOk = report.ok;
       this.drcSummary = report.ok ?
-        'DRC 通过：' + report.warningCount + ' 个警告' :
-        ('DRC：' + report.errorCount + ' 个错误，' + report.warningCount + ' 个警告');
+        this.t('DRC 通过：', 'DRC passed: ') + report.warningCount + this.t(' 个警告', ' warnings') :
+        this.t('DRC：', 'DRC: ') + report.errorCount + this.t(' 个错误，', ' errors, ') + report.warningCount + this.t(' 个警告', ' warnings');
     } catch (err) {
       this.lastDrcReport = null;
       this.lastDrcErrorText = FpgaCommanderPanel.describe(err);
-      this.drcText = 'DRC 执行失败：' + this.lastDrcErrorText;
+      this.drcText = this.t('DRC 执行失败：', 'DRC failed: ') + this.lastDrcErrorText;
       this.drcOk = false;
-      this.drcSummary = 'DRC 执行失败';
+      this.drcSummary = this.t('DRC 执行失败', 'DRC failed');
     }
   }
 
   private runDrc(): void {
     if (this.selectedBoard === null) {
-      this.setStatus('请先选择开发板', true);
+      this.setStatus(this.t('请先选择开发板', 'Please select a board first'), true);
       return;
     }
     if (this.specs.length === 0) {
       this.drcText = '';
       this.drcSummary = '';
-      this.setStatus('当前工程没有可检查的端口', true);
+      this.setStatus(this.t('当前工程没有可检查的端口', 'No ports to check in this project'), true);
       return;
     }
     this.runDrcInternal();
@@ -656,11 +657,11 @@ export struct FpgaCommanderPanel {
     }
     const board: FpgaBoard | null = this.selectedBoard;
     if (board === null) {
-      this.setStatus('请先选择开发板再导出约束', true);
+      this.setStatus(this.t('请先选择开发板再导出约束', 'Select a board before exporting constraints'), true);
       return;
     }
     if (this.specs.length === 0) {
-      this.setStatus('当前工程没有可导出的端口', true);
+      this.setStatus(this.t('当前工程没有可导出的端口', 'No ports to export in this project'), true);
       return;
     }
     this.exporting = true;
@@ -672,19 +673,19 @@ export struct FpgaCommanderPanel {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
       options.newFileNames = [fileName];
-      options.fileSuffixChoices = csv ? ['CSV 表格 (.csv)|.csv'] : ['文本文件 (.txt)|.txt'];
+      options.fileSuffixChoices = csv ? [this.t('CSV 表格 (.csv)|.csv', 'CSV table (.csv)|.csv')] : [this.t('文本文件 (.txt)|.txt', 'Text file (.txt)|.txt')];
       let uri: string = '';
       try {
         const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
         if (uris.length === 0) {
-          this.setStatus('已取消导出', false);
+          this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
           return;
         }
         uri = uris[0];
       } catch (err) {
         const error: BusinessError = err as BusinessError;
         if (error.code === PICKER_CANCELLED_CODE) {
-          this.setStatus('已取消导出', false);
+          this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
           return;
         }
         throw err as Error;
@@ -692,13 +693,13 @@ export struct FpgaCommanderPanel {
       const store: CircFileStore = new CircFileStore(context);
       await store.writeText(uri, text);
       this.lastConstraintExportName = fileName;
-      this.setStatus('已导出：' + fileName, false);
+      this.setStatus(this.t('已导出：', 'Exported: ') + fileName, false);
     } catch (err) {
       if (err instanceof CircFileError &&
         (err as CircFileError).kind === CircFileErrorKind.Cancelled) {
-        this.setStatus('已取消导出', false);
+        this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
       } else {
-        this.setStatus('导出失败：' + FpgaCommanderPanel.describe(err), true);
+        this.setStatus(this.t('导出失败：', 'Export failed: ') + FpgaCommanderPanel.describe(err), true);
       }
     } finally {
       this.exporting = false;
@@ -711,18 +712,18 @@ export struct FpgaCommanderPanel {
     }
     const project: CircProject | null = this.project;
     if (project === null) {
-      this.setStatus('当前没有可生成 HDL 的工程', true);
+      this.setStatus(this.t('当前没有可生成 HDL 的工程', 'No project available for HDL generation'), true);
       return;
     }
     this.exporting = true;
-    this.setStatus(vhdl ? '正在生成 VHDL…' : '正在生成 Verilog…', false);
+    this.setStatus(vhdl ? this.t('正在生成 VHDL…', 'Generating VHDL…') : this.t('正在生成 Verilog…', 'Generating Verilog…'), false);
     try {
       const netlist: FpgaNetlist = FpgaNetlist.build(project, this.circuitName);
       const analysis: FpgaNetlistAnalysis = netlist.analysis;
       this.hdlText = analysis.toText();
       if (!analysis.isValid()) {
-        this.setStatus('网表分析未通过：' + analysis.unsupported.length +
-          ' 个不支持组件，' + analysis.errors.length + ' 个错误', true);
+        this.setStatus(this.t('网表分析未通过：', 'Netlist analysis failed: ') + analysis.unsupported.length +
+          this.t(' 个不支持组件，', ' unsupported components, ') + analysis.errors.length + this.t(' 个错误', ' errors'), true);
         return;
       }
       let constraints: FpgaConstraint[] | null = null;
@@ -739,22 +740,22 @@ export struct FpgaCommanderPanel {
       const base: string = this.circuitName.length > 0 ? this.circuitName : netlist.topName;
       const suffix: string = vhdl ? '.vhd' : '.v';
       const defaultName: string = vhdl ? 'circuit.vhd' : 'circuit.v';
-      const choices: string[] = vhdl ? ['VHDL 源码 (.vhd)|.vhd'] :
-        ['Verilog 源码 (.v)|.v'];
+      const choices: string[] = vhdl ? [this.t('VHDL 源码 (.vhd)|.vhd', 'VHDL source (.vhd)|.vhd')] :
+        [this.t('Verilog 源码 (.v)|.v', 'Verilog source (.v)|.v')];
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircTextExporter.saveText(context, text, base,
         suffix, defaultName, choices);
       if (uri === null) {
-        this.setStatus('已取消导出', false);
+        this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
         return;
       }
       const warningNote: string = analysis.warnings.length > 0 ?
-        '（' + analysis.warnings.length + ' 个警告）' : '';
+        this.t('（', ' (') + analysis.warnings.length + this.t(' 个警告）', ' warnings)') : '';
       const exportedHdlName: string = CircTextExporter.fileName(base, suffix, defaultName);
       this.lastHdlExportName = exportedHdlName;
-      this.setStatus('已导出：' + exportedHdlName + warningNote, false);
+      this.setStatus(this.t('已导出：', 'Exported: ') + exportedHdlName + warningNote, false);
     } catch (err) {
-      this.setStatus('HDL 导出失败：' + FpgaCommanderPanel.describe(err), true);
+      this.setStatus(this.t('HDL 导出失败：', 'HDL export failed: ') + FpgaCommanderPanel.describe(err), true);
     } finally {
       this.exporting = false;
     }
@@ -776,14 +777,14 @@ export struct FpgaCommanderPanel {
   private cancelReportGeneration(): void {
     this.reportGenerationCounter++;
     this.reportGenerating = false;
-    this.setStatus('已取消生成流程报告', false);
+    this.setStatus(this.t('已取消生成流程报告', 'Flow report generation cancelled'), false);
   }
 
   private async generateReport(): Promise<void> {
     this.reportGenerationCounter++;
     const token: number = this.reportGenerationCounter;
     this.reportGenerating = true;
-    this.setStatus('正在生成流程报告…', false);
+    this.setStatus(this.t('正在生成流程报告…', 'Generating flow report…'), false);
     const ready: boolean = await this.reportYield(token);
     if (!ready) {
       return;
@@ -796,13 +797,13 @@ export struct FpgaCommanderPanel {
       this.lastReportText = report;
       this.reportText = report;
       this.reportGenerating = false;
-      this.setStatus('已生成流程报告', false);
+      this.setStatus(this.t('已生成流程报告', 'Flow report generated'), false);
     } catch (err) {
       if (token !== this.reportGenerationCounter) {
         return;
       }
       this.reportGenerating = false;
-      const message: string = '生成流程报告失败：' + FpgaCommanderPanel.describe(err);
+      const message: string = this.t('生成流程报告失败：', 'Failed to generate flow report: ') + FpgaCommanderPanel.describe(err);
       this.setStatus(message, true);
     }
   }
@@ -816,39 +817,39 @@ export struct FpgaCommanderPanel {
     const specs: FpgaPortSpec[] = this.specs.slice();
     const stamp: string = new Date().toLocaleString();
 
-    lines.push('FPGA 流程报告');
-    lines.push('生成时间：' + stamp);
-    lines.push(board !== null ? '开发板：' + board.name + '（' + board.id + '）' :
-      '开发板：未选择');
-    lines.push(circuit.length > 0 ? '电路：' + circuit : '电路：（未提供）');
+    lines.push(this.t('FPGA 流程报告', 'FPGA Flow Report'));
+    lines.push(this.t('生成时间：', 'Generated: ') + stamp);
+    lines.push(board !== null ? this.t('开发板：', 'Board: ') + board.name + this.t('（', ' (') + board.id + this.t('）', ')') :
+      this.t('开发板：未选择', 'Board: not selected'));
+    lines.push(circuit.length > 0 ? this.t('电路：', 'Circuit: ') + circuit : this.t('电路：（未提供）', 'Circuit: (not provided)'));
     lines.push('');
 
     // 1. Board
-    lines.push('[一、开发板信息]');
+    lines.push(this.t('[一、开发板信息]', '[1. Board information]'));
     if (board === null) {
-      lines.push('开发板：未选择');
+      lines.push(this.t('开发板：未选择', 'Board: not selected'));
     } else {
-      lines.push('开发板 ID：' + board.id);
-      lines.push('名称：' + board.name);
-      lines.push('厂商：' + board.fpga.vendor);
-      lines.push('系列：' + board.fpga.family);
-      lines.push('型号：' + board.fpga.part);
-      lines.push('封装：' + board.fpga.packageName);
-      lines.push('速度等级：' + board.fpga.speedGrade);
+      lines.push(this.t('开发板 ID：', 'Board ID: ') + board.id);
+      lines.push(this.t('名称：', 'Name: ') + board.name);
+      lines.push(this.t('厂商：', 'Vendor: ') + board.fpga.vendor);
+      lines.push(this.t('系列：', 'Family: ') + board.fpga.family);
+      lines.push(this.t('型号：', 'Part: ') + board.fpga.part);
+      lines.push(this.t('封装：', 'Package: ') + board.fpga.packageName);
+      lines.push(this.t('速度等级：', 'Speed grade: ') + board.fpga.speedGrade);
       const clockMhz: string = (board.clock.frequencyHz / 1000000).toFixed(2);
-      lines.push('时钟：' + board.clock.pin + ' @ ' + clockMhz + ' MHz（' +
-        board.clock.ioStandard + '，' + board.clock.pullBehavior + '）');
-      lines.push('资源摘要：' + board.components.length + ' 个组件 · ' +
-        board.pins.length + ' 个引脚（' + board.uniquePinCount() + ' 个唯一引脚）');
+      lines.push(this.t('时钟：', 'Clock: ') + board.clock.pin + ' @ ' + clockMhz + ' MHz' + this.t('（', ' (') +
+        board.clock.ioStandard + this.t('，', ', ') + board.clock.pullBehavior + this.t('）', ')'));
+      lines.push(this.t('资源摘要：', 'Resources: ') + board.components.length + this.t(' 个组件 · ', ' components · ') +
+        board.pins.length + this.t(' 个引脚（', ' pins (') + board.uniquePinCount() + this.t(' 个唯一引脚）', ' unique pins)'));
       const standards: string = board.ioStandards.length > 0 ?
         board.ioStandards.join(', ') : '—';
-      lines.push('IO 标准：' + standards);
+      lines.push(this.t('IO 标准：', 'IO standards: ') + standards);
       if (board.warnings.length > 0) {
         const warningTexts: string[] = [];
         for (let i: number = 0; i < board.warnings.length; i++) {
           warningTexts.push(board.warnings[i].message);
         }
-        lines.push('开发板警告：' + warningTexts.join('; '));
+        lines.push(this.t('开发板警告：', 'Board warnings: ') + warningTexts.join('; '));
       }
     }
     lines.push('');
@@ -857,7 +858,7 @@ export struct FpgaCommanderPanel {
     }
 
     // 2. Ports and constraints
-    lines.push('[二、电路端口与约束]');
+    lines.push(this.t('[二、电路端口与约束]', '[2. Circuit ports and constraints]'));
     let assignedPorts: number = 0;
     let assignedPins: number = 0;
     let unassignedPorts: number = 0;
@@ -871,31 +872,31 @@ export struct FpgaCommanderPanel {
       }
     }
     if (specs.length === 0) {
-      lines.push('未提取到顶层端口（未提供工程或电路中没有 Pin 端口）');
+      lines.push(this.t('未提取到顶层端口（未提供工程或电路中没有 Pin 端口）', 'No top-level ports extracted (no project provided or circuit has no Pin ports)'));
     } else {
       for (let i: number = 0; i < specs.length; i++) {
         const spec: FpgaPortSpec = specs[i];
-        const pinsText: string = spec.pins.length > 0 ? spec.pins.join(', ') : '（未分配）';
+        const pinsText: string = spec.pins.length > 0 ? spec.pins.join(', ') : this.t('（未分配）', '(unassigned)');
         lines.push('  ' + spec.name + ' · ' + spec.direction + ' · ' + spec.width +
           ' bit → ' + pinsText);
       }
-      lines.push('已分配端口：' + assignedPorts + ' / ' + specs.length +
-        '，未分配端口：' + unassignedPorts + '，已分配引脚：' + assignedPins);
+      lines.push(this.t('已分配端口：', 'Assigned ports: ') + assignedPorts + ' / ' + specs.length +
+        this.t('，未分配端口：', ', unassigned ports: ') + unassignedPorts + this.t('，已分配引脚：', ', assigned pins: ') + assignedPins);
     }
     let constraintError: string = '';
     if (board !== null && specs.length > 0) {
       try {
         const constraints: FpgaConstraint[] = generateFpgaConstraints(board, specs);
-        lines.push('约束导出文本（exportText）：');
+        lines.push(this.t('约束导出文本（exportText）：', 'Constraint export text (exportText): '));
         lines.push(formatFpgaConstraintList(constraints).trimEnd());
-        lines.push('约束导出 CSV（exportCsv）：');
+        lines.push(this.t('约束导出 CSV（exportCsv）：', 'Constraint export CSV (exportCsv): '));
         lines.push(this.buildCsv(board, constraints).trimEnd());
       } catch (err) {
         constraintError = FpgaCommanderPanel.describe(err);
-        lines.push('约束导出失败：' + constraintError);
+        lines.push(this.t('约束导出失败：', 'Constraint export failed: ') + constraintError);
       }
     } else {
-      lines.push('（无可用约束导出）');
+      lines.push(this.t('（无可用约束导出）', '(no constraint export available)'));
     }
     lines.push('');
     if (!(await this.reportYield(token))) {
@@ -903,19 +904,19 @@ export struct FpgaCommanderPanel {
     }
 
     // 3. Auto assign
-    lines.push('[三、自动分配操作]');
-    lines.push('自动分配执行次数：' + this.autoAssignRuns);
+    lines.push(this.t('[三、自动分配操作]', '[3. Auto-assignment operations]'));
+    lines.push(this.t('自动分配执行次数：', 'Auto-assignment runs: ') + this.autoAssignRuns);
     if (this.lastAutoAssignedPorts >= 0) {
-      lines.push('最近一次自动分配：' + this.lastAutoAssignedPorts + ' 个端口，' +
-        this.lastAutoAssignedPins + ' 个引脚');
+      lines.push(this.t('最近一次自动分配：', 'Last auto-assignment: ') + this.lastAutoAssignedPorts + this.t(' 个端口，', ' ports, ') +
+        this.lastAutoAssignedPins + this.t(' 个引脚', ' pins'));
     } else {
-      lines.push('最近一次自动分配：未执行');
+      lines.push(this.t('最近一次自动分配：未执行', 'Last auto-assignment: not run'));
     }
-    lines.push('当前未分配端口：' + unassignedPorts + ' 个');
+    lines.push(this.t('当前未分配端口：', 'Currently unassigned ports: ') + unassignedPorts);
     lines.push('');
 
     // 4. DRC
-    lines.push('[四、DRC 状态]');
+    lines.push(this.t('[四、DRC 状态]', '[4. DRC status]'));
     let drc: FpgaDrcReport | null = this.lastDrcReport;
     let drcError: string = this.lastDrcErrorText;
     if (drc === null && board !== null && specs.length > 0 && drcError.length === 0) {
@@ -926,22 +927,22 @@ export struct FpgaCommanderPanel {
       }
     }
     if (drcError.length > 0) {
-      lines.push('DRC 执行失败：' + drcError);
+      lines.push(this.t('DRC 执行失败：', 'DRC failed: ') + drcError);
     }
     if (drc === null) {
-      lines.push('DRC 状态：尚未运行 DRC');
+      lines.push(this.t('DRC 状态：尚未运行 DRC', 'DRC status: not run yet'));
     } else {
       if (drc.errorCount > 0) {
-        lines.push('DRC 状态：发现 ' + drc.errorCount + ' 个错误，' +
-          drc.warningCount + ' 个警告');
+        lines.push(this.t('DRC 状态：发现 ', 'DRC status: ') + drc.errorCount + this.t(' 个错误，', ' errors, ') +
+          drc.warningCount + this.t(' 个警告', ' warnings'));
       } else if (drc.warningCount > 0) {
-        lines.push('DRC 状态：通过（' + drc.warningCount + ' 个警告）');
+        lines.push(this.t('DRC 状态：通过（', 'DRC status: passed (') + drc.warningCount + this.t(' 个警告）', ' warnings)'));
       } else {
-        lines.push('DRC 状态：通过（无违规项）');
+        lines.push(this.t('DRC 状态：通过（无违规项）', 'DRC status: passed (no violations)'));
       }
-      lines.push('违规列表：');
+      lines.push(this.t('违规列表：', 'Violations:'));
       if (drc.issues.length === 0) {
-        lines.push('（无违规项）');
+        lines.push(this.t('（无违规项）', '(no violations)'));
       } else {
         lines.push(formatFpgaDrcReport(drc).trimEnd());
       }
@@ -952,29 +953,29 @@ export struct FpgaCommanderPanel {
     }
 
     // 5. Netlist
-    lines.push('[五、网表分析]');
+    lines.push(this.t('[五、网表分析]', '[5. Netlist analysis]'));
     let netlistKnown: boolean = false;
     let netlistValid: boolean = false;
     let netlistError: string = '';
     if (project === null) {
-      lines.push('未提供工程，无法分析网表');
+      lines.push(this.t('未提供工程，无法分析网表', 'No project provided; cannot analyze netlist'));
     } else {
       try {
         const netlist: FpgaNetlist = buildFpgaNetlist(project, circuit);
         const analysis: FpgaNetlistAnalysis = netlist.analysis;
         netlistKnown = true;
         netlistValid = analysis.isValid();
-        lines.push('单元：' + analysis.cellCount + ' · 网络：' + analysis.netCount +
-          ' · 端口：' + analysis.portCount);
-        lines.push('不支持组件：' + analysis.unsupported.length + ' · 警告：' +
-          analysis.warnings.length + ' · 错误：' + analysis.errors.length);
-        lines.push(netlistValid ? 'HDL 可导出：是（VHDL / Verilog）' :
-          'HDL 可导出：否（存在不支持组件或错误）');
-        lines.push('网表分析详情：');
+        lines.push(this.t('单元：', 'Cells: ') + analysis.cellCount + this.t(' · 网络：', ' · Nets: ') + analysis.netCount +
+          this.t(' · 端口：', ' · Ports: ') + analysis.portCount);
+        lines.push(this.t('不支持组件：', 'Unsupported components: ') + analysis.unsupported.length + this.t(' · 警告：', ' · Warnings: ') +
+          analysis.warnings.length + this.t(' · 错误：', ' · Errors: ') + analysis.errors.length);
+        lines.push(netlistValid ? this.t('HDL 可导出：是（VHDL / Verilog）', 'HDL exportable: yes (VHDL / Verilog)') :
+          this.t('HDL 可导出：否（存在不支持组件或错误）', 'HDL exportable: no (unsupported components or errors present)'));
+        lines.push(this.t('网表分析详情：', 'Netlist analysis details:'));
         lines.push(analysis.toText().trimEnd());
       } catch (err) {
         netlistError = FpgaCommanderPanel.describe(err);
-        lines.push('网表分析失败：' + netlistError);
+        lines.push(this.t('网表分析失败：', 'Netlist analysis failed: ') + netlistError);
       }
     }
     lines.push('');
@@ -983,87 +984,87 @@ export struct FpgaCommanderPanel {
     }
 
     // 6. HDL and exports
-    lines.push('[六、HDL 导出]');
-    let hdlStatus: string = '未知（需先完成网表分析）';
+    lines.push(this.t('[六、HDL 导出]', '[6. HDL export]'));
+    let hdlStatus: string = this.t('未知（需先完成网表分析）', 'unknown (netlist analysis required)');
     if (netlistKnown) {
-      hdlStatus = netlistValid ? '可用（VHDL / Verilog）' : '不可用';
+      hdlStatus = netlistValid ? this.t('可用（VHDL / Verilog）', 'available (VHDL / Verilog)') : this.t('不可用', 'unavailable');
     }
     const hdlPossible: boolean = netlistKnown && netlistValid;
-    lines.push('HDL 导出可用性：' + hdlStatus);
-    lines.push('最近导出的 HDL 文件：' +
-      (this.lastHdlExportName.length > 0 ? this.lastHdlExportName : '（尚未导出）'));
-    lines.push('最近导出的约束文件：' +
+    lines.push(this.t('HDL 导出可用性：', 'HDL export availability: ') + hdlStatus);
+    lines.push(this.t('最近导出的 HDL 文件：', 'Last exported HDL file: ') +
+      (this.lastHdlExportName.length > 0 ? this.lastHdlExportName : this.t('（尚未导出）', '(not exported yet)')));
+    lines.push(this.t('最近导出的约束文件：', 'Last exported constraint file: ') +
       (this.lastConstraintExportName.length > 0 ? this.lastConstraintExportName :
-        '（尚未导出）'));
-    lines.push('最近导出的报告文件：' +
+        this.t('（尚未导出）', '(not exported yet)')));
+    lines.push(this.t('最近导出的报告文件：', 'Last exported report file: ') +
       (this.lastReportExportName.length > 0 ? this.lastReportExportName :
-        '（尚未导出）'));
+        this.t('（尚未导出）', '(not exported yet)')));
     lines.push('');
 
     // 7. Steps checklist
-    lines.push('[七、流程步骤清单]');
+    lines.push(this.t('[七、流程步骤清单]', '[7. Flow steps checklist]'));
     const okMark: string = '[✓]';
     const pendingMark: string = '[ ]';
     const errorMark: string = '[!]';
     // board
     if (board !== null) {
-      lines.push('  ' + okMark + ' 选择开发板：已完成');
+      lines.push('  ' + okMark + this.t(' 选择开发板：已完成', ' Select board: done'));
     } else {
-      lines.push('  ' + pendingMark + ' 选择开发板：尚未选择开发板');
+      lines.push('  ' + pendingMark + this.t(' 选择开发板：尚未选择开发板', ' Select board: not selected yet'));
     }
     // ports
     if (specs.length > 0) {
-      lines.push('  ' + okMark + ' 提取电路端口：已提取 ' + specs.length + ' 个端口');
+      lines.push('  ' + okMark + this.t(' 提取电路端口：已提取 ', ' Extract circuit ports: extracted ') + specs.length + this.t(' 个端口', ' ports'));
     } else {
-      lines.push('  ' + pendingMark + ' 提取电路端口：未提供工程或没有顶层端口');
+      lines.push('  ' + pendingMark + this.t(' 提取电路端口：未提供工程或没有顶层端口', ' Extract circuit ports: no project or no top-level ports'));
     }
     // assignment
     if (specs.length > 0) {
       if (unassignedPorts === 0) {
-        lines.push('  ' + okMark + ' 引脚分配：' + specs.length + ' 个端口已全部分配');
+        lines.push('  ' + okMark + this.t(' 引脚分配：', ' Pin assignment: ') + specs.length + this.t(' 个端口已全部分配', ' ports fully assigned'));
       } else {
-        lines.push('  ' + pendingMark + ' 引脚分配：' + unassignedPorts + ' 个端口未分配');
+        lines.push('  ' + pendingMark + this.t(' 引脚分配：', ' Pin assignment: ') + unassignedPorts + this.t(' 个端口未分配', ' ports unassigned'));
       }
     } else {
-      lines.push('  ' + pendingMark + ' 引脚分配：待完成');
+      lines.push('  ' + pendingMark + this.t(' 引脚分配：待完成', ' Pin assignment: pending'));
     }
     // DRC
     if (drc === null) {
-      lines.push('  ' + pendingMark + ' DRC 检查：尚未运行 DRC');
+      lines.push('  ' + pendingMark + this.t(' DRC 检查：尚未运行 DRC', ' DRC check: not run yet'));
     } else if (drc.errorCount > 0) {
-      lines.push('  ' + errorMark + ' DRC 检查：' + drc.errorCount + ' 个错误，' +
-        drc.warningCount + ' 个警告');
+      lines.push('  ' + errorMark + this.t(' DRC 检查：', ' DRC check: ') + drc.errorCount + this.t(' 个错误，', ' errors, ') +
+        drc.warningCount + this.t(' 个警告', ' warnings'));
     } else {
-      lines.push('  ' + okMark + ' DRC 检查：' +
-        (drc.warningCount > 0 ? '通过（' + drc.warningCount + ' 个警告）' : '通过（无违规项）'));
+      lines.push('  ' + okMark + this.t(' DRC 检查：', ' DRC check: ') +
+        (drc.warningCount > 0 ? this.t('通过（', 'passed (') + drc.warningCount + this.t(' 个警告）', ' warnings)') : this.t('通过（无违规项）', 'passed (no violations)')));
     }
     // netlist
     if (project === null) {
-      lines.push('  ' + pendingMark + ' 网表分析：未提供工程，无法分析网表');
+      lines.push('  ' + pendingMark + this.t(' 网表分析：未提供工程，无法分析网表', ' Netlist analysis: no project provided'));
     } else if (netlistError.length > 0) {
-      lines.push('  ' + errorMark + ' 网表分析：网表分析失败：' + netlistError);
+      lines.push('  ' + errorMark + this.t(' 网表分析：网表分析失败：', ' Netlist analysis: failed: ') + netlistError);
     } else if (netlistValid) {
-      lines.push('  ' + okMark + ' 网表分析：网表有效，可导出 HDL');
+      lines.push('  ' + okMark + this.t(' 网表分析：网表有效，可导出 HDL', ' Netlist analysis: valid netlist, HDL can be exported'));
     } else {
-      lines.push('  ' + errorMark + ' 网表分析：网表分析未通过');
+      lines.push('  ' + errorMark + this.t(' 网表分析：网表分析未通过', ' Netlist analysis: did not pass'));
     }
     // HDL export
     if (this.lastHdlExportName.length > 0) {
-      lines.push('  ' + okMark + ' HDL 导出：已导出 ' + this.lastHdlExportName);
+      lines.push('  ' + okMark + this.t(' HDL 导出：已导出 ', ' HDL export: exported ') + this.lastHdlExportName);
     } else if (hdlPossible) {
-      lines.push('  ' + pendingMark + ' HDL 导出：网表通过后可导出 HDL');
+      lines.push('  ' + pendingMark + this.t(' HDL 导出：网表通过后可导出 HDL', ' HDL export: available after netlist passes'));
     } else if (netlistKnown) {
-      lines.push('  ' + errorMark + ' HDL 导出：网表分析未通过');
+      lines.push('  ' + errorMark + this.t(' HDL 导出：网表分析未通过', ' HDL export: netlist analysis did not pass'));
     } else {
-      lines.push('  ' + pendingMark + ' HDL 导出：需先完成网表分析');
+      lines.push('  ' + pendingMark + this.t(' HDL 导出：需先完成网表分析', ' HDL export: netlist analysis required first'));
     }
     // exports
     const exported: string = this.lastConstraintExportName.length > 0 ?
       this.lastConstraintExportName : this.lastReportExportName;
     if (exported.length > 0) {
-      lines.push('  ' + okMark + ' 约束 / 报告导出：已导出 ' + exported);
+      lines.push('  ' + okMark + this.t(' 约束 / 报告导出：已导出 ', ' Constraints / report export: exported ') + exported);
     } else {
-      lines.push('  ' + pendingMark + ' 约束 / 报告导出：尚未导出约束或报告');
+      lines.push('  ' + pendingMark + this.t(' 约束 / 报告导出：尚未导出约束或报告', ' Constraints / report export: no constraints or report exported yet'));
     }
     lines.push('');
     out.push(lines.join('\n'));
@@ -1075,7 +1076,7 @@ export struct FpgaCommanderPanel {
       return;
     }
     if (this.lastReportText.length === 0) {
-      this.setStatus('当前没有可导出的流程报告', true);
+      this.setStatus(this.t('当前没有可导出的流程报告', 'No flow report available to export'), true);
       return;
     }
     this.exporting = true;
@@ -1087,17 +1088,17 @@ export struct FpgaCommanderPanel {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircTextExporter.saveText(context, this.lastReportText,
         base + '_fpga_flow_report', '.txt', 'fpga_flow_report.txt',
-        ['文本文件 (.txt)|.txt']);
+        [this.t('文本文件 (.txt)|.txt', 'Text file (.txt)|.txt')]);
       if (uri === null) {
-        this.setStatus('已取消导出', false);
+        this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
         return;
       }
       const exportedName: string = CircTextExporter.fileName(base + '_fpga_flow_report',
         '.txt', 'fpga_flow_report.txt');
       this.lastReportExportName = exportedName;
-      this.setStatus('已导出：' + exportedName, false);
+      this.setStatus(this.t('已导出：', 'Exported: ') + exportedName, false);
     } catch (err) {
-      this.setStatus('导出失败：' + FpgaCommanderPanel.describe(err), true);
+      this.setStatus(this.t('导出失败：', 'Export failed: ') + FpgaCommanderPanel.describe(err), true);
     } finally {
       this.exporting = false;
     }
@@ -1108,11 +1109,11 @@ export struct FpgaCommanderPanel {
 
   private openBoardEditor(): void {
     if (this.selectedBoard === null) {
-      this.setStatus('请先选择开发板', true);
+      this.setStatus(this.t('请先选择开发板', 'Please select a board first'), true);
       return;
     }
     if (this.editorRawfilePath.length === 0) {
-      this.setStatus('开发板缺少 rawfile 路径', true);
+      this.setStatus(this.t('开发板缺少 rawfile 路径', 'Board is missing its rawfile path'), true);
       return;
     }
     this.editorOpen = true;
@@ -1147,7 +1148,7 @@ export struct FpgaCommanderPanel {
             .fontSize(17)
             .fontWeight(700)
             .fontColor(this.palette().text)
-          Text(this.circuitName.length > 0 ? '电路：' + this.circuitName : 'FPGA 引脚约束')
+          Text(this.circuitName.length > 0 ? this.t('电路：', 'Circuit: ') + this.circuitName : this.t('FPGA 引脚约束', 'FPGA Pin Constraints'))
             .fontSize(11)
             .fontColor(this.palette().muted)
             .maxLines(1)
@@ -1179,12 +1180,12 @@ export struct FpgaCommanderPanel {
 
           Column({ space: 6 }) {
             Row() {
-              Text('开发板')
+              Text(this.t('开发板', 'Board'))
                 .fontSize(13)
                 .fontWeight(700)
                 .fontColor(this.palette().text)
                 .layoutWeight(1)
-              Text(this.boardChooserOpen ? '收起列表' : '选择开发板')
+              Text(this.boardChooserOpen ? this.t('收起列表', 'Hide list') : this.t('选择开发板', 'Choose board'))
                 .fontSize(12)
                 .fontColor(ACCENT)
                 .backgroundColor(this.palette().panel)
@@ -1202,7 +1203,7 @@ export struct FpgaCommanderPanel {
             if (this.boardChooserOpen) {
               Column() {
                 if (this.catalogEntries.length === 0) {
-                  Text('没有可用的开发板条目')
+                  Text(this.t('没有可用的开发板条目', 'No board entries available'))
                     .fontSize(12)
                     .fontColor(this.palette().muted)
                     .width('100%')
@@ -1214,7 +1215,7 @@ export struct FpgaCommanderPanel {
                         .fontSize(13)
                         .fontColor(this.palette().text)
                         .width('100%')
-                      Text(entry.rawfilePath + ' · ' + entry.ioPinCount + ' 个引脚')
+                      Text(entry.rawfilePath + ' · ' + entry.ioPinCount + this.t(' 个引脚', ' pins'))
                         .fontSize(10)
                         .fontColor(this.palette().muted)
                         .width('100%')
@@ -1241,7 +1242,7 @@ export struct FpgaCommanderPanel {
                 .width('100%')
                 .lineHeight(16)
             } else {
-              Text('尚未选择开发板（请选择一个板卡）')
+              Text(this.t('尚未选择开发板（请选择一个板卡）', 'No board selected (choose a board)'))
                 .fontSize(12)
                 .fontColor(this.palette().muted)
                 .width('100%')
@@ -1262,63 +1263,63 @@ export struct FpgaCommanderPanel {
 
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
             FpgaActionChip({
-              label: '编辑板卡',
+              label: this.t('编辑板卡', 'Edit board'),
               disabled: this.busy || this.selectedBoard === null,
               onTap: (): void => {
                 this.openBoardEditor();
               }
             })
             FpgaActionChip({
-              label: '自动分配引脚',
+              label: this.t('自动分配引脚', 'Auto-assign pins'),
               disabled: this.busy,
               onTap: (): void => {
                 this.doAutoAssign();
               }
             })
             FpgaActionChip({
-              label: '运行 DRC',
+              label: this.t('运行 DRC', 'Run DRC'),
               disabled: this.busy,
               onTap: (): void => {
                 this.runDrc();
               }
             })
             FpgaActionChip({
-              label: '流程报告',
+              label: this.t('流程报告', 'Flow report'),
               disabled: this.reportGenerating || this.exporting,
               onTap: (): void => {
                 this.generateReport();
               }
             })
             FpgaActionChip({
-              label: '导出文本',
+              label: this.t('导出文本', 'Export text'),
               disabled: this.exporting,
               onTap: (): void => {
                 this.exportConstraints(false);
               }
             })
             FpgaActionChip({
-              label: '导出 CSV',
+              label: this.t('导出 CSV', 'Export CSV'),
               disabled: this.exporting,
               onTap: (): void => {
                 this.exportConstraints(true);
               }
             })
             FpgaActionChip({
-              label: '导出 VHDL',
+              label: this.t('导出 VHDL', 'Export VHDL'),
               disabled: this.exporting || this.busy,
               onTap: (): void => {
                 this.exportHdl(true);
               }
             })
             FpgaActionChip({
-              label: '导出 Verilog',
+              label: this.t('导出 Verilog', 'Export Verilog'),
               disabled: this.exporting || this.busy,
               onTap: (): void => {
                 this.exportHdl(false);
               }
             })
             FpgaActionChip({
-              label: '清空分配',
+              label: this.t('清空分配', 'Clear assignments'),
               onTap: (): void => {
                 this.clearAll();
               }
@@ -1326,13 +1327,13 @@ export struct FpgaCommanderPanel {
           }
           .width('100%')
 
-          Text('引脚分配（' + this.portCount + ' 个端口）')
+          Text(this.t('引脚分配（', 'Pin assignments (') + this.portCount + this.t(' 个端口）', ' ports)'))
             .fontSize(12)
             .fontColor(this.palette().muted)
             .width('100%')
 
           if (this.rows.length === 0) {
-            Text(this.portsMessage.length > 0 ? this.portsMessage : '当前工程没有顶层 Pin 端口')
+            Text(this.portsMessage.length > 0 ? this.portsMessage : this.t('当前工程没有顶层 Pin 端口', 'No top-level Pin ports in this project'))
               .fontSize(12)
               .fontColor(this.palette().muted)
               .width('100%')
@@ -1349,15 +1350,15 @@ export struct FpgaCommanderPanel {
                       .fontWeight(600)
                       .fontColor(ACCENT)
                       .width('100%')
-                    Text('引脚：' + row.pinsText)
+                    Text(this.t('引脚：', 'Pins: ') + row.pinsText)
                       .fontSize(11)
                       .fontColor(this.palette().text)
                       .width('100%')
-                    Text('IO 标准：' + row.ioText)
+                    Text(this.t('IO 标准：', 'IO standards: ') + row.ioText)
                       .fontSize(11)
                       .fontColor(this.palette().muted)
                       .width('100%')
-                    Text('板卡组件：' + row.componentText)
+                    Text(this.t('板卡组件：', 'Board components: ') + row.componentText)
                       .fontSize(11)
                       .fontColor(this.palette().muted)
                       .width('100%')
@@ -1391,11 +1392,11 @@ export struct FpgaCommanderPanel {
 
                 if (this.editingIndex === row.index) {
                   Column({ space: 6 }) {
-                    Text('编辑 ' + row.name + '（按 bit 顺序输入板卡引脚，逗号分隔；留空清除）')
+                    Text(this.t('编辑 ', 'Edit ') + row.name + this.t('（按 bit 顺序输入板卡引脚，逗号分隔；留空清除）', ' (enter board pins in bit order, comma separated; leave blank to clear)'))
                       .fontSize(11)
                       .fontColor(this.palette().muted)
                       .width('100%')
-                    TextInput({ text: this.editingText, placeholder: '引脚1, 引脚2, …' })
+                    TextInput({ text: this.editingText, placeholder: this.t('引脚1, 引脚2, …', 'pin1, pin2, …') })
                       .fontSize(13)
                       .fontColor(this.palette().text)
                       .placeholderColor(this.palette().placeholder)
@@ -1532,7 +1533,7 @@ export struct FpgaCommanderPanel {
               .width('100%')
               .alignItems(VerticalAlign.Center)
               if (this.reportGenerating) {
-                Text('正在生成流程报告…')
+                Text(this.t('正在生成流程报告…', 'Generating flow report…'))
                   .fontSize(11)
                   .fontColor(this.palette().muted)
                   .width('100%')

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -12,6 +13,8 @@ import android.view.Window;
 import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.Locale;
 
 /**
  * Resolves theme palette and localized labels from {@link PreferencesStore} so the
@@ -90,6 +93,44 @@ public final class PreferenceApplier {
     /** Whether experimental workbench entries (for example External Tools) are shown. */
     public static boolean showExperimentalEntries(PreferencesStore store) {
         return store != null && store.getExperimentalFeatures();
+    }
+
+    /**
+     * Returns a context whose resources resolve to English when the stored/RESOLVED language
+     * preference is English; otherwise returns the base context unchanged. Activities must call
+     * this from {@code attachBaseContext} so static layouts and formatted resource strings follow
+     * the in-app language preference rather than the system locale.
+     */
+    public static Context localizedBaseContext(Context base) {
+        if (base == null || !prefersEnglish(base)) {
+            return base;
+        }
+        Configuration config = new Configuration(base.getResources().getConfiguration());
+        config.setLocale(Locale.ENGLISH);
+        return base.createConfigurationContext(config);
+    }
+
+    /** Reads the language preference safely even before an Activity's application context exists. */
+    public static boolean prefersEnglish(Context base) {
+        if (base == null) {
+            return false;
+        }
+        final String language;
+        try {
+            language = base.getSharedPreferences(PreferencesStore.PREFS_NAME,
+                    Context.MODE_PRIVATE).getString(PreferencesStore.KEY_LANGUAGE,
+                    PreferencesStore.DEFAULT_LANGUAGE);
+        } catch (RuntimeException error) {
+            return false;
+        }
+        if (PreferencesStore.LANGUAGE_EN.equals(language)) {
+            return true;
+        }
+        if (PreferencesStore.LANGUAGE_ZH.equals(language)) {
+            return false;
+        }
+        final String system = Locale.getDefault().getLanguage();
+        return !(system != null && system.toLowerCase(Locale.ROOT).startsWith("zh"));
     }
 
     public static boolean isEnglish(PreferencesStore store) {

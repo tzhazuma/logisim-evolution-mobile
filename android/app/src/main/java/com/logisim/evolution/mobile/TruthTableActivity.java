@@ -52,6 +52,14 @@ public final class TruthTableActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private boolean appliedEnglish;
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(PreferenceApplier.localizedBaseContext(newBase));
+        appliedEnglish = PreferenceApplier.prefersEnglish(newBase);
+    }
+
     private String tr(String zh, String en) {
         return PreferenceApplier.pick(preferences, zh, en);
     }
@@ -60,6 +68,10 @@ public final class TruthTableActivity extends Activity {
     protected void onResume() {
         super.onResume();
         preferences = new PreferencesStore(this);
+        if (PreferenceApplier.isEnglish(preferences) != appliedEnglish) {
+            recreate();
+            return;
+        }
         palette = PreferenceApplier.apply(this, preferences);
         applyLocalization();
     }

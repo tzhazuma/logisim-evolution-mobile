@@ -131,6 +131,18 @@ export struct PreferencesPanel {
     return this.lightMode ? LIGHT_MUTED : DARK_MUTED;
   }
 
+  private accentColor(): string {
+    return this.lightMode ? '#0284c7' : ACCENT;
+  }
+
+  private dangerTextColor(): string {
+    return this.lightMode ? '#b91c1c' : '#fca5a5';
+  }
+
+  private onAccentColor(): string {
+    return '#0b1220';
+  }
+
   private handleOption(groupId: number, value: number): void {
     if (groupId === 0) {
       if (value === 0) {
@@ -250,8 +262,8 @@ export struct PreferencesPanel {
     Text(this.optionLabel(groupId, value))
       .fontSize(13)
       .fontWeight(this.optionSelected(groupId, value) ? 600 : 400)
-      .fontColor(this.optionSelected(groupId, value) ? '#04121f' : this.textColor())
-      .backgroundColor(this.optionSelected(groupId, value) ? ACCENT : this.bgColor())
+      .fontColor(this.optionSelected(groupId, value) ? this.onAccentColor() : this.textColor())
+      .backgroundColor(this.optionSelected(groupId, value) ? this.accentColor() : this.bgColor())
       .border({ width: 1, color: this.resolveBorderColor() })
       .borderRadius(9)
       .padding({ left: 12, right: 12, top: 7, bottom: 7 })
@@ -286,7 +298,7 @@ export struct PreferencesPanel {
         .fontColor(this.textColor())
         .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: isOn })
-        .selectedColor(ACCENT)
+        .selectedColor(this.accentColor())
         .onChange((value: boolean) => {
           this.handleToggle(toggleId, value);
         })
@@ -329,7 +341,7 @@ export struct PreferencesPanel {
           .layoutWeight(1)
         Text(this.t('返回', 'Back'))
           .fontSize(13)
-          .fontColor(ACCENT)
+          .fontColor(this.accentColor())
           .backgroundColor(this.cardColor())
           .borderRadius(9)
           .border({ width: 1, color: this.resolveBorderColor() })
@@ -498,7 +510,7 @@ export struct PreferencesPanel {
           Text(this.t('恢复默认设置', 'Reset to defaults'))
             .fontSize(13)
             .fontWeight(600)
-            .fontColor('#fca5a5')
+            .fontColor(this.dangerTextColor())
             .textAlign(TextAlign.Center)
             .width('100%')
             .backgroundColor(this.cardColor())
@@ -514,10 +526,10 @@ export struct PreferencesPanel {
             Text(this.t('保存', 'Save'))
               .fontSize(14)
               .fontWeight(600)
-              .fontColor('#04121f')
+              .fontColor(this.onAccentColor())
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
-              .backgroundColor(ACCENT)
+              .backgroundColor(this.accentColor())
               .borderRadius(9)
               .padding({ top: 10, bottom: 10 })
               .onClick(() => {

@@ -269,7 +269,7 @@ public final class PreferencesActivity extends Activity {
 
         applyLanguage(store.resolveEffectiveLanguage());
         applyTheme(store.resolveEffectiveTheme(this));
-        Toast.makeText(this, R.string.pref_saved, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, tr("设置已保存", "Preferences saved"), Toast.LENGTH_SHORT).show();
     }
 
     private String tr(String zh, String en) {

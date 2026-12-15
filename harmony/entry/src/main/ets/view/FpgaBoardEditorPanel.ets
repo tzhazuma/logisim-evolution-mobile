@@ -114,7 +114,7 @@ class EditorPinRow {
   readonly key: string;
 
   constructor(componentIndex: number, pin: FpgaDraftPin, isClock: boolean,
-    rev: number) {
+    rev: number, clockLabel: string) {
     this.componentIndex = componentIndex;
     this.name = pin.name;
     this.direction = pin.direction === null ? 'none' : pin.direction;
@@ -125,7 +125,7 @@ class EditorPinRow {
     this.isClock = isClock;
     this.summary = pin.name + ' · ' + this.direction + ' · ' + this.ioStandard +
       ' · ' + this.pullBehavior + ' · ' + this.activityLevel + ' · ' +
-      this.driveStrength + (isClock ? ' · ★时钟' : '');
+      this.driveStrength + (isClock ? ' · ' + clockLabel : '');
     this.key = rev + ':' + componentIndex + ':' + pin.name;
   }
 }
@@ -139,10 +139,10 @@ class EditorComponentRow {
   readonly key: string;
 
   constructor(index: number, component: FpgaDraftComponent, pins: EditorPinRow[],
-    rev: number) {
+    rev: number, untitledLabel: string) {
     this.index = index;
     this.tag = component.tag;
-    this.label = component.label.length > 0 ? component.label : '（无标签）';
+    this.label = component.label.length > 0 ? component.label : untitledLabel;
     this.direction = component.direction();
     this.pins = pins;
     this.key = rev + ':' + index + ':' + this.tag;
@@ -175,7 +175,7 @@ export struct FpgaBoardEditorPanel {
   rawfilePath: string = '';
   onBack: () => void = () => {};
 
-  @State status: string = '正在载入开发板…';
+  @State status: string = '';
   @State statusError: boolean = false;
   @State busy: boolean = false;
   @State rev: number = 0;
@@ -244,7 +244,7 @@ export struct FpgaBoardEditorPanel {
 
   private async loadDraft(): Promise<void> {
     this.busy = true;
-    this.setStatus('正在载入开发板 ' + this.boardId + '…', false);
+    this.setStatus(this.t('正在载入开发板 ', 'Loading board ') + this.boardId + '…', false);
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const raw: Uint8Array = await context.resourceManager.getRawFileContent(this.rawfilePath);
@@ -254,11 +254,11 @@ export struct FpgaBoardEditorPanel {
       this.editor = FpgaBoardEditor.forBoard(board);
       this.draft = this.editor.board;
       this.rev++;
-      this.setStatus('已载入开发板 ' + board.id + '（' + board.name + '）', false);
+      this.setStatus(this.t('已载入开发板 ', 'Loaded board ') + board.id + this.t('（', ' (') + board.name + ')', false);
     } catch (err) {
       this.editor = null;
       this.draft = null;
-      this.setStatus('开发板加载失败：' + FpgaBoardEditorPanel.describe(err), true);
+      this.setStatus(this.t('开发板加载失败：', 'Failed to load board: ') + FpgaBoardEditorPanel.describe(err), true);
     } finally {
       this.busy = false;
     }
@@ -389,7 +389,8 @@ export struct FpgaBoardEditorPanel {
   }
 
   private usbTmcLabel(): string {
-    return this.draft !== null && this.draft.usbTmc ? 'USBTMC：开启' : 'USBTMC：关闭';
+    return this.draft !== null && this.draft.usbTmc ?
+      this.t('USBTMC：开启', 'USBTMC: On') : this.t('USBTMC：关闭', 'USBTMC: Off');
   }
 
   // -------------------------------------------------------------------------------------------
@@ -408,9 +409,11 @@ export struct FpgaBoardEditorPanel {
       for (let p: number = 0; p < component.pins.length; p++) {
         const pin: FpgaDraftPin = component.pins[p];
         pins.push(new EditorPinRow(c, pin,
-          clockKey.length > 0 && pin.name.trim().toUpperCase() === clockKey, this.rev));
+          clockKey.length > 0 && pin.name.trim().toUpperCase() === clockKey, this.rev,
+          this.t('★时钟', '★clock')));
       }
-      rows.push(new EditorComponentRow(c, component, pins, this.rev));
+      rows.push(new EditorComponentRow(c, component, pins, this.rev,
+        this.t('（无标签）', '(untitled)')));
     }
     return rows;
   }
@@ -424,11 +427,13 @@ export struct FpgaBoardEditorPanel {
       lines.push(diagnostics[i].toString());
     }
     this.diagnosticsOk = diagnostics.length === 0;
-    this.diagnosticsText = diagnostics.length === 0 ? '校验通过：没有错误' : lines.join('\n');
+    this.diagnosticsText = diagnostics.length === 0 ?
+      this.t('校验通过：没有错误', 'Validation passed: no errors') : lines.join('\n');
     if (diagnostics.length === 0) {
-      this.setStatus(prefix + '校验通过', false);
+      this.setStatus(prefix + this.t('校验通过', 'Validation passed'), false);
     } else {
-      this.setStatus(prefix + '校验失败：' + diagnostics.length + ' 个问题', true);
+      this.setStatus(prefix + this.t('校验失败：', 'Validation failed: ') + diagnostics.length +
+        this.t(' 个问题', ' issues'), true);
     }
   }
 
@@ -449,14 +454,14 @@ export struct FpgaBoardEditorPanel {
     try {
       const xml: string = editor.serializeXml();
       this.diagnosticsOk = true;
-      this.diagnosticsText = '校验通过：没有错误';
+      this.diagnosticsText = this.t('校验通过：没有错误', 'Validation passed: no errors');
       return xml;
     } catch (err) {
       if (err instanceof FpgaBoardEditorError) {
         const typed: FpgaBoardEditorError = err as FpgaBoardEditorError;
-        this.reportDiagnostics(typed.diagnostics, '无法生成 XML：');
+        this.reportDiagnostics(typed.diagnostics, this.t('无法生成 XML：', 'Failed to generate XML: '));
       } else {
-        this.setStatus('序列化失败：' + FpgaBoardEditorPanel.describe(err), true);
+        this.setStatus(this.t('序列化失败：', 'Serialization failed: ') + FpgaBoardEditorPanel.describe(err), true);
       }
       return null;
     }
@@ -469,7 +474,7 @@ export struct FpgaBoardEditorPanel {
     }
     this.xmlPreview = xml;
     this.xmlOpen = true;
-    this.setStatus('已生成 XML 预览', false);
+    this.setStatus(this.t('已生成 XML 预览', 'XML preview generated'), false);
   }
 
   private async saveXml(): Promise<void> {
@@ -487,12 +492,12 @@ export struct FpgaBoardEditorPanel {
       const uri: string | null = await CircTextExporter.saveText(context, xml, nameBase,
         '.xml', 'board.xml', ['Board XML (.xml)|.xml']);
       if (uri === null) {
-        this.setStatus('已取消保存', false);
+        this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
         return;
       }
-      this.setStatus('已保存：' + CircTextExporter.fileName(nameBase, '.xml', 'board.xml'), false);
+      this.setStatus(this.t('已保存：', 'Saved: ') + CircTextExporter.fileName(nameBase, '.xml', 'board.xml'), false);
     } catch (err) {
-      this.setStatus('保存失败：' + FpgaBoardEditorPanel.describe(err), true);
+      this.setStatus(this.t('保存失败：', 'Save failed: ') + FpgaBoardEditorPanel.describe(err), true);
     } finally {
       this.busy = false;
     }
@@ -511,13 +516,13 @@ export struct FpgaBoardEditorPanel {
       const result: FpgaCatalogSaveResult = FpgaBoardEditor.saveDrafts([draft]);
       json = result.catalogJson;
       this.diagnosticsOk = true;
-      this.diagnosticsText = '校验通过：没有错误';
+      this.diagnosticsText = this.t('校验通过：没有错误', 'Validation passed: no errors');
     } catch (err) {
       if (err instanceof FpgaBoardEditorError) {
         const typed: FpgaBoardEditorError = err as FpgaBoardEditorError;
-        this.reportDiagnostics(typed.diagnostics, '无法生成目录 JSON：');
+        this.reportDiagnostics(typed.diagnostics, this.t('无法生成目录 JSON：', 'Failed to generate catalog JSON: '));
       } else {
-        this.setStatus('目录 JSON 生成失败：' + FpgaBoardEditorPanel.describe(err), true);
+        this.setStatus(this.t('目录 JSON 生成失败：', 'Catalog JSON generation failed: ') + FpgaBoardEditorPanel.describe(err), true);
       }
       return;
     }
@@ -525,14 +530,15 @@ export struct FpgaBoardEditorPanel {
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = await CircTextExporter.saveText(context, json,
-        'board-catalog', '.json', 'board-catalog.json', ['JSON 文件 (.json)|.json']);
+        'board-catalog', '.json', 'board-catalog.json',
+        [this.t('JSON 文件 (.json)|.json', 'JSON file (.json)|.json')]);
       if (uri === null) {
-        this.setStatus('已取消保存', false);
+        this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
         return;
       }
-      this.setStatus('已保存：board-catalog.json', false);
+      this.setStatus(this.t('已保存：', 'Saved: ') + 'board-catalog.json', false);
     } catch (err) {
-      this.setStatus('保存失败：' + FpgaBoardEditorPanel.describe(err), true);
+      this.setStatus(this.t('保存失败：', 'Save failed: ') + FpgaBoardEditorPanel.describe(err), true);
     } finally {
       this.busy = false;
     }
@@ -583,7 +589,7 @@ export struct FpgaBoardEditorPanel {
     }
     const diagnostic: FpgaBoardDiagnostic | null =
       editor.renameComponent(this.renameComponentIndex, this.renameComponentLabel);
-    if (this.afterMutation(diagnostic, '已重命名组件')) {
+    if (this.afterMutation(diagnostic, this.t('已重命名组件', 'Component renamed'))) {
       this.renameComponentIndex = -1;
       this.renameComponentLabel = '';
       this.rev++;
@@ -596,7 +602,7 @@ export struct FpgaBoardEditorPanel {
       return;
     }
     const diagnostic: FpgaBoardDiagnostic | null = editor.removeComponent(index);
-    if (this.afterMutation(diagnostic, '已删除组件')) {
+    if (this.afterMutation(diagnostic, this.t('已删除组件', 'Component removed'))) {
       if (this.editingComponentIndex === index) {
         this.cancelPinEdit();
       }
@@ -619,7 +625,7 @@ export struct FpgaBoardEditorPanel {
     const component: FpgaDraftComponent =
       new FpgaDraftComponent(this.newComponentType, this.newComponentLabel);
     const diagnostic: FpgaBoardDiagnostic | null = editor.addComponent(component);
-    if (this.afterMutation(diagnostic, '已添加组件 ' + this.newComponentType)) {
+    if (this.afterMutation(diagnostic, this.t('已添加组件 ', 'Component added: ') + this.newComponentType)) {
       this.addComponentOpen = false;
       this.newComponentLabel = '';
       this.rev++;
@@ -633,7 +639,7 @@ export struct FpgaBoardEditorPanel {
     }
     const pin: FpgaDraftPin | null = editor.findPin(pinName);
     if (pin === null) {
-      this.setStatus('未找到引脚：' + pinName, true);
+      this.setStatus(this.t('未找到引脚：', 'Pin not found: ') + pinName, true);
       return;
     }
     this.editingComponentIndex = componentIndex;
@@ -662,7 +668,8 @@ export struct FpgaBoardEditorPanel {
     let workingName: string = oldName;
     const nextName: string = this.editName.trim();
     if (nextName.length === 0) {
-      this.setStatus('EMPTY_PIN_NAME: 新引脚名称不能为空', true);
+      this.setStatus(this.t('EMPTY_PIN_NAME: 新引脚名称不能为空',
+        'EMPTY_PIN_NAME: New pin name cannot be empty'), true);
       return;
     }
     if (nextName !== oldName) {
@@ -688,7 +695,7 @@ export struct FpgaBoardEditorPanel {
     if (diagnostic === null) {
       diagnostic = editor.setPinDriveStrength(workingName, this.editDrive);
     }
-    if (this.afterMutation(diagnostic, '已更新引脚 ' + workingName)) {
+    if (this.afterMutation(diagnostic, this.t('已更新引脚 ', 'Pin updated: ') + workingName)) {
       this.editingComponentIndex = -1;
       this.editingPinName = '';
       this.rev++;
@@ -702,7 +709,7 @@ export struct FpgaBoardEditorPanel {
     }
     const diagnostic: FpgaBoardDiagnostic | null =
       editor.removePinFrom(componentIndex, pinName);
-    if (this.afterMutation(diagnostic, '已移除引脚 ' + pinName)) {
+    if (this.afterMutation(diagnostic, this.t('已移除引脚 ', 'Pin removed: ') + pinName)) {
       if (this.editingPinName === pinName &&
         this.editingComponentIndex === componentIndex) {
         this.editingComponentIndex = -1;
@@ -717,7 +724,7 @@ export struct FpgaBoardEditorPanel {
       return;
     }
     const diagnostic: FpgaBoardDiagnostic | null = editor.setClockPin(pinName);
-    this.afterMutation(diagnostic, '已将 ' + pinName + ' 设为时钟引脚');
+    this.afterMutation(diagnostic, this.t('已将 ', 'Set clock pin: ') + pinName);
   }
 
   private openAddPin(componentIndex: number): void {
@@ -736,7 +743,7 @@ export struct FpgaBoardEditorPanel {
     const diagnostic: FpgaBoardDiagnostic | null = editor.addPinNamed(
       this.addPinComponentIndex, this.addPinName,
       FpgaBoardEditorPanel.toDirection(this.addPinDirection));
-    if (this.afterMutation(diagnostic, '已添加引脚 ' + this.addPinName.trim())) {
+    if (this.afterMutation(diagnostic, this.t('已添加引脚 ', 'Pin added: ') + this.addPinName.trim())) {
       this.addPinOpen = false;
       this.addPinName = '';
       this.addPinComponentIndex = -1;
@@ -768,7 +775,7 @@ export struct FpgaBoardEditorPanel {
     const diagnostic: FpgaBoardDiagnostic | null = editor.bulkAddPins(
       this.bulkComponentIndex, names,
       FpgaBoardEditorPanel.toDirection(this.bulkDirection));
-    if (this.afterMutation(diagnostic, '已批量添加 ' + names.length + ' 个引脚')) {
+    if (this.afterMutation(diagnostic, this.t('已批量添加 ', 'Bulk added ') + names.length + this.t(' 个引脚', ' pins'))) {
       this.bulkOpen = false;
       this.bulkNames = '';
       this.bulkComponentIndex = -1;
@@ -816,12 +823,12 @@ export struct FpgaBoardEditorPanel {
   @Builder
   pinEditForm() {
     Column({ space: 6 }) {
-      Text('编辑引脚 ' + this.editingPinName)
+      Text(this.t('编辑引脚 ', 'Edit pin ') + this.editingPinName)
         .fontSize(12)
         .fontWeight(600)
         .fontColor(ACCENT)
         .width('100%')
-      TextInput({ text: this.editName, placeholder: '引脚名称' })
+      TextInput({ text: this.editName, placeholder: this.t('引脚名称', 'Pin name') })
         .fontSize(13)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -889,7 +896,7 @@ export struct FpgaBoardEditorPanel {
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         EditorChip({
-          label: '（空）',
+          label: this.t('（空）', '(none)'),
           selected: this.editActivity.length === 0,
           onTap: (): void => {
             this.editActivity = '';
@@ -927,14 +934,14 @@ export struct FpgaBoardEditorPanel {
       .width('100%')
       Row({ space: 6 }) {
         EditorChip({
-          label: '应用',
+          label: this.t('应用', 'Apply'),
           selected: true,
           onTap: (): void => {
             this.applyPinEdit();
           }
         })
         EditorChip({
-          label: '取消',
+          label: this.t('取消', 'Cancel'),
           onTap: (): void => {
             this.cancelPinEdit();
           }
@@ -953,12 +960,12 @@ export struct FpgaBoardEditorPanel {
   @Builder
   addPinForm(componentIndex: number) {
     Column({ space: 6 }) {
-      Text('添加引脚到 ' + (componentIndex + 1) + ' 号组件')
+      Text(this.t('添加引脚到 ', 'Add pin to component #') + (componentIndex + 1))
         .fontSize(12)
         .fontWeight(600)
         .fontColor(ACCENT)
         .width('100%')
-      TextInput({ text: this.addPinName, placeholder: '引脚名称' })
+      TextInput({ text: this.addPinName, placeholder: this.t('引脚名称', 'Pin name') })
         .fontSize(13)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -984,14 +991,14 @@ export struct FpgaBoardEditorPanel {
       .width('100%')
       Row({ space: 6 }) {
         EditorChip({
-          label: '添加',
+          label: this.t('添加', 'Add'),
           selected: true,
           onTap: (): void => {
             this.confirmAddPin();
           }
         })
         EditorChip({
-          label: '取消',
+          label: this.t('取消', 'Cancel'),
           onTap: (): void => {
             this.addPinOpen = false;
             this.addPinComponentIndex = -1;
@@ -1012,12 +1019,12 @@ export struct FpgaBoardEditorPanel {
   @Builder
   bulkAddForm(componentIndex: number) {
     Column({ space: 6 }) {
-      Text('批量添加引脚到 ' + (componentIndex + 1) + ' 号组件')
+      Text(this.t('批量添加引脚到 ', 'Bulk add pins to component #') + (componentIndex + 1))
         .fontSize(12)
         .fontWeight(600)
         .fontColor(ACCENT)
         .width('100%')
-      TextInput({ text: this.bulkNames, placeholder: '引脚1, 引脚2, …（逗号分隔）' })
+      TextInput({ text: this.bulkNames, placeholder: this.t('引脚1, 引脚2, …（逗号分隔）', 'pin1, pin2, … (comma separated)') })
         .fontSize(13)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -1043,14 +1050,14 @@ export struct FpgaBoardEditorPanel {
       .width('100%')
       Row({ space: 6 }) {
         EditorChip({
-          label: '批量添加',
+          label: this.t('批量添加', 'Bulk add'),
           selected: true,
           onTap: (): void => {
             this.confirmBulkAdd();
           }
         })
         EditorChip({
-          label: '取消',
+          label: this.t('取消', 'Cancel'),
           onTap: (): void => {
             this.bulkOpen = false;
             this.bulkComponentIndex = -1;
@@ -1093,7 +1100,7 @@ export struct FpgaBoardEditorPanel {
         }, (type: string) => type)
       }
       .width('100%')
-      TextInput({ text: this.newComponentLabel, placeholder: '组件标签' })
+      TextInput({ text: this.newComponentLabel, placeholder: this.t('组件标签', 'Component label') })
         .fontSize(13)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -1106,14 +1113,14 @@ export struct FpgaBoardEditorPanel {
         })
       Row({ space: 6 }) {
         EditorChip({
-          label: '添加组件',
+          label: this.t('添加组件', 'Add component'),
           selected: true,
           onTap: (): void => {
             this.confirmAddComponent();
           }
         })
         EditorChip({
-          label: '取消',
+          label: this.t('取消', 'Cancel'),
           onTap: (): void => {
             this.addComponentOpen = false;
             this.rev++;
@@ -1169,42 +1176,42 @@ export struct FpgaBoardEditorPanel {
 
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
             EditorChip({
-              label: '校验',
+              label: this.t('校验', 'Validate'),
               disabled: this.busy || this.draft === null,
               onTap: (): void => {
                 this.validateDraft();
               }
             })
             EditorChip({
-              label: '预览 XML',
+              label: this.t('预览 XML', 'Preview XML'),
               disabled: this.busy || this.draft === null,
               onTap: (): void => {
                 this.previewXml();
               }
             })
             EditorChip({
-              label: '保存 XML',
+              label: this.t('保存 XML', 'Save XML'),
               disabled: this.busy || this.draft === null,
               onTap: (): void => {
                 this.saveXml();
               }
             })
             EditorChip({
-              label: '导出目录 JSON',
+              label: this.t('导出目录 JSON', 'Export catalog JSON'),
               disabled: this.busy || this.draft === null,
               onTap: (): void => {
                 this.saveCatalogJson();
               }
             })
             EditorChip({
-              label: '添加组件',
+              label: this.t('添加组件', 'Add component'),
               disabled: this.busy || this.draft === null,
               onTap: (): void => {
                 this.openAddComponent();
               }
             })
             EditorChip({
-              label: '重置',
+              label: this.t('重置', 'Reset'),
               disabled: this.busy || this.draft === null,
               onTap: (): void => {
                 this.resetDraft();
@@ -1219,19 +1226,19 @@ export struct FpgaBoardEditorPanel {
 
           if (this.draft !== null) {
             Column({ space: 2 }) {
-              this.sectionTitle('板卡信息')
-              this.boardField('板卡 ID', this.boardText(FIELD_ID), FIELD_ID)
-              this.boardField('XML 根名称', this.boardText(FIELD_NAME), FIELD_NAME)
-              this.boardField('厂商 (Vendor)', this.boardText(FIELD_VENDOR), FIELD_VENDOR)
-              this.boardField('系列 (Family)', this.boardText(FIELD_FAMILY), FIELD_FAMILY)
-              this.boardField('型号 (Part)', this.boardText(FIELD_PART), FIELD_PART)
-              this.boardField('封装 (Package)', this.boardText(FIELD_PACKAGE), FIELD_PACKAGE)
-              this.boardField('速度等级 (Speedgrade)', this.boardText(FIELD_SPEED), FIELD_SPEED)
-              this.boardField('时钟引脚', this.boardText(FIELD_CLOCK_PIN), FIELD_CLOCK_PIN)
-              this.boardField('时钟频率 (Hz)', this.boardText(FIELD_CLOCK_FREQ), FIELD_CLOCK_FREQ)
-              this.boardField('温度等级 (Temperature)',
+              this.sectionTitle(this.t('板卡信息', 'Board information'))
+              this.boardField(this.t('板卡 ID', 'Board ID'), this.boardText(FIELD_ID), FIELD_ID)
+              this.boardField(this.t('XML 根名称', 'XML root name'), this.boardText(FIELD_NAME), FIELD_NAME)
+              this.boardField(this.t('厂商 (Vendor)', 'Vendor'), this.boardText(FIELD_VENDOR), FIELD_VENDOR)
+              this.boardField(this.t('系列 (Family)', 'Family'), this.boardText(FIELD_FAMILY), FIELD_FAMILY)
+              this.boardField(this.t('型号 (Part)', 'Part'), this.boardText(FIELD_PART), FIELD_PART)
+              this.boardField(this.t('封装 (Package)', 'Package'), this.boardText(FIELD_PACKAGE), FIELD_PACKAGE)
+              this.boardField(this.t('速度等级 (Speedgrade)', 'Speed grade'), this.boardText(FIELD_SPEED), FIELD_SPEED)
+              this.boardField(this.t('时钟引脚', 'Clock pin'), this.boardText(FIELD_CLOCK_PIN), FIELD_CLOCK_PIN)
+              this.boardField(this.t('时钟频率 (Hz)', 'Clock frequency (Hz)'), this.boardText(FIELD_CLOCK_FREQ), FIELD_CLOCK_FREQ)
+              this.boardField(this.t('温度等级 (Temperature)', 'Temperature grade'),
                 this.boardText(FIELD_TEMPERATURE), FIELD_TEMPERATURE)
-              this.boardField('Flash 名称', this.boardText(FIELD_FLASH), FIELD_FLASH)
+              this.boardField(this.t('Flash 名称', 'Flash name'), this.boardText(FIELD_FLASH), FIELD_FLASH)
               EditorChip({
                 label: this.usbTmcLabel(),
                 selected: this.draft !== null && this.draft.usbTmc,
@@ -1239,7 +1246,7 @@ export struct FpgaBoardEditorPanel {
                   this.toggleUsbTmc();
                 }
               })
-              Text('时钟 IO 标准')
+              Text(this.t('时钟 IO 标准', 'Clock IO standard'))
                 .fontSize(11)
                 .fontColor(this.palette().muted)
                 .width('100%')
@@ -1255,7 +1262,7 @@ export struct FpgaBoardEditorPanel {
                 }, (value: string) => value)
               }
               .width('100%')
-              Text('时钟上下拉')
+              Text(this.t('时钟上下拉', 'Clock pull behavior'))
                 .fontSize(11)
                 .fontColor(this.palette().muted)
                 .width('100%')
@@ -1271,7 +1278,7 @@ export struct FpgaBoardEditorPanel {
                 }, (value: string) => value)
               }
               .width('100%')
-              Text('默认 IO 标准')
+              Text(this.t('默认 IO 标准', 'Default IO standard'))
                 .fontSize(11)
                 .fontColor(this.palette().muted)
                 .width('100%')
@@ -1287,7 +1294,7 @@ export struct FpgaBoardEditorPanel {
                 }, (value: string) => value)
               }
               .width('100%')
-              Text('未使用引脚上下拉')
+              Text(this.t('未使用引脚上下拉', 'Unused pin pull behavior'))
                 .fontSize(11)
                 .fontColor(this.palette().muted)
                 .width('100%')
@@ -1324,7 +1331,7 @@ export struct FpgaBoardEditorPanel {
                   .fontFamily('monospace')
                   .width('100%')
                 EditorChip({
-                  label: '收起预览',
+                  label: this.t('收起预览', 'Hide preview'),
                   onTap: (): void => {
                     this.xmlOpen = false;
                     this.rev++;
@@ -1339,7 +1346,7 @@ export struct FpgaBoardEditorPanel {
               .alignItems(HorizontalAlign.Start)
             }
 
-            Text('IO 组件与引脚（' + this.componentRows().length + ' 个组件）')
+            Text(this.t('IO 组件与引脚（', 'IO components and pins (') + this.componentRows().length + this.t(' 个组件）', ' components)'))
               .fontSize(12)
               .fontColor(this.palette().muted)
               .width('100%')
@@ -1353,25 +1360,25 @@ export struct FpgaBoardEditorPanel {
                   .width('100%')
                 Flex({ wrap: FlexWrap.Wrap }) {
                   EditorChip({
-                    label: '重命名',
+                    label: this.t('重命名', 'Rename'),
                     onTap: (): void => {
                       this.startRenameComponent(component.index, component.label);
                     }
                   })
                   EditorChip({
-                    label: '＋引脚',
+                    label: this.t('＋引脚', '+ Pin'),
                     onTap: (): void => {
                       this.openAddPin(component.index);
                     }
                   })
                   EditorChip({
-                    label: '批量添加',
+                    label: this.t('批量添加', 'Bulk add'),
                     onTap: (): void => {
                       this.openBulkAdd(component.index);
                     }
                   })
                   EditorChip({
-                    label: '删除',
+                    label: this.t('删除', 'Delete'),
                     danger: true,
                     onTap: (): void => {
                       this.removeComponent(component.index);
@@ -1382,7 +1389,7 @@ export struct FpgaBoardEditorPanel {
 
                 if (this.renameComponentIndex === component.index) {
                   Row({ space: 6 }) {
-                    TextInput({ text: this.renameComponentLabel, placeholder: '组件标签' })
+                    TextInput({ text: this.renameComponentLabel, placeholder: this.t('组件标签', 'Component label') })
                       .fontSize(13)
                       .fontColor(this.palette().text)
                       .placeholderColor(this.palette().placeholder)
@@ -1433,19 +1440,19 @@ export struct FpgaBoardEditorPanel {
                         .width('100%')
                       Flex({ wrap: FlexWrap.Wrap }) {
                         EditorChip({
-                          label: '编辑',
+                          label: this.t('编辑', 'Edit'),
                           onTap: (): void => {
                             this.openPinEdit(pin.componentIndex, pin.name);
                           }
                         })
                         EditorChip({
-                          label: '设时钟',
+                          label: this.t('设时钟', 'Set clock'),
                           onTap: (): void => {
                             this.setClockPin(pin.name);
                           }
                         })
                         EditorChip({
-                          label: '移除',
+                          label: this.t('移除', 'Remove'),
                           danger: true,
                           onTap: (): void => {
                             this.removePin(pin.componentIndex, pin.name);

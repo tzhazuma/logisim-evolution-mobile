@@ -1,3 +1,12 @@
+import type { PreferencePalette } from './PreferenceApplier';
+import {
+  isEnglishLanguage,
+  paletteFor,
+  pickLocalized,
+  resolveLightMode
+} from './PreferenceApplier';
+import { PreferencesStore } from '../store/PreferencesStore';
+import { common } from '@kit.AbilityKit';
 import { TruthTable } from '../core/TruthTable';
 import {
   KarnaughCell,
@@ -11,9 +20,6 @@ import {
   KarnaughGrouping
 } from '../core/KarnaughGrouper';
 
-const BACKGROUND_COLOR: string = '#0b1220';
-const PANEL_COLOR: string = '#111c2e';
-const BORDER_COLOR: string = '#23334d';
 const CELL_WIDTH: number = 76;
 const CELL_HEIGHT: number = 50;
 const HEADER_WIDTH: number = 96;
@@ -22,6 +28,14 @@ const HEADER_HEIGHT: number = 36;
 const GROUP_COLORS: string[] = [
   '#38bdf8', '#4ade80', '#fbbf24', '#f472b6',
   '#a78bfa', '#fb923c', '#2dd4bf', '#f87171'
+];
+const LIGHT_GROUP_TINTS: string[] = [
+  '#e0f2fe', '#dcfce7', '#fef3c7', '#fce7f3',
+  '#ede9fe', '#ffedd5', '#ccfbf1', '#fee2e2'
+];
+const LIGHT_GROUP_SELECTED_TINTS: string[] = [
+  '#bae6fd', '#bbf7d0', '#fde68a', '#fbcfe8',
+  '#ddd6fe', '#fed7aa', '#99f6e4', '#fecaca'
 ];
 const GROUP_TINTS: string[] = [
   '#0d2637', '#0f2b1e', '#33270d', '#31141f',
@@ -43,10 +57,13 @@ export struct KarnaughMapPanel {
   table: TruthTable | null = null;
   onBackToTable: () => void = () => {};
 
+  @State lightMode: boolean = false;
+  @State english: boolean = false;
+  private preferencesStore: PreferencesStore = new PreferencesStore();
   @State outputNames: string[] = [];
   @State selectedOutput: number = 0;
   @State hasMap: boolean = false;
-  @State summary: string = '最多支持 ' + MAX_KARNAUGH_VARIABLES + ' 个变量';
+  @State summary: string = '';
   @State notice: string = '';
   @State groupTerms: string[] = [];
   @State expressionText: string = '';
@@ -58,8 +75,20 @@ export struct KarnaughMapPanel {
   private cellGroupIndexes: Map<number, number[]> = new Map<number, number[]>();
 
   aboutToAppear(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    this.preferencesStore.open(context);
+    this.lightMode = resolveLightMode(this.preferencesStore, context);
+    this.english = isEnglishLanguage(this.preferencesStore);
     this.collectOutputs();
     this.rebuild(0);
+  }
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
+
+  private t(zh: string, en: string): string {
+    return pickLocalized(this.english, zh, en);
   }
 
   private collectOutputs(): void {
@@ -95,15 +124,17 @@ export struct KarnaughMapPanel {
     this.selectedGroup = -1;
     const table: TruthTable | null = this.table;
     if (table === null || table === undefined) {
-      this.notice = '没有可用的真值表数据，无法生成 Karnaugh 图。';
+      this.notice = this.t('没有可用的真值表数据，无法生成 Karnaugh 图。',
+        'No truth table data available; cannot generate a Karnaugh map.');
       return;
     }
     try {
       const built: KarnaughMap = new KarnaughMap(table, outputIndex);
       this.currentMap = built;
       this.hasMap = true;
-      this.summary = '输出 ' + built.outputName + ' · ' + built.variableCount + ' 变量 · ' +
-        built.rowAxis.codes.length + ' 行 × ' + built.colAxis.codes.length + ' 列';
+      this.summary = this.t('输出 ', 'Output ') + built.outputName + ' · ' + built.variableCount +
+        this.t(' 变量 · ', ' variables · ') + built.rowAxis.codes.length +
+        this.t(' 行 × ', ' rows × ') + built.colAxis.codes.length + this.t(' 列', ' cols');
       this.rebuildGroups(built);
     } catch (err) {
       this.notice = KarnaughMapPanel.describe(err);
@@ -148,11 +179,12 @@ export struct KarnaughMapPanel {
       this.groupTerms = terms;
       this.cellGroupIndexes = lookup;
       this.expressionText = grouping.expression;
-      this.groupingNote = grouping.hasDontCares ? '（X 按无关项参与合并）' :
-        (grouping.groups.length === 0 ? '（无包含 1 的组）' : '');
+      this.groupingNote = grouping.hasDontCares ?
+        this.t('（X 按无关项参与合并）', ' (X treated as dontcare)') :
+        (grouping.groups.length === 0 ? this.t('（无包含 1 的组）', ' (no groups covering 1)') : '');
       this.updateSelectionText();
     } catch (err) {
-      this.groupingNote = '分组不可用：' + KarnaughMapPanel.describe(err);
+      this.groupingNote = this.t('分组不可用：', 'Grouping unavailable: ') + KarnaughMapPanel.describe(err);
     }
   }
 
@@ -172,17 +204,18 @@ export struct KarnaughMapPanel {
       return;
     }
     if (grouping.groups.length === 0) {
-      this.selectionText = '没有可选的素蕴含项组';
+      this.selectionText = this.t('没有可选的素蕴含项组', 'No prime implicant groups to select');
       return;
     }
     const index: number = this.selectedGroup;
     if (index < 0 || index >= grouping.groups.length) {
-      this.selectionText = '点击组标签或单元格选择/取消组';
+      this.selectionText = this.t('点击组标签或单元格选择/取消组',
+        'Click a group chip or cell to select/deselect a group');
       return;
     }
     const group: KarnaughGroup = grouping.groups[index];
-    this.selectionText = '选中组 ' + (index + 1) + ': ' + group.term +
-      '（' + group.cellCount() + ' 格）';
+    this.selectionText = this.t('选中组 ', 'Selected group ') + (index + 1) + ': ' + group.term +
+      this.t('（', ' (') + group.cellCount() + this.t(' 格）', ' cells)');
   }
 
   private toggleGroup(index: number): void {
@@ -255,20 +288,20 @@ export struct KarnaughMapPanel {
     return String(err);
   }
 
-  private static valueColor(kind: KarnaughValueKind): string {
+  private valueColor(kind: KarnaughValueKind): string {
     if (kind === KarnaughValueKind.ONE) {
-      return '#4ade80';
+      return this.lightMode ? '#16a34a' : '#4ade80';
     }
     if (kind === KarnaughValueKind.ZERO) {
-      return '#94a3b8';
+      return this.lightMode ? '#475569' : '#94a3b8';
     }
     if (kind === KarnaughValueKind.UNKNOWN) {
-      return '#60a5fa';
+      return this.lightMode ? '#2563eb' : '#60a5fa';
     }
     if (kind === KarnaughValueKind.ERROR) {
-      return '#f87171';
+      return this.lightMode ? '#dc2626' : '#f87171';
     }
-    return '#e2e8f0';
+    return this.palette().text;
   }
 
   private static groupColor(index: number): string {
@@ -281,20 +314,25 @@ export struct KarnaughMapPanel {
       const selected: number = this.selectedGroup;
       if (selected >= 0) {
         if (this.cellInGroup(cell, selected)) {
-          return GROUP_SELECTED_TINTS[selected % GROUP_SELECTED_TINTS.length];
+          return this.lightMode ?
+            LIGHT_GROUP_SELECTED_TINTS[selected % LIGHT_GROUP_SELECTED_TINTS.length] :
+            GROUP_SELECTED_TINTS[selected % GROUP_SELECTED_TINTS.length];
         }
-        return GROUP_TINTS[groups[0] % GROUP_TINTS.length];
+        return this.lightMode ? LIGHT_GROUP_TINTS[groups[0] % LIGHT_GROUP_TINTS.length] :
+          GROUP_TINTS[groups[0] % GROUP_TINTS.length];
       }
-      return GROUP_TINTS[groups[0] % GROUP_TINTS.length];
+      return this.lightMode ? LIGHT_GROUP_TINTS[groups[0] % LIGHT_GROUP_TINTS.length] :
+        GROUP_TINTS[groups[0] % GROUP_TINTS.length];
     }
-    return cell.kind === KarnaughValueKind.ONE ? '#10281c' :
-      cell.row % 2 === 0 ? '#0e1728' : '#0b1220';
+    return cell.kind === KarnaughValueKind.ONE ?
+      (this.lightMode ? '#dcfce7' : '#10281c') :
+      (cell.row % 2 === 0 ? this.palette().panel : this.palette().bg);
   }
 
   private cellBorderColor(cell: KarnaughCell): string {
     const groups: number[] = this.cellGroupsAt(cell);
     if (groups.length === 0) {
-      return BORDER_COLOR;
+      return this.palette().border;
     }
     if (this.selectedGroup >= 0 && this.cellInGroup(cell, this.selectedGroup)) {
       return KarnaughMapPanel.groupColor(this.selectedGroup);
@@ -311,11 +349,11 @@ export struct KarnaughMapPanel {
 
   private axisSummary(map: KarnaughMap): string {
     const rowLabel: string = map.rowAxis.variables.length > 0 ?
-      map.rowAxis.variables.join(', ') : '（无）';
+      map.rowAxis.variables.join(', ') : this.t('（无）', '(none)');
     const colLabel: string = map.colAxis.variables.length > 0 ?
-      map.colAxis.variables.join(', ') : '（无）';
-    return '行变量：' + rowLabel + '（Gray ' + map.rowAxis.codes.join(' → ') +
-      '） · 列变量：' + colLabel + '（Gray ' + map.colAxis.codes.join(' → ') + '）';
+      map.colAxis.variables.join(', ') : this.t('（无）', '(none)');
+    return this.t('行变量：', 'Row variables: ') + rowLabel + ' (Gray ' + map.rowAxis.codes.join(' → ') +
+      this.t(') · 列变量：', ') · Column variables: ') + colLabel + ' (Gray ' + map.colAxis.codes.join(' → ') + ')';
   }
 
   private cornerLabel(map: KarnaughMap): string {
@@ -335,7 +373,7 @@ export struct KarnaughMapPanel {
       .height(HEADER_HEIGHT)
       .fontSize(12)
       .fontWeight(600)
-      .fontColor('#cbd5e1')
+      .fontColor(this.palette().label)
       .textAlign(TextAlign.Center)
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Clip })
@@ -348,11 +386,11 @@ export struct KarnaughMapPanel {
         Text(cell.valueText)
           .fontSize(16)
           .fontWeight(700)
-          .fontColor(KarnaughMapPanel.valueColor(cell.kind))
+          .fontColor(this.valueColor(cell.kind))
           .maxLines(1)
         Text(cell.assignment)
           .fontSize(8)
-          .fontColor('#64748b')
+          .fontColor(this.palette().muted)
           .maxLines(1)
           .margin({ top: 1 })
       }
@@ -381,9 +419,9 @@ export struct KarnaughMapPanel {
   @Builder
   mapView(map: KarnaughMap) {
     Column() {
-      Text('选择输出列')
+      Text(this.t('选择输出列', 'Select output column'))
         .fontSize(11)
-        .fontColor('#7c8ba1')
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 4 })
       Scroll() {
@@ -392,9 +430,9 @@ export struct KarnaughMapPanel {
             Text(name)
               .fontSize(12)
               .fontWeight(index === this.selectedOutput ? 700 : 400)
-              .fontColor(index === this.selectedOutput ? '#0b1220' : '#cbd5e1')
-              .backgroundColor(index === this.selectedOutput ? '#7dd3fc' : PANEL_COLOR)
-              .border({ width: 1, color: BORDER_COLOR })
+              .fontColor(index === this.selectedOutput ? this.palette().onAccent : this.palette().label)
+              .backgroundColor(index === this.selectedOutput ? this.palette().accent : this.palette().card)
+              .border({ width: 1, color: this.palette().border })
               .borderRadius(8)
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .onClick(() => {
@@ -410,15 +448,15 @@ export struct KarnaughMapPanel {
 
       Text(this.axisSummary(map))
         .fontSize(11)
-        .fontColor('#94a3b8')
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 4 })
 
-      Text('SOP: ' + (this.expressionText.length > 0 ? this.expressionText : '0') +
+      Text(this.t('SOP: ', 'SOP: ') + (this.expressionText.length > 0 ? this.expressionText : '0') +
         (this.groupingNote.length > 0 ? '  ' + this.groupingNote : ''))
         .fontSize(12)
         .fontWeight(600)
-        .fontColor('#7dd3fc')
+        .fontColor(this.palette().accent)
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 4 })
 
@@ -430,17 +468,18 @@ export struct KarnaughMapPanel {
                 Text(String(index + 1))
                   .fontSize(10)
                   .fontWeight(700)
-                  .fontColor('#0b1220')
+                  .fontColor(this.palette().onAccent)
                   .backgroundColor(KarnaughMapPanel.groupColor(index))
                   .borderRadius(5)
                   .padding({ left: 4, right: 4, top: 1, bottom: 1 })
                 Text(term)
                   .fontSize(12)
-                  .fontColor(this.selectedGroup === index ? '#e2e8f0' : '#cbd5e1')
+                  .fontColor(this.selectedGroup === index ? this.palette().text : this.palette().label)
                   .maxLines(1)
               }
               .backgroundColor(this.selectedGroup === index ?
-                GROUP_SELECTED_TINTS[index % GROUP_SELECTED_TINTS.length] : PANEL_COLOR)
+                (this.lightMode ? LIGHT_GROUP_SELECTED_TINTS[index % LIGHT_GROUP_SELECTED_TINTS.length] :
+                  GROUP_SELECTED_TINTS[index % GROUP_SELECTED_TINTS.length]) : this.palette().card)
               .border({
                 width: this.selectedGroup === index ? 2 : 1,
                 color: KarnaughMapPanel.groupColor(index)
@@ -462,7 +501,7 @@ export struct KarnaughMapPanel {
 
       Text(this.selectionText)
         .fontSize(11)
-        .fontColor('#94a3b8')
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, top: 4, bottom: 6 })
 
@@ -474,7 +513,7 @@ export struct KarnaughMapPanel {
               this.headerCell(code, CELL_WIDTH)
             }, (code: string, index: number) => 'c' + index + ':' + code)
           }
-          .backgroundColor('#16233a')
+          .backgroundColor(this.palette().controlBg)
 
           Scroll() {
             Column() {
@@ -504,9 +543,10 @@ export struct KarnaughMapPanel {
       .layoutWeight(1)
       .width('100%')
 
-      Text('单元格为所选输出列的值（0 / 1 / X / E），右上角编号为覆盖该格的组；点击单元格或组标签切换选中组')
+      Text(this.t('单元格为所选输出列的值（0 / 1 / X / E），右上角编号为覆盖该格的组；点击单元格或组标签切换选中组',
+        'Cells show the selected output column value (0 / 1 / X / E); the top-right number is the covering group; click a cell or group chip to switch the selected group'))
         .fontSize(10)
-        .fontColor('#7c8ba1')
+        .fontColor(this.palette().muted)
         .width('100%')
         .padding({ left: 16, right: 16, top: 6, bottom: 10 })
     }
@@ -518,13 +558,14 @@ export struct KarnaughMapPanel {
     Column() {
       Row() {
         Column() {
-          Text('Karnaugh 图')
+          Text(this.t('Karnaugh 图', 'Karnaugh map'))
             .fontSize(17)
             .fontWeight(700)
-            .fontColor('#e2e8f0')
-          Text(this.summary)
+            .fontColor(this.palette().text)
+          Text(this.summary.length > 0 ? this.summary :
+            this.t('最多支持 ', 'Supports up to ') + MAX_KARNAUGH_VARIABLES + this.t(' 个变量', ' variables'))
             .fontSize(11)
-            .fontColor('#8fa2ba')
+            .fontColor(this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -532,10 +573,10 @@ export struct KarnaughMapPanel {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text('返回表格')
+        Text(this.t('返回表格', 'Back to table'))
           .fontSize(13)
-          .fontColor('#cbd5e1')
-          .backgroundColor(PANEL_COLOR)
+          .fontColor(this.palette().label)
+          .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .onClick(() => {
@@ -547,21 +588,21 @@ export struct KarnaughMapPanel {
 
       if (this.notice.length > 0) {
         Column() {
-          Text('无法显示 Karnaugh 图')
+          Text(this.t('无法显示 Karnaugh 图', 'Unable to display Karnaugh map'))
             .fontSize(16)
             .fontWeight(600)
             .fontColor('#fbbf24')
             .margin({ bottom: 8 })
           Text(this.notice)
             .fontSize(13)
-            .fontColor('#cbd5e1')
+            .fontColor(this.palette().label)
             .lineHeight(20)
             .textAlign(TextAlign.Center)
-          Text('返回真值表')
+          Text(this.t('返回真值表', 'Back to truth table'))
             .fontSize(13)
-            .fontColor('#cbd5e1')
-            .backgroundColor(PANEL_COLOR)
-            .border({ width: 1, color: BORDER_COLOR })
+            .fontColor(this.palette().label)
+            .backgroundColor(this.palette().card)
+            .border({ width: 1, color: this.palette().border })
             .borderRadius(9)
             .padding({ left: 16, right: 16, top: 9, bottom: 9 })
             .margin({ top: 14 })
@@ -572,8 +613,8 @@ export struct KarnaughMapPanel {
         .justifyContent(FlexAlign.Center)
         .padding(24)
         .margin(16)
-        .backgroundColor('#1a2333')
-        .border({ width: 1, color: '#3b4a63' })
+        .backgroundColor(this.palette().card)
+        .border({ width: 1, color: this.palette().border })
         .borderRadius(12)
         .layoutWeight(1)
         .width('92%')
@@ -583,6 +624,6 @@ export struct KarnaughMapPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(BACKGROUND_COLOR)
+    .backgroundColor(this.palette().bg)
   }
 }
