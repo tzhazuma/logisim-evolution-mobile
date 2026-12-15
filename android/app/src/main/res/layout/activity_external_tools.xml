@@ -1,0 +1,315 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/external_tools_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas_bg"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/external_tools_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="10dp"
+        android:text="@string/external_tools_title"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_panel"
+                android:orientation="vertical"
+                android:padding="10dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/external_tools_paths_section"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/external_tools_paths_hint"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/external_tools_vhdl_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/external_vhdl_path"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/panel"
+                    android:hint="@string/external_tools_vhdl_hint"
+                    android:inputType="textUri|textNoSuggestions"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/external_vhdl_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/external_tools_yosys_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/external_yosys_path"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/panel"
+                    android:hint="@string/external_tools_yosys_hint"
+                    android:inputType="textUri|textNoSuggestions"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/external_yosys_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/external_tools_fpga_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/external_fpga_path"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/panel"
+                    android:hint="@string/external_tools_fpga_hint"
+                    android:inputType="textUri|textNoSuggestions"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/external_fpga_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_external_save_paths"
+                            style="@style/Widget.LogisimMobile.Button"
+                            android:text="@string/external_tools_btn_save_paths" />
+
+                        <Button
+                            android:id="@+id/btn_external_refresh"
+                            style="@style/Widget.LogisimMobile.Button"
+                            android:text="@string/external_tools_btn_refresh" />
+
+                        <Button
+                            android:id="@+id/btn_external_back"
+                            style="@style/Widget.LogisimMobile.Button"
+                            android:text="@string/verilog_back" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_panel"
+                android:orientation="vertical"
+                android:padding="10dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/external_tools_source_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/external_source_editor"
+                    android:layout_width="match_parent"
+                    android:layout_height="120dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@color/panel"
+                    android:fontFamily="monospace"
+                    android:gravity="top|start"
+                    android:hint="@string/external_tools_source_hint"
+                    android:inputType="textMultiLine|textNoSuggestions"
+                    android:padding="8dp"
+                    android:scrollbars="vertical"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/external_tools_top_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/external_top_name"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/panel"
+                    android:hint="@string/external_tools_top_hint"
+                    android:inputType="textNoSuggestions"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_external_gen_yosys"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_gen_yosys" />
+
+                    <Button
+                        android:id="@+id/btn_external_copy_yosys"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_copy_yosys" />
+
+                    <Button
+                        android:id="@+id/btn_external_save_yosys"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_save_yosys" />
+
+                    <Button
+                        android:id="@+id/btn_external_gen_vivado"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_gen_vivado" />
+
+                    <Button
+                        android:id="@+id/btn_external_copy_vivado"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_copy_vivado" />
+
+                    <Button
+                        android:id="@+id/btn_external_save_vivado"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_save_vivado" />
+
+                    <Button
+                        android:id="@+id/btn_external_gen_questa"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_gen_questa" />
+
+                    <Button
+                        android:id="@+id/btn_external_copy_questa"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_copy_questa" />
+
+                    <Button
+                        android:id="@+id/btn_external_save_questa"
+                        style="@style/Widget.LogisimMobile.Button"
+                        android:text="@string/external_tools_btn_save_questa" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/external_tools_preview_label"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/external_preview"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="@color/panel"
+                android:fontFamily="monospace"
+                android:minHeight="200dp"
+                android:padding="10dp"
+                android:text="@string/external_tools_preview_empty"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
+                android:textIsSelectable="true"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/external_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="16dp"
+                android:background="@color/panel_dark"
+                android:padding="10dp"
+                android:text="@string/external_tools_note"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

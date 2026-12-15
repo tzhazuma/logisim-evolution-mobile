@@ -461,6 +461,13 @@ class Expander {
     if (name.length === 0) {
       throw new Error('Project has no main circuit name');
     }
+    const root: CircCircuit | null = this.project.circuit(name);
+    if (root === null) {
+      throw new Error('Project has no circuit named "' + name + '"');
+    }
+    if (!this.hasSubcircuitInstance(root)) {
+      return this.directExpansion(name, root);
+    }
     this.expandOccurrence(name, '', true);
     const nets: Net[] = this.buildFinalNets();
     const componentInfos: ExpandedComponentInfo[] =
@@ -469,6 +476,83 @@ class Expander {
     return new ExpandedCircuit(name, nets, this.rawNodes.slice(),
       this.rootPins.slice(), componentInfos, rootSlots,
       this.rootPinBindings.slice(), this.rootProbeBindings.slice(),
+      this.mappingSources.slice());
+  }
+
+  private hasSubcircuitInstance(circuit: CircCircuit): boolean {
+    for (let i: number = 0; i < circuit.components.length; i++) {
+      const component: CircComponent = circuit.components[i];
+      if (component !== null && component !== undefined &&
+        this.isSubcircuitComponent(component)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Leaves a flat circuit on the direct mapper result so PulledNet and
+   * SplitterNet net classes (and their thread/tunnel resolution) survive
+   * expansion unchanged.
+   */
+  private directExpansion(name: string, circuit: CircCircuit): ExpandedCircuit {
+    this.validateAppearance(circuit);
+    const mapping: CircuitMappingResult = CircuitSimulationMapper.mapCircuit(circuit);
+    this.mappingSources.push({ prefix: '', mapping: mapping });
+    const infos: ExpandedComponentInfo[] = new Array<ExpandedComponentInfo>(
+      mapping.components.length);
+    const infoById: Map<string, ExpandedComponentInfo> = new Map<string, ExpandedComponentInfo>();
+    for (let i: number = 0; i < mapping.components.length; i++) {
+      const mapped: MappedComponent = mapping.components[i];
+      const ports: ExpandedPortInfo[] = new Array<ExpandedPortInfo>(mapped.ports.length);
+      for (let p: number = 0; p < mapped.ports.length; p++) {
+        const port: MappedPort = mapped.ports[p];
+        ports[p] = {
+          upstreamIndex: port.upstreamIndex,
+          isOutput: port.isOutput,
+          nodeIndex: port.nodeIndex,
+          width: port.width,
+          x: port.x,
+          y: port.y,
+          label: port.label,
+          componentName: port.componentName,
+          netId: port.netId
+        };
+      }
+      const info: ExpandedComponentInfo = {
+        id: mapped.id,
+        lib: mapped.lib,
+        name: mapped.name,
+        label: mapped.label,
+        ports: ports
+      };
+      infos[i] = info;
+      infoById.set(info.id, info);
+    }
+    const rootSlots: ExpandedRootSlot[] = new Array<ExpandedRootSlot>(
+      circuit.components.length);
+    for (let i: number = 0; i < circuit.components.length; i++) {
+      const component: CircComponent = circuit.components[i];
+      const info: ExpandedComponentInfo | undefined = infoById.get('c' + i);
+      rootSlots[i] = {
+        originalIndex: i,
+        lib: component.lib,
+        name: component.name,
+        label: component.attributes['label'] ?? '',
+        component: info === undefined ? null : info
+      };
+    }
+    const pins: ExpandedPin[] = new Array<ExpandedPin>(mapping.pins.length);
+    for (let i: number = 0; i < mapping.pins.length; i++) {
+      const binding: PinBinding = mapping.pins[i];
+      pins[i] = new ExpandedPin(binding.componentId, binding);
+    }
+    const nodes: ComponentNode[] = new Array<ComponentNode>(mapping.components.length);
+    for (let i: number = 0; i < mapping.components.length; i++) {
+      nodes[i] = mapping.components[i].node;
+    }
+    return new ExpandedCircuit(name, mapping.nets.slice(), nodes, pins, infos,
+      rootSlots, mapping.pins.slice(), mapping.probes.slice(),
       this.mappingSources.slice());
   }
 

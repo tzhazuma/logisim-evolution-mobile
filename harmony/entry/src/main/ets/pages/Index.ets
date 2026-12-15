@@ -15,6 +15,7 @@ import { SocWorkbenchPanel } from '../view/SocWorkbenchPanel';
 import { VhdlEditorPanel } from '../view/VhdlEditorPanel';
 import { VerilogWorkbenchPanel } from '../view/VerilogWorkbenchPanel';
 import { TclConsolePanel } from '../view/TclConsolePanel';
+import { ExternalToolsPanel } from '../view/ExternalToolsPanel';
 
 interface PaletteItem {
   type: CompType;
@@ -59,6 +60,7 @@ struct Index {
   @State showVhdlEditor: boolean = false;
   @State showVerilogWorkbench: boolean = false;
   @State showTclConsole: boolean = false;
+  @State showExternalTools: boolean = false;
   @State recentItems: RecentProject[] = [];
   private migrationProject: CircProject | null = null;
   private session: AutoSaveSession | null = null;
@@ -423,6 +425,7 @@ struct Index {
     this.showSocWorkbench = false;
     this.showVerilogWorkbench = false;
     this.showTclConsole = false;
+    this.showExternalTools = false;
     this.showVhdlEditor = true;
   }
 
@@ -432,6 +435,7 @@ struct Index {
     this.showSocWorkbench = false;
     this.showVhdlEditor = false;
     this.showTclConsole = false;
+    this.showExternalTools = false;
     this.showVerilogWorkbench = true;
   }
 
@@ -441,7 +445,18 @@ struct Index {
     this.showSocWorkbench = false;
     this.showVhdlEditor = false;
     this.showVerilogWorkbench = false;
+    this.showExternalTools = false;
     this.showTclConsole = true;
+  }
+
+  private openExternalTools(): void {
+    this.showRecent = false;
+    this.showPreferences = false;
+    this.showSocWorkbench = false;
+    this.showVhdlEditor = false;
+    this.showVerilogWorkbench = false;
+    this.showTclConsole = false;
+    this.showExternalTools = true;
   }
 
   private pad2(value: number): string {
@@ -670,7 +685,13 @@ struct Index {
   }
 
   build() {
-    if (this.showTclConsole) {
+    if (this.showExternalTools) {
+      ExternalToolsPanel({
+        onBack: (): void => {
+          this.showExternalTools = false;
+        }
+      })
+    } else if (this.showTclConsole) {
       TclConsolePanel({
         onBack: (): void => {
           this.showTclConsole = false;
@@ -751,6 +772,15 @@ struct Index {
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .onClick(() => {
                 this.openTclConsole();
+              })
+            Text('外部工具')
+              .fontSize(11)
+              .fontColor('#7dd3fc')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.openExternalTools();
               })
             Text('设置')
               .fontSize(11)

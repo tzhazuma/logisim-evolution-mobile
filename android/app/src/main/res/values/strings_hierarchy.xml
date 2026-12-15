@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hierarchy_button">层次</string>
+    <string name="hierarchy_title">层次与状态</string>
+    <string name="hierarchy_close">关闭</string>
+    <string name="hierarchy_back_parent">返回上级</string>
+    <string name="hierarchy_top">顶层</string>
+    <string name="hierarchy_readonly">只读检查</string>
+    <string name="hierarchy_breadcrumb">路径：%1$s</string>
+    <string name="hierarchy_empty">当前没有可显示的电路层级</string>
+    <string name="hierarchy_detail_header">—— 当前范围检查（只读） ——</string>
+    <string name="hierarchy_node_row">%1$s%2$s  [%3$s] #%4$s\n    %5$s</string>
+    <string name="hierarchy_node_row_root">%1$s%2$s  [%3$s] 顶层\n    %4$s</string>
+    <string name="hierarchy_mark_current">▶ </string>
+    <string name="hierarchy_mark_cycle">[循环] </string>
+    <string name="hierarchy_mark_missing">[缺失] </string>
+</resources>

@@ -26,10 +26,13 @@
 import { CircProject, pointKey } from './CircProject';
 import type {
   CircCircuit,
+  CircCircuitPart,
   CircComponent,
+  CircComponentPart,
   CircExtraAttribute,
   CircLibrary,
   CircPreservedElement,
+  CircProjectPart,
   CircWire
 } from './CircProject';
 
@@ -51,31 +54,91 @@ export class CircXmlWriter {
   static write(project: CircProject): string {
     const lines: string[] = [];
     lines.push(XML_DECLARATION);
+    const prologue: CircPreservedElement[] = project.prologue ?? [];
+    for (let i: number = 0; i < prologue.length; i++) {
+      if (prologue[i].raw.length > 0) {
+        lines.push(prologue[i].raw);
+      }
+    }
     const rootAttributes: TagAttribute[] = CircXmlWriter.projectAttributes(project);
     CircXmlWriter.appendExtraAttributes(rootAttributes, project.extraAttributes);
     lines.push(CircXmlWriter.indent(0) + '<project' +
       CircXmlWriter.attributes(rootAttributes) + '>');
 
-    for (let i: number = 0; i < project.libraries.length; i++) {
-      CircXmlWriter.appendLibrary(lines, project.libraries[i]);
-    }
-
-    const mainName: string = CircXmlWriter.mainName(project);
-    if (mainName.length > 0) {
-      const mainAttributes: TagAttribute[] = [{ name: 'name', value: mainName }];
-      CircXmlWriter.appendExtraAttributes(mainAttributes, project.mainExtraAttributes);
-      CircXmlWriter.appendElementOrSelfClose(lines, 'main', mainAttributes,
-        project.mainPreservedElements, 1);
-    }
-
-    CircXmlWriter.appendPreservedElements(lines, project.preservedElements, 1);
-
-    for (let i: number = 0; i < project.circuits.length; i++) {
-      CircXmlWriter.appendCircuit(lines, project.circuits[i]);
+    const parts: CircProjectPart[] = project.parts ?? [];
+    if (parts.length > 0) {
+      const writtenLibraries: Set<number> = new Set<number>();
+      const writtenCircuits: Set<number> = new Set<number>();
+      let wroteMain: boolean = false;
+      for (let i: number = 0; i < parts.length; i++) {
+        const part: CircProjectPart = parts[i];
+        if (part.kind === 'library') {
+          const index: number = part.index;
+          if (index >= 0 && index < project.libraries.length && !writtenLibraries.has(index)) {
+            CircXmlWriter.appendLibrary(lines, project.libraries[index]);
+            writtenLibraries.add(index);
+          }
+        } else if (part.kind === 'main') {
+          if (!wroteMain) {
+            CircXmlWriter.appendMain(lines, project);
+            wroteMain = true;
+          }
+        } else if (part.kind === 'circuit') {
+          const index: number = part.index;
+          if (index >= 0 && index < project.circuits.length && !writtenCircuits.has(index)) {
+            CircXmlWriter.appendCircuit(lines, project.circuits[index]);
+            writtenCircuits.add(index);
+          }
+        } else if (part.kind === 'preserved') {
+          const preserved: CircPreservedElement | undefined = part.preserved;
+          if (preserved !== undefined) {
+            CircXmlWriter.appendPreservedElement(lines, preserved, 1);
+          }
+        }
+      }
+      for (let i: number = 0; i < project.libraries.length; i++) {
+        if (!writtenLibraries.has(i)) {
+          CircXmlWriter.appendLibrary(lines, project.libraries[i]);
+        }
+      }
+      if (!wroteMain) {
+        CircXmlWriter.appendMain(lines, project);
+      }
+      for (let i: number = 0; i < project.circuits.length; i++) {
+        if (!writtenCircuits.has(i)) {
+          CircXmlWriter.appendCircuit(lines, project.circuits[i]);
+        }
+      }
+    } else {
+      for (let i: number = 0; i < project.libraries.length; i++) {
+        CircXmlWriter.appendLibrary(lines, project.libraries[i]);
+      }
+      CircXmlWriter.appendMain(lines, project);
+      CircXmlWriter.appendPreservedElements(lines, project.preservedElements, 1);
+      for (let i: number = 0; i < project.circuits.length; i++) {
+        CircXmlWriter.appendCircuit(lines, project.circuits[i]);
+      }
     }
 
     lines.push('</project>');
+    const epilogue: CircPreservedElement[] = project.epilogue ?? [];
+    for (let i: number = 0; i < epilogue.length; i++) {
+      if (epilogue[i].raw.length > 0) {
+        lines.push(epilogue[i].raw);
+      }
+    }
     return lines.join('\n') + '\n';
+  }
+
+  private static appendMain(lines: string[], project: CircProject): void {
+    const mainName: string = CircXmlWriter.mainName(project);
+    if (mainName.length === 0) {
+      return;
+    }
+    const mainAttributes: TagAttribute[] = [{ name: 'name', value: mainName }];
+    CircXmlWriter.appendExtraAttributes(mainAttributes, project.mainExtraAttributes);
+    CircXmlWriter.appendElementOrSelfClose(lines, 'main', mainAttributes,
+      project.mainPreservedElements, 1);
   }
 
   private static projectAttributes(project: CircProject): TagAttribute[] {
@@ -116,19 +179,66 @@ export class CircXmlWriter {
     lines.push(pad + '<circuit' + CircXmlWriter.attributes(circuitAttributes) + '>');
 
     const attributeNames: string[] = Object.keys(circuit.attributes);
-    for (let i: number = 0; i < attributeNames.length; i++) {
-      const key: string = attributeNames[i];
-      CircXmlWriter.appendAttribute(lines, key, circuit.attributes[key], 2);
-    }
-
-    CircXmlWriter.appendPreservedElements(lines, circuit.preservedElements, 2);
-
-    for (let i: number = 0; i < circuit.components.length; i++) {
-      CircXmlWriter.appendComponent(lines, circuit.components[i]);
-    }
-
-    for (let i: number = 0; i < circuit.wires.length; i++) {
-      CircXmlWriter.appendWire(lines, circuit.wires[i]);
+    const parts: CircCircuitPart[] = circuit.parts ?? [];
+    if (parts.length > 0) {
+      const writtenAttributes: Set<string> = new Set<string>();
+      const writtenComponents: Set<number> = new Set<number>();
+      const writtenWires: Set<number> = new Set<number>();
+      for (let i: number = 0; i < parts.length; i++) {
+        const part: CircCircuitPart = parts[i];
+        if (part.kind === 'attribute') {
+          const key: string = part.key;
+          if (circuit.attributes[key] !== undefined && !writtenAttributes.has(key)) {
+            CircXmlWriter.appendAttribute(lines, key, circuit.attributes[key], 2);
+            writtenAttributes.add(key);
+          }
+        } else if (part.kind === 'component') {
+          const index: number = part.index;
+          if (index >= 0 && index < circuit.components.length && !writtenComponents.has(index)) {
+            CircXmlWriter.appendComponent(lines, circuit.components[index]);
+            writtenComponents.add(index);
+          }
+        } else if (part.kind === 'wire') {
+          const index: number = part.index;
+          if (index >= 0 && index < circuit.wires.length && !writtenWires.has(index)) {
+            CircXmlWriter.appendWire(lines, circuit.wires[index]);
+            writtenWires.add(index);
+          }
+        } else if (part.kind === 'preserved') {
+          const preserved: CircPreservedElement | undefined = part.preserved;
+          if (preserved !== undefined) {
+            CircXmlWriter.appendPreservedElement(lines, preserved, 2);
+          }
+        }
+      }
+      for (let i: number = 0; i < attributeNames.length; i++) {
+        const key: string = attributeNames[i];
+        if (!writtenAttributes.has(key)) {
+          CircXmlWriter.appendAttribute(lines, key, circuit.attributes[key], 2);
+        }
+      }
+      for (let i: number = 0; i < circuit.components.length; i++) {
+        if (!writtenComponents.has(i)) {
+          CircXmlWriter.appendComponent(lines, circuit.components[i]);
+        }
+      }
+      for (let i: number = 0; i < circuit.wires.length; i++) {
+        if (!writtenWires.has(i)) {
+          CircXmlWriter.appendWire(lines, circuit.wires[i]);
+        }
+      }
+    } else {
+      for (let i: number = 0; i < attributeNames.length; i++) {
+        const key: string = attributeNames[i];
+        CircXmlWriter.appendAttribute(lines, key, circuit.attributes[key], 2);
+      }
+      CircXmlWriter.appendPreservedElements(lines, circuit.preservedElements, 2);
+      for (let i: number = 0; i < circuit.components.length; i++) {
+        CircXmlWriter.appendComponent(lines, circuit.components[i]);
+      }
+      for (let i: number = 0; i < circuit.wires.length; i++) {
+        CircXmlWriter.appendWire(lines, circuit.wires[i]);
+      }
     }
 
     lines.push(pad + '</circuit>');
@@ -151,11 +261,37 @@ export class CircXmlWriter {
       return;
     }
     lines.push(pad + '<comp' + CircXmlWriter.attributes(attributes) + '>');
-    for (let i: number = 0; i < attributeNames.length; i++) {
-      const key: string = attributeNames[i];
-      CircXmlWriter.appendAttribute(lines, key, component.attributes[key], 3);
+    const parts: CircComponentPart[] = component.parts ?? [];
+    if (parts.length > 0) {
+      const writtenAttributes: Set<string> = new Set<string>();
+      for (let i: number = 0; i < parts.length; i++) {
+        const part: CircComponentPart = parts[i];
+        if (part.kind === 'attribute') {
+          const key: string = part.key;
+          if (component.attributes[key] !== undefined && !writtenAttributes.has(key)) {
+            CircXmlWriter.appendAttribute(lines, key, component.attributes[key], 3);
+            writtenAttributes.add(key);
+          }
+        } else if (part.kind === 'preserved') {
+          const saved: CircPreservedElement | undefined = part.preserved;
+          if (saved !== undefined) {
+            CircXmlWriter.appendPreservedElement(lines, saved, 3);
+          }
+        }
+      }
+      for (let i: number = 0; i < attributeNames.length; i++) {
+        const key: string = attributeNames[i];
+        if (!writtenAttributes.has(key)) {
+          CircXmlWriter.appendAttribute(lines, key, component.attributes[key], 3);
+        }
+      }
+    } else {
+      for (let i: number = 0; i < attributeNames.length; i++) {
+        const key: string = attributeNames[i];
+        CircXmlWriter.appendAttribute(lines, key, component.attributes[key], 3);
+      }
+      CircXmlWriter.appendPreservedElements(lines, preserved, 3);
     }
-    CircXmlWriter.appendPreservedElements(lines, preserved, 3);
     lines.push(pad + '</comp>');
   }
 
@@ -196,12 +332,17 @@ export class CircXmlWriter {
     if (preserved === undefined) {
       return;
     }
-    const pad: string = CircXmlWriter.indent(depth);
     for (let i: number = 0; i < preserved.length; i++) {
-      if (preserved[i].raw.length > 0) {
-        lines.push(pad + preserved[i].raw);
-      }
+      CircXmlWriter.appendPreservedElement(lines, preserved[i], depth);
     }
+  }
+
+  private static appendPreservedElement(lines: string[], preserved: CircPreservedElement,
+    depth: number): void {
+    if (preserved.raw.length === 0) {
+      return;
+    }
+    lines.push(CircXmlWriter.indent(depth) + preserved.raw);
   }
 
   private static appendAttribute(lines: string[], name: string, value: string, depth: number): void {

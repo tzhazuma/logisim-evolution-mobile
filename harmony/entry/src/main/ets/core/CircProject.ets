@@ -32,10 +32,36 @@ export interface CircExtraAttribute {
   value: string;
 }
 
-/** One unknown XML element kept as validated source text. */
+/**
+ * One unknown XML element or comment kept as validated source text. name is
+ * "#comment" for an XML comment; element nodes carry their element name.
+ */
 export interface CircPreservedElement {
   name: string;
   raw: string;
+}
+
+/** Ordered child entry of <project>; preserved carries kind="preserved". */
+export interface CircProjectPart {
+  kind: string;
+  index: number;
+  preserved?: CircPreservedElement;
+}
+
+/** Ordered child entry of <circuit>; attribute parts use key. */
+export interface CircCircuitPart {
+  kind: string;
+  index: number;
+  key: string;
+  preserved?: CircPreservedElement;
+}
+
+/** Ordered child entry of <comp>; attribute parts use key. */
+export interface CircComponentPart {
+  kind: string;
+  index: number;
+  key: string;
+  preserved?: CircPreservedElement;
 }
 
 /** A project library reference such as <lib desc="#Wiring" name="0"/>. */
@@ -54,6 +80,7 @@ export interface CircComponent {
   attributes: Record<string, string>;
   extraAttributes?: CircExtraAttribute[];
   preservedElements?: CircPreservedElement[];
+  parts?: CircComponentPart[];
 }
 
 /** One orthogonal wire segment. */
@@ -72,6 +99,7 @@ export interface CircCircuit {
   wires: CircWire[];
   extraAttributes?: CircExtraAttribute[];
   preservedElements?: CircPreservedElement[];
+  parts?: CircCircuitPart[];
 }
 
 export class CircProject {
@@ -84,6 +112,9 @@ export class CircProject {
   preservedElements: CircPreservedElement[];
   mainExtraAttributes: CircExtraAttribute[];
   mainPreservedElements: CircPreservedElement[];
+  parts: CircProjectPart[];
+  prologue: CircPreservedElement[];
+  epilogue: CircPreservedElement[];
 
   constructor() {
     this.source = '';
@@ -95,6 +126,9 @@ export class CircProject {
     this.preservedElements = [];
     this.mainExtraAttributes = [];
     this.mainPreservedElements = [];
+    this.parts = [];
+    this.prologue = [];
+    this.epilogue = [];
   }
 
   /** Returns the first circuit with the given name, or null. */

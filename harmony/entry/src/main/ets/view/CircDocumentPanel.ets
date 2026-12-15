@@ -141,6 +141,13 @@ import { ComponentFavoritesStore } from '../store/ComponentFavoritesStore';
 import { buildCircuitTree } from '../core/CircuitTree';
 import type { CircuitTreeNode } from '../core/CircuitTree';
 import {
+  buildHierarchyRows,
+  buildHierarchyTree,
+  findHierarchyNode,
+  hierarchyScopeLines
+} from '../core/HierarchyModel';
+import type { HierarchyNode, HierarchyRow } from '../core/HierarchyModel';
+import {
   addProjectLibrary,
   listProjectLibraries,
   removeProjectLibrary,
@@ -263,6 +270,11 @@ export struct CircDocumentPanel {
   @State historyRedoLabels: string[] = [];
   @State statsPanelOpen: boolean = false;
   @State statsLines: string[] = [];
+  @State hierarchyOpen: boolean = false;
+  @State hierarchyRows: HierarchyRow[] = [];
+  @State hierarchyBreadcrumb: string = '';
+  @State hierarchyReadonly: boolean = false;
+  @State hierarchyDetailLines: string[] = [];
   @State mergeChooser: boolean = false;
   @State mergeCircuitNames: string[] = [];
   @State mergeSourceLabel: string = '';
@@ -296,6 +308,9 @@ export struct CircDocumentPanel {
   private recoveryPromptPending: boolean = false;
   private recoveryChecked: boolean = false;
   private timedSimulation: TimedSimulation | null = null;
+  private hierarchyRoot: HierarchyNode | null = null;
+  private hierarchyScope: HierarchyNode | null = null;
+  private hierarchyRootCircuit: string = '';
   private controller: SimulationController = new SimulationController();
   private editor: CircProjectEditor | null = null;
   private merger: CircProjectMerger | null = null;
@@ -660,6 +675,7 @@ export struct CircDocumentPanel {
   private toggleRecent(): void {
     this.showRecent = !this.showRecent;
     if (this.showRecent) {
+      this.hierarchyOpen = false;
       this.circuitChooser = false;
       this.mergeChooser = false;
       this.catalogOpen = false;
@@ -822,6 +838,7 @@ export struct CircDocumentPanel {
     }
     this.stopAuto();
     this.cancelEditDrag();
+    this.hierarchyOpen = false;
     this.circuitChooser = false;
     this.mergeChooser = false;
     this.catalogOpen = false;
@@ -908,6 +925,7 @@ export struct CircDocumentPanel {
     }
     this.stopAuto();
     this.cancelEditDrag();
+    this.hierarchyOpen = false;
     this.circuitChooser = false;
     this.mergeChooser = false;
     this.catalogOpen = false;
@@ -954,6 +972,7 @@ export struct CircDocumentPanel {
     }
     this.stopAuto();
     this.cancelEditDrag();
+    this.hierarchyOpen = false;
     this.circuitChooser = false;
     this.optionsOpen = false;
     this.libraryPanelOpen = false;
@@ -1998,6 +2017,7 @@ export struct CircDocumentPanel {
 
   private openHistoryPanel(): void {
     this.historyPanelOpen = true;
+    this.hierarchyOpen = false;
     this.statsPanelOpen = false;
     this.mergeChooser = false;
     this.libraryPanelOpen = false;
@@ -2065,6 +2085,7 @@ export struct CircDocumentPanel {
       this.status = '统计失败：' + CircDocumentPanel.describe(err);
       return;
     }
+    this.hierarchyOpen = false;
     this.statsPanelOpen = true;
     this.historyPanelOpen = false;
     this.mergeChooser = false;
@@ -2075,6 +2096,96 @@ export struct CircDocumentPanel {
     this.printPanelOpen = false;
     this.optionsOpen = false;
     this.redraw();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Hierarchy / subcircuit scope navigation (read-only inspection)   */
+  /* ---------------------------------------------------------------- */
+
+  private openHierarchyPanel(): void {
+    this.hierarchyOpen = true;
+    this.statsPanelOpen = false;
+    this.historyPanelOpen = false;
+    this.mergeChooser = false;
+    this.libraryPanelOpen = false;
+    this.circuitChooser = false;
+    this.catalogOpen = false;
+    this.showRecent = false;
+    this.printPanelOpen = false;
+    this.optionsOpen = false;
+    this.exportOptionsOpen = false;
+    this.hierarchyRoot = null;
+    this.hierarchyScope = null;
+    this.hierarchyRootCircuit = '';
+    this.refreshHierarchyPanel();
+  }
+
+  private toggleHierarchyPanel(): void {
+    if (this.hierarchyOpen) {
+      this.hierarchyOpen = false;
+    } else {
+      this.openHierarchyPanel();
+    }
+  }
+
+  private exitHierarchyScope(toTop: boolean): void {
+    const root: HierarchyNode | null = this.hierarchyRoot;
+    const scope: HierarchyNode | null = this.hierarchyScope;
+    if (root === null) {
+      return;
+    }
+    if (toTop || scope === null || scope.parent === null) {
+      this.hierarchyScope = root;
+    } else {
+      this.hierarchyScope = scope.parent;
+    }
+    this.refreshHierarchyPanel();
+  }
+
+  private selectHierarchyNode(nodeKey: string): void {
+    const node: HierarchyNode | null = findHierarchyNode(this.hierarchyRoot, nodeKey);
+    if (node === null) {
+      return;
+    }
+    this.hierarchyScope = node;
+    this.refreshHierarchyPanel();
+  }
+
+  private refreshHierarchyPanel(): void {
+    if (!this.hierarchyOpen) {
+      return;
+    }
+    const project: CircProject | null = this.project;
+    const circuit: CircCircuit | null = this.circuit;
+    if (project === null || circuit === null) {
+      this.hierarchyRows = [];
+      this.hierarchyBreadcrumb = '当前没有可显示的电路层级';
+      this.hierarchyReadonly = false;
+      this.hierarchyDetailLines = [];
+      return;
+    }
+    if (this.hierarchyRoot === null || this.hierarchyRootCircuit !== circuit.name) {
+      this.hierarchyRoot = buildHierarchyTree(project, circuit.name);
+      this.hierarchyRootCircuit = circuit.name;
+      this.hierarchyScope = this.hierarchyRoot;
+    }
+    const root: HierarchyNode | null = this.hierarchyRoot;
+    if (root === null) {
+      this.hierarchyRows = [];
+      this.hierarchyBreadcrumb = '当前没有可显示的电路层级';
+      this.hierarchyReadonly = false;
+      this.hierarchyDetailLines = [];
+      return;
+    }
+    const previous: HierarchyNode | null = this.hierarchyScope;
+    const found: HierarchyNode | null = previous === null ? null :
+      findHierarchyNode(root, previous.key);
+    const scope: HierarchyNode = found !== null ? found : root;
+    this.hierarchyScope = scope;
+    this.hierarchyBreadcrumb = '路径：' + scope.path;
+    this.hierarchyReadonly = !scope.root;
+    this.hierarchyRows = buildHierarchyRows(project, root, scope, this.mapping, this.simulation);
+    this.hierarchyDetailLines = hierarchyScopeLines(project, scope, this.mapping, this.simulation);
   }
 
   private undoEdit(): void {
@@ -2204,6 +2315,9 @@ export struct CircDocumentPanel {
     this.circuit = circuit;
     this.circuitNames = project.circuitNames();
     this.refreshWireDiagnostics();
+    this.hierarchyRoot = null;
+    this.hierarchyScope = null;
+    this.hierarchyRootCircuit = '';
     let failureText: string = '';
     try {
       const mapping: CircuitMappingResult = mapExpandedProject(project, name);
@@ -2246,6 +2360,9 @@ export struct CircDocumentPanel {
     this.updateSelectionState();
     this.syncHistoryState();
     this.submitDraft();
+    if (this.hierarchyOpen) {
+      this.refreshHierarchyPanel();
+    }
     this.redraw();
   }
 
@@ -2585,6 +2702,7 @@ export struct CircDocumentPanel {
     this.optionsOpen = false;
     this.showRecent = false;
     this.catalogOpen = false;
+    this.hierarchyOpen = false;
     this.circuitChooser = false;
     this.exportOptionsOpen = false;
     this.printPanelOpen = true;
@@ -2600,6 +2718,7 @@ export struct CircDocumentPanel {
     this.optionsOpen = false;
     this.showRecent = false;
     this.catalogOpen = false;
+    this.hierarchyOpen = false;
     this.circuitChooser = false;
     this.printPanelOpen = false;
     this.exportOptionsOpen = true;
@@ -3367,6 +3486,9 @@ export struct CircDocumentPanel {
     } else {
       this.simText = '已稳定 · A=' + a + ' B=' + b;
     }
+    if (this.hierarchyOpen) {
+      this.refreshHierarchyPanel();
+    }
   }
 
   private applySnapshot(snapshot: TimedSnapshot): void {
@@ -3684,6 +3806,9 @@ export struct CircDocumentPanel {
     this.historyUndoLabels = [];
     this.historyRedoLabels = [];
     this.statsLines = [];
+    this.hierarchyRoot = null;
+    this.hierarchyScope = null;
+    this.hierarchyRootCircuit = '';
     let targetName: string = circuitName.length > 0 ? circuitName : project.mainName;
     if (project.circuit(targetName) === null) {
       targetName = project.mainName;
@@ -3721,6 +3846,9 @@ export struct CircDocumentPanel {
         this.resetDraftBaseline();
       }
       this.fitView();
+      if (this.hierarchyOpen) {
+        this.refreshHierarchyPanel();
+      }
     } catch (err) {
       this.timedSimulation = null;
       this.simulation = null;
@@ -3737,6 +3865,9 @@ export struct CircDocumentPanel {
       this.status = '映射失败：' + CircDocumentPanel.describe(err);
       this.simText = '映射失败';
       this.outputText = 'S = -   C = -';
+    }
+    if (this.hierarchyOpen) {
+      this.refreshHierarchyPanel();
     }
   }
 
@@ -4415,7 +4546,117 @@ export struct CircDocumentPanel {
       .alignItems(VerticalAlign.Center)
       .padding({ left: 16, right: 16, bottom: 6 })
 
-      if (this.historyPanelOpen) {
+      if (this.hierarchyOpen) {
+        Column() {
+          Row({ space: 8 }) {
+            Text('层次与状态')
+              .fontSize(14)
+              .fontWeight(600)
+              .fontColor('#e2e8f0')
+              .layoutWeight(1)
+            Text('关闭')
+              .fontSize(12)
+              .fontColor('#94a3b8')
+              .padding(8)
+              .onClick(() => {
+                this.toggleHierarchyPanel();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: 12, right: 12, top: 6, bottom: 2 })
+
+          Text(this.hierarchyBreadcrumb)
+            .fontSize(11)
+            .fontColor('#7dd3fc')
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 2, bottom: 4 })
+
+          Row({ space: 8 }) {
+            Text('返回上级')
+              .fontSize(11)
+              .fontColor('#cbd5e1')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+              .onClick(() => {
+                this.exitHierarchyScope(false);
+              })
+            Text('顶层')
+              .fontSize(11)
+              .fontColor('#cbd5e1')
+              .backgroundColor('#152238')
+              .borderRadius(8)
+              .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+              .onClick(() => {
+                this.exitHierarchyScope(true);
+              })
+            if (this.hierarchyReadonly) {
+              Text('只读检查')
+                .fontSize(10)
+                .fontColor('#fbbf24')
+                .backgroundColor('#2b2415')
+                .borderRadius(8)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: 12, right: 12, top: 2, bottom: 5 })
+
+          Scroll() {
+            Column() {
+              if (this.hierarchyRows.length === 0) {
+                Text('当前没有可显示的电路层级')
+                  .fontSize(12)
+                  .fontColor('#64748b')
+                  .width('100%')
+                  .padding(12)
+              }
+              ForEach(this.hierarchyRows, (row: HierarchyRow, index: number) => {
+                Text(row.text)
+                  .fontSize(11)
+                  .fontColor(row.color)
+                  .width('100%')
+                  .padding({
+                    left: 12 + row.indent * 12,
+                    right: 10,
+                    top: 7,
+                    bottom: 7
+                  })
+                  .border({ width: { bottom: 1 }, color: '#16233a' })
+                  .onClick(() => {
+                    if (row.nodeKey.length > 0) {
+                      this.selectHierarchyNode(row.nodeKey);
+                    }
+                  })
+              }, (row: HierarchyRow, index: number) => row.key + ':' + index)
+
+              Text('—— 当前范围检查（只读） ——')
+                .fontSize(11)
+                .fontColor('#7dd3fc')
+                .width('100%')
+                .padding({ left: 12, right: 12, top: 12, bottom: 4 })
+              ForEach(this.hierarchyDetailLines, (line: string, index: number) => {
+                Text(line)
+                  .fontSize(11)
+                  .fontColor('#9fb3c8')
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 2, bottom: 2 })
+              }, (line: string, index: number) => index + ':' + line)
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ bottom: 12 })
+          }
+          .width('100%')
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.historyPanelOpen) {
         Column() {
           Row({ space: 8 }) {
             Text('撤销/重做历史')
@@ -5476,6 +5717,13 @@ export struct CircDocumentPanel {
             } else {
               this.openLibraryManager();
             }
+          }
+        })
+        CircActionButton({
+          label: '层次',
+          highlighted: this.hierarchyOpen,
+          onTap: (): void => {
+            this.toggleHierarchyPanel();
           }
         })
         CircActionButton({

@@ -268,6 +268,8 @@ public class MainActivity extends Activity implements CircuitView.Listener {
                 VerilogWorkbenchActivity.open(this, ""));
         findViewById(R.id.btn_tcl_console).setOnClickListener(view ->
                 TclConsoleActivity.open(this));
+        findViewById(R.id.btn_external_tools).setOnClickListener(view ->
+                startActivity(new Intent(this, ExternalToolsActivity.class)));
         findViewById(R.id.btn_circ_sample).setOnClickListener(view ->
                 startActivity(new Intent(this, CircDocumentActivity.class)));
         findViewById(R.id.btn_circ_migrate).setOnClickListener(view ->

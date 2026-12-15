@@ -50,6 +50,7 @@ import com.logisim.evolution.mobile.core.CircXmlWriter;
 import com.logisim.evolution.mobile.core.CircuitStatistics;
 import com.logisim.evolution.mobile.core.CircuitTree;
 import com.logisim.evolution.mobile.core.ComponentFavoritesStore;
+import com.logisim.evolution.mobile.core.HierarchyModel;
 import com.logisim.evolution.mobile.core.ProjectLibraryManager;
 import com.logisim.evolution.mobile.core.RecentProjectStore;
 import com.logisim.evolution.mobile.core.SimulationOptions;
@@ -188,6 +189,14 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private CircSimulationMapper.MappingResult mapping;
     private Simulator.Result simulation;
     private TimedSimulation timedSimulation;
+    private View hierarchyPanel;
+    private LinearLayout hierarchyRows;
+    private TextView hierarchyBreadcrumb;
+    private TextView hierarchyReadonly;
+    private boolean hierarchyOpen;
+    private String hierarchyRootCircuit = "";
+    private HierarchyModel.Node hierarchyRoot;
+    private HierarchyModel.Node hierarchyScope;
     private CircEditHistory history;
     private final CircHistoryLog historyLog = new CircHistoryLog();
     private boolean editMode;
@@ -237,7 +246,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return insets;
         });
         if (Build.VERSION.SDK_INT >= 33) {
-            backCallback = this::normalClose;
+            backCallback = this::handleBack;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
@@ -268,6 +277,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         splitWireButton = findViewById(R.id.btn_circ_wire_split);
         simplifyWireButton = findViewById(R.id.btn_circ_wire_simplify);
         diagnoseWireButton = findViewById(R.id.btn_circ_wire_diag);
+        hierarchyPanel = findViewById(R.id.hierarchy_panel);
+        hierarchyRows = findViewById(R.id.hierarchy_rows);
+        hierarchyBreadcrumb = findViewById(R.id.hierarchy_breadcrumb);
+        hierarchyReadonly = findViewById(R.id.hierarchy_readonly);
         historyButton = findViewById(R.id.btn_circ_history);
         statsButton = findViewById(R.id.btn_circ_stats);
         frontButton = findViewById(R.id.btn_circ_front);
@@ -314,6 +327,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_share).setOnClickListener(view -> shareImage());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         findViewById(R.id.btn_circ_tree).setOnClickListener(view -> showCircuitTree());
+        findViewById(R.id.btn_circ_hierarchy).setOnClickListener(view -> toggleHierarchyPanel());
+        findViewById(R.id.btn_hierarchy_close).setOnClickListener(view -> toggleHierarchyPanel());
+        findViewById(R.id.btn_hierarchy_parent).setOnClickListener(view -> exitHierarchyScope(false));
+        findViewById(R.id.btn_hierarchy_top).setOnClickListener(view -> exitHierarchyScope(true));
         findViewById(R.id.btn_circ_libs).setOnClickListener(view -> showLibraryManager());
         startButton.setOnClickListener(view -> toggleRun());
         findViewById(R.id.btn_circ_step).setOnClickListener(view -> stepSimulation(false));
@@ -568,6 +585,20 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     @SuppressLint("GestureBackNavigation")
     @Override
     public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
+        if (hierarchyOpen) {
+            if (hierarchyScope != null && hierarchyRoot != null
+                    && hierarchyScope != hierarchyRoot && hierarchyScope.parent != null) {
+                hierarchyScope = hierarchyScope.parent;
+                refreshHierarchyPanel();
+            } else {
+                toggleHierarchyPanel();
+            }
+            return;
+        }
         normalClose();
     }
 
@@ -1078,10 +1109,143 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         canvas.setSelectedWireIndex(-1);
         canvas.setDiagnosticWireIndices(diagnosticWireIndices);
         canvas.setPendingWireStart(null, null);
+        hierarchyRoot = null;
+        hierarchyScope = null;
+        hierarchyRootCircuit = "";
         recompute();
         updateRunControls();
         updateEditUi();
         updateSaveStatusUi();
+        if (hierarchyOpen) {
+            refreshHierarchyPanel();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Hierarchy / subcircuit scope navigation (read-only inspection)
+
+    private void toggleHierarchyPanel() {
+        hierarchyOpen = !hierarchyOpen;
+        if (hierarchyPanel != null) {
+            hierarchyPanel.setVisibility(hierarchyOpen ? View.VISIBLE : View.GONE);
+        }
+        if (hierarchyOpen) {
+            hierarchyRoot = null;
+            hierarchyScope = null;
+            hierarchyRootCircuit = "";
+            refreshHierarchyPanel();
+        }
+    }
+
+    private void exitHierarchyScope(boolean toTop) {
+        if (hierarchyRoot == null) {
+            return;
+        }
+        if (toTop || hierarchyScope == null || hierarchyScope.parent == null) {
+            hierarchyScope = hierarchyRoot;
+        } else {
+            hierarchyScope = hierarchyScope.parent;
+        }
+        refreshHierarchyPanel();
+    }
+
+    private void resetHierarchyForProject() {
+        hierarchyRoot = null;
+        hierarchyScope = null;
+        hierarchyRootCircuit = "";
+    }
+
+    private void refreshHierarchyPanel() {
+        if (!hierarchyOpen || hierarchyRows == null || hierarchyBreadcrumb == null) {
+            return;
+        }
+        hierarchyRows.removeAllViews();
+        if (project == null || circuit == null) {
+            hierarchyBreadcrumb.setText(R.string.hierarchy_empty);
+            if (hierarchyReadonly != null) {
+                hierarchyReadonly.setVisibility(View.GONE);
+            }
+            addHierarchyRow(getString(R.string.hierarchy_empty),
+                    getResources().getColor(R.color.text_secondary), 4, null);
+            return;
+        }
+        final String rootName = circuit.name();
+        if (hierarchyRoot == null || !rootName.equals(hierarchyRootCircuit)) {
+            hierarchyRoot = HierarchyModel.buildTree(project, rootName);
+            hierarchyRootCircuit = rootName;
+            hierarchyScope = hierarchyRoot;
+        }
+        if (hierarchyRoot == null) {
+            hierarchyBreadcrumb.setText(R.string.hierarchy_empty);
+            if (hierarchyReadonly != null) {
+                hierarchyReadonly.setVisibility(View.GONE);
+            }
+            addHierarchyRow(getString(R.string.hierarchy_empty),
+                    getResources().getColor(R.color.text_secondary), 4, null);
+            return;
+        }
+        if (hierarchyScope == null) {
+            hierarchyScope = hierarchyRoot;
+        }
+        final HierarchyModel.Node resolved =
+                HierarchyModel.findByKey(hierarchyRoot, hierarchyScope.key);
+        hierarchyScope = resolved != null ? resolved : hierarchyRoot;
+        hierarchyBreadcrumb.setText(getString(R.string.hierarchy_breadcrumb,
+                hierarchyScope.path));
+        if (hierarchyReadonly != null) {
+            hierarchyReadonly.setVisibility(hierarchyScope.root ? View.GONE : View.VISIBLE);
+        }
+        final List<HierarchyModel.Node> nodes = HierarchyModel.flatten(hierarchyRoot);
+        final int rowLimit = Math.min(nodes.size(), 140);
+        for (int i = 0; i < rowLimit; i++) {
+            final HierarchyModel.Node node = nodes.get(i);
+            final boolean current = node == hierarchyScope;
+            final String mark = (current ? getString(R.string.hierarchy_mark_current) : "")
+                    + (node.cyclic ? getString(R.string.hierarchy_mark_cycle) : "")
+                    + (node.missing ? getString(R.string.hierarchy_mark_missing) : "");
+            final String summary = HierarchyModel.summary(project, node, mapping, simulation);
+            final String text = node.root
+                    ? getString(R.string.hierarchy_node_row_root, mark, node.label,
+                            node.circuitName, summary)
+                    : getString(R.string.hierarchy_node_row, mark, node.label,
+                            node.circuitName, String.valueOf(node.instanceIndex), summary);
+            final int color = current
+                    ? getResources().getColor(R.color.accent)
+                    : (node.cyclic || node.missing
+                            ? getResources().getColor(R.color.signal_x)
+                            : getResources().getColor(R.color.text_primary));
+            addHierarchyRow(text, color, 4 + node.depth * 14, () -> {
+                hierarchyScope = node;
+                refreshHierarchyPanel();
+            });
+        }
+        if (nodes.size() > rowLimit) {
+            addHierarchyRow(getString(R.string.hierarchy_empty) + " (+"
+                    + (nodes.size() - rowLimit) + ")", getResources().getColor(
+                            R.color.text_secondary), 4, null);
+        }
+        addHierarchyRow(getString(R.string.hierarchy_detail_header),
+                getResources().getColor(R.color.accent), 4, null);
+        final List<String> detailLines = HierarchyModel.scopeLines(project, hierarchyScope,
+                mapping, simulation);
+        for (final String line : detailLines) {
+            addHierarchyRow(line, getResources().getColor(R.color.text_secondary), 6, null);
+        }
+    }
+
+    private void addHierarchyRow(String text, int color, int paddingLeftDp, Runnable onClick) {
+        final TextView row = new TextView(this);
+        row.setText(text);
+        row.setTextColor(color);
+        row.setTextSize(12f);
+        row.setPadding(dp(paddingLeftDp), dp(6), dp(4), dp(6));
+        if (onClick != null) {
+            row.setClickable(true);
+            row.setBackgroundResource(android.R.drawable.list_selector_background);
+            row.setOnClickListener(view -> onClick.run());
+        }
+        hierarchyRows.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -2108,6 +2272,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         diagnosticWireIndices = new int[0];
         wireDiagnosticNote = "";
+        resetHierarchyForProject();
         canvas.setCircuitKeepViewport(circuit);
         canvas.setSelection(selectedIndices);
         canvas.setSelectedWireIndex(selectedWireIndex);
@@ -2116,6 +2281,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         updateRunControls();
         updateEditUi();
         markDraftEdited();
+        if (hierarchyOpen) {
+            refreshHierarchyPanel();
+        }
         if (restore.hasFailures()) {
             Toast.makeText(this, getString(R.string.circ_pin_restore_failed, restore.failed()),
                     Toast.LENGTH_LONG).show();
@@ -2184,6 +2352,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         wireDiagnosticNote = "";
         hasWireDrawStart = false;
         hasWireTapPoint = false;
+        resetHierarchyForProject();
         canvas.setPendingWireStart(null, null);
         canvas.setCircuitKeepViewport(circuit);
         canvas.setSelection(selectedIndices);
@@ -2193,6 +2362,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         updateRunControls();
         updateEditUi();
         markDraftEdited();
+        if (hierarchyOpen) {
+            refreshHierarchyPanel();
+        }
         if (restore.hasFailures()) {
             Toast.makeText(this, getString(R.string.circ_pin_restore_failed, restore.failed()),
                     Toast.LENGTH_LONG).show();
@@ -3938,6 +4110,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 circuit.components().size(), circuit.wires().size(), result.iterations()));
         outputs.setText(text);
         updateSimStatus();
+        if (hierarchyOpen) {
+            refreshHierarchyPanel();
+        }
         canvas.invalidate();
     }
 

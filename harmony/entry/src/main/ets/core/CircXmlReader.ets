@@ -18,11 +18,14 @@
 import { CircProject, isOrthogonalWire, pointKey } from './CircProject';
 import type {
   CircCircuit,
+  CircCircuitPart,
   CircComponent,
+  CircComponentPart,
   CircExtraAttribute,
   CircLibrary,
   CircPoint,
   CircPreservedElement,
+  CircProjectPart,
   CircWire
 } from './CircProject';
 
@@ -41,16 +44,25 @@ export interface XmlAttribute {
   value: string;
 }
 
+/** One child in document order: either an element or a preserved comment/CDATA chunk. */
+export interface XmlOrderedChild {
+  element: XmlElement | null;
+  preserved: CircPreservedElement | null;
+}
+
 /** A parsed XML element; text holds the decoded direct text content. */
 export class XmlElement {
   readonly name: string;
   readonly attributes: Record<string, string>;
   readonly attributeList: XmlAttribute[];
   readonly children: XmlElement[];
+  readonly orderedChildren: XmlOrderedChild[];
   readonly line: number;
   readonly column: number;
   text: string;
   raw: string;
+  prologue: CircPreservedElement[];
+  epilogue: CircPreservedElement[];
 
   constructor(name: string, attributes: Record<string, string>, line: number, column: number,
     attributeList: XmlAttribute[] = []) {
@@ -58,10 +70,13 @@ export class XmlElement {
     this.attributes = attributes;
     this.attributeList = attributeList;
     this.children = [];
+    this.orderedChildren = [];
     this.line = line;
     this.column = column;
     this.text = '';
     this.raw = '';
+    this.prologue = [];
+    this.epilogue = [];
   }
 
   attribute(name: string): string | undefined {
@@ -120,6 +135,8 @@ class XmlParser {
       this.pos = 1;
     }
     let root: XmlElement | null = null;
+    const prologue: CircPreservedElement[] = [];
+    const epilogue: CircPreservedElement[] = [];
     while (this.pos < this.src.length) {
       this.skipWhitespace();
       if (this.pos >= this.src.length) {
@@ -130,7 +147,13 @@ class XmlParser {
         continue;
       }
       if (this.startsWith('<!--')) {
-        this.skipComment();
+        const raw: string = this.skipComment();
+        const preserved: CircPreservedElement = { name: '#comment', raw: raw };
+        if (root === null) {
+          prologue.push(preserved);
+        } else {
+          epilogue.push(preserved);
+        }
         continue;
       }
       if (this.startsWith('<!')) {
@@ -150,6 +173,8 @@ class XmlParser {
     if (root === null) {
       throw this.error('missing root element', this.pos);
     }
+    root.prologue = prologue;
+    root.epilogue = epilogue;
     return root;
   }
 
@@ -239,7 +264,11 @@ class XmlParser {
         this.pos = lt;
       }
       if (this.startsWith('<!--')) {
-        this.skipComment();
+        const raw: string = this.skipComment();
+        element.orderedChildren.push({
+          element: null,
+          preserved: { name: '#comment', raw: raw }
+        });
         continue;
       }
       if (this.startsWith('<?')) {
@@ -247,7 +276,11 @@ class XmlParser {
         continue;
       }
       if (this.startsWith('<![CDATA[')) {
-        this.readCdata(element);
+        const raw: string = this.readCdata(element);
+        element.orderedChildren.push({
+          element: null,
+          preserved: { name: '#cdata', raw: raw }
+        });
         continue;
       }
       if (this.startsWith('<!')) {
@@ -259,6 +292,7 @@ class XmlParser {
       }
       const child: XmlElement = this.parseElement(depth + 1);
       element.children.push(child);
+      element.orderedChildren.push({ element: child, preserved: null });
     }
   }
 
@@ -280,7 +314,7 @@ class XmlParser {
     element.text += this.decodeEntities(raw, 'text inside <' + element.name + '>');
   }
 
-  private readCdata(element: XmlElement): void {
+  private readCdata(element: XmlElement): string {
     const start: number = this.pos;
     const end: number = this.src.indexOf(']]>', start + 9);
     if (end < 0) {
@@ -288,6 +322,7 @@ class XmlParser {
     }
     element.text += this.src.substring(start + 9, end);
     this.pos = end + 3;
+    return this.src.substring(start, this.pos);
   }
 
   private skipProcessingInstruction(): void {
@@ -299,7 +334,7 @@ class XmlParser {
     this.pos = end + 2;
   }
 
-  private skipComment(): void {
+  private skipComment(): string {
     const start: number = this.pos;
     const end: number = this.src.indexOf('-->', start + 4);
     if (end < 0) {
@@ -310,6 +345,7 @@ class XmlParser {
       throw this.error('comment must not contain "--" or end with "-"', start);
     }
     this.pos = end + 3;
+    return this.src.substring(start, this.pos);
   }
 
   private readName(what: string): string {
@@ -513,11 +549,24 @@ export class CircXmlReader {
       project.version = version;
     }
     project.extraAttributes = CircXmlReader.readExtraAttributes(root, ['source', 'version']);
+    project.prologue = root.prologue.slice();
+    project.epilogue = root.epilogue.slice();
 
-    for (let i: number = 0; i < root.children.length; i++) {
-      const child: XmlElement = root.children[i];
+    for (let i: number = 0; i < root.orderedChildren.length; i++) {
+      const entry: XmlOrderedChild = root.orderedChildren[i];
+      const child: XmlElement | null = entry.element;
+      if (child === null) {
+        const preserved: CircPreservedElement | null = entry.preserved;
+        if (preserved !== null) {
+          project.preservedElements.push(preserved);
+          project.parts.push({ kind: 'preserved', index: -1, preserved: preserved });
+        }
+        continue;
+      }
       if (child.name === 'lib') {
-        project.libraries.push(CircXmlReader.readLibrary(child));
+        const library: CircLibrary = CircXmlReader.readLibrary(child);
+        project.libraries.push(library);
+        project.parts.push({ kind: 'library', index: project.libraries.length - 1 });
       } else if (child.name === 'main') {
         const name: string | undefined = child.attribute('name');
         if (name !== undefined && name.length > 0) {
@@ -525,10 +574,15 @@ export class CircXmlReader {
         }
         project.mainExtraAttributes = CircXmlReader.readExtraAttributes(child, ['name']);
         project.mainPreservedElements = CircXmlReader.readPreservedChildren(child, []);
+        project.parts.push({ kind: 'main', index: -1 });
       } else if (child.name === 'circuit') {
-        project.circuits.push(CircXmlReader.readCircuit(child));
+        const circuit: CircCircuit = CircXmlReader.readCircuit(child);
+        project.circuits.push(circuit);
+        project.parts.push({ kind: 'circuit', index: project.circuits.length - 1 });
       } else {
-        project.preservedElements.push(CircXmlReader.preserveElement(child));
+        const preserved: CircPreservedElement = CircXmlReader.preserveElement(child);
+        project.preservedElements.push(preserved);
+        project.parts.push({ kind: 'preserved', index: -1, preserved: preserved });
       }
     }
 
@@ -565,25 +619,45 @@ export class CircXmlReader {
       throw CircXmlReader.fail('<circuit> is missing its name attribute', element);
     }
     const preserved: CircPreservedElement[] = [];
+    const parts: CircCircuitPart[] = [];
     const circuit: CircCircuit = {
       name: name,
       attributes: {},
       components: [],
       wires: [],
       extraAttributes: CircXmlReader.readExtraAttributes(element, ['name']),
-      preservedElements: preserved
+      preservedElements: preserved,
+      parts: parts
     };
     const context: string = 'circuit "' + name + '"';
-    for (let i: number = 0; i < element.children.length; i++) {
-      const child: XmlElement = element.children[i];
+    for (let i: number = 0; i < element.orderedChildren.length; i++) {
+      const entry: XmlOrderedChild = element.orderedChildren[i];
+      const child: XmlElement | null = entry.element;
+      if (child === null) {
+        const saved: CircPreservedElement | null = entry.preserved;
+        if (saved !== null) {
+          preserved.push(saved);
+          parts.push({
+            kind: 'preserved', index: -1, key: '', preserved: saved
+          });
+        }
+        continue;
+      }
       if (child.name === 'comp') {
         circuit.components.push(CircXmlReader.readComponent(child, context));
+        parts.push({ kind: 'component', index: circuit.components.length - 1, key: '' });
       } else if (child.name === 'wire') {
         circuit.wires.push(CircXmlReader.readWire(child, context));
+        parts.push({ kind: 'wire', index: circuit.wires.length - 1, key: '' });
       } else if (child.name === 'a') {
-        CircXmlReader.readAttribute(child, circuit.attributes, context);
+        const attributeName: string = CircXmlReader.readAttribute(child, circuit.attributes, context);
+        parts.push({ kind: 'attribute', index: -1, key: attributeName });
       } else {
-        preserved.push(CircXmlReader.preserveElement(child));
+        const saved: CircPreservedElement = CircXmlReader.preserveElement(child);
+        preserved.push(saved);
+        parts.push({
+          kind: 'preserved', index: -1, key: '', preserved: saved
+        });
       }
     }
     return circuit;
@@ -602,13 +676,30 @@ export class CircXmlReader {
     }
     const attributes: Record<string, string> = {};
     const preserved: CircPreservedElement[] = [];
+    const parts: CircComponentPart[] = [];
     const compContext: string = '<comp ' + name + '> in ' + context;
-    for (let i: number = 0; i < element.children.length; i++) {
-      const child: XmlElement = element.children[i];
+    for (let i: number = 0; i < element.orderedChildren.length; i++) {
+      const entry: XmlOrderedChild = element.orderedChildren[i];
+      const child: XmlElement | null = entry.element;
+      if (child === null) {
+        const saved: CircPreservedElement | null = entry.preserved;
+        if (saved !== null) {
+          preserved.push(saved);
+          parts.push({
+            kind: 'preserved', index: -1, key: '', preserved: saved
+          });
+        }
+        continue;
+      }
       if (child.name === 'a') {
-        CircXmlReader.readAttribute(child, attributes, compContext);
+        const attributeName: string = CircXmlReader.readAttribute(child, attributes, compContext);
+        parts.push({ kind: 'attribute', index: -1, key: attributeName });
       } else {
-        preserved.push(CircXmlReader.preserveElement(child));
+        const saved: CircPreservedElement = CircXmlReader.preserveElement(child);
+        preserved.push(saved);
+        parts.push({
+          kind: 'preserved', index: -1, key: '', preserved: saved
+        });
       }
     }
     const component: CircComponent = {
@@ -617,7 +708,8 @@ export class CircXmlReader {
       loc: CircXmlReader.parsePoint(loc, '<comp ' + name + '> in ' + context, element),
       attributes: attributes,
       extraAttributes: CircXmlReader.readExtraAttributes(element, ['lib', 'name', 'loc']),
-      preservedElements: preserved
+      preservedElements: preserved,
+      parts: parts
     };
     return component;
   }
@@ -657,9 +749,15 @@ export class CircXmlReader {
 
   private static readPreservedChildren(element: XmlElement, knownNames: string[]): CircPreservedElement[] {
     const preserved: CircPreservedElement[] = [];
-    for (let i: number = 0; i < element.children.length; i++) {
-      const child: XmlElement = element.children[i];
-      if (!CircXmlReader.nameInList(child.name, knownNames)) {
+    for (let i: number = 0; i < element.orderedChildren.length; i++) {
+      const entry: XmlOrderedChild = element.orderedChildren[i];
+      const child: XmlElement | null = entry.element;
+      if (child === null) {
+        const saved: CircPreservedElement | null = entry.preserved;
+        if (saved !== null) {
+          preserved.push(saved);
+        }
+      } else if (!CircXmlReader.nameInList(child.name, knownNames)) {
         preserved.push(CircXmlReader.preserveElement(child));
       }
     }
@@ -679,7 +777,7 @@ export class CircXmlReader {
     return false;
   }
 
-  private static readAttribute(element: XmlElement, target: Record<string, string>, context: string): void {
+  private static readAttribute(element: XmlElement, target: Record<string, string>, context: string): string {
     const name: string | undefined = element.attribute('name');
     if (name === undefined || name.length === 0) {
       throw CircXmlReader.fail('<a> in ' + context + ' is missing its name attribute', element);
@@ -689,6 +787,7 @@ export class CircXmlReader {
       throw CircXmlReader.fail('duplicate attribute "' + name + '" in ' + context, element);
     }
     target[name] = value;
+    return name;
   }
 
   private static parsePoint(raw: string, context: string, element: XmlElement): CircPoint {

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="external_tools_entry">外部工具</string>
+    <string name="external_tools_title">外部工具工作台</string>
+    <string name="external_tools_paths_section">工具路径（保存到偏好设置）</string>
+    <string name="external_tools_paths_hint">路径仅保存并校验可用性；移动端不会启动外部可执行程序。</string>
+    <string name="external_tools_vhdl_label">VHDL 仿真器路径（ModelSim/Questa vsim）</string>
+    <string name="external_tools_vhdl_hint">例如 /opt/questa/bin/vsim 或 C:/modelsim/win64/vsim.exe</string>
+    <string name="external_tools_yosys_label">Yosys 路径</string>
+    <string name="external_tools_yosys_hint">例如 /usr/local/bin/yosys 或 C:/oss-cad-suite/bin/yosys.exe</string>
+    <string name="external_tools_fpga_label">FPGA 工具路径（Vivado/Quartus 目录或可执行文件）</string>
+    <string name="external_tools_fpga_hint">例如 /opt/Xilinx/Vivado/bin</string>
+    <string name="external_tools_btn_save_paths">保存路径</string>
+    <string name="external_tools_btn_refresh">刷新状态</string>
+    <string name="external_tools_status_line">%1$s：%2$s</string>
+    <string name="external_tools_status_ready">就绪 · 移动端仅生成脚本</string>
+    <string name="external_tools_status_paths_saved">路径已保存</string>
+    <string name="external_tools_source_label">Verilog 源（用于提取顶层并生成 Yosys 脚本）</string>
+    <string name="external_tools_source_hint">在此输入 Verilog 源</string>
+    <string name="external_tools_top_label">顶层名称（用于 Questa/FPGA 脚本）</string>
+    <string name="external_tools_top_hint">例如 top</string>
+    <string name="external_tools_btn_gen_yosys">生成 Yosys</string>
+    <string name="external_tools_btn_copy_yosys">复制 Yosys</string>
+    <string name="external_tools_btn_save_yosys">保存 Yosys</string>
+    <string name="external_tools_btn_gen_vivado">生成 Vivado</string>
+    <string name="external_tools_btn_copy_vivado">复制 Vivado</string>
+    <string name="external_tools_btn_save_vivado">保存 Vivado</string>
+    <string name="external_tools_btn_gen_questa">生成 Questa</string>
+    <string name="external_tools_btn_copy_questa">复制 Questa</string>
+    <string name="external_tools_btn_save_questa">保存 Questa</string>
+    <string name="external_tools_preview_label">脚本预览</string>
+    <string name="external_tools_preview_empty">点击“生成”查看脚本内容、命令预览与约束占位文件</string>
+    <string name="external_tools_note">沙箱与限制说明：\n1. 移动应用不能直接启动任意外部可执行程序或加载外部 JAR；本界面只校验路径并生成确定性脚本（.ys/.tcl 及约束占位文件）。\n2. 生成的脚本与路径用于导出到桌面端工具链，或未来受控执行服务。\n3. 自定义库仅作为数据通过 JSON 清单与扩展名白名单校验，默认禁止 JAR/可执行/二进制条目。</string>
+    <string name="external_tools_copied">已复制脚本：%1$s</string>
+    <string name="external_tools_copy_failed">复制失败：%1$s</string>
+    <string name="external_tools_saved">已保存：%1$s</string>
+    <string name="external_tools_save_failed">保存失败：%1$s</string>
+    <string name="external_tools_cancelled">已取消保存</string>
+    <string name="external_tools_empty_script">请先生成脚本</string>
+    <string name="external_tools_companion_format">约束/伴随文件：%1$s</string>
+    <string name="external_tools_notes_format">说明：%1$s</string>
+</resources>
