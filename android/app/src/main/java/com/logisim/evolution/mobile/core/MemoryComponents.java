@@ -1012,38 +1012,83 @@ public final class MemoryComponents {
         private final int dataWidth;
         private final long mask;
         private final MemoryStore store;
+        private final Map<Long, Long> unknownMasks = new HashMap<>();
+        private boolean defaultUnknown;
 
-        MemoryBank(int addressWidth, int dataWidth) {
+        MemoryBank(int addressWidth, int dataWidth, boolean startUnknown) {
             this.addressWidth = addressWidth;
             this.dataWidth = dataWidth;
             this.mask = mask(dataWidth);
             this.store = addressWidth <= 20
                     ? new RegisterFileStore(addressWidth, dataWidth)
                     : new SparseStore(addressWidth, dataWidth);
+            this.defaultUnknown = startUnknown;
         }
 
         long readLong(long address) {
             return store.read(address) & mask;
         }
 
+        private long unknownMaskAt(long address) {
+            final Long explicit = unknownMasks.get(address);
+            if (explicit != null) {
+                return explicit & mask;
+            }
+            return defaultUnknown ? mask : 0L;
+        }
+
+        Value readValue(long address) {
+            final long known = readLong(address);
+            final long unknown = unknownMaskAt(address);
+            if (unknown == 0L) {
+                return Value.known(dataWidth, known);
+            }
+            var result = Value.known(dataWidth, known);
+            for (var bit = 0; bit < dataWidth; bit++) {
+                if (((unknown >>> bit) & 1L) != 0) {
+                    result = result.set(bit, Value.Signal.UNKNOWN);
+                }
+            }
+            return result;
+        }
+
         void writeLong(long address, long value) {
             store.write(address, value & mask);
+            if (defaultUnknown) {
+                unknownMasks.put(address, 0L);
+            }
+        }
+
+        void writeMasked(long address, long value, long writtenMask) {
+            final long known = readLong(address);
+            final long updated = ((known & ~writtenMask) | (value & writtenMask))
+                    & mask;
+            store.write(address, updated);
+            if (defaultUnknown) {
+                final long remainingUnknown = unknownMaskAt(address)
+                        & ~writtenMask & mask;
+                unknownMasks.put(address, remainingUnknown);
+            }
         }
 
         @Override
         public void loadHex(String text) {
             store.clear();
+            unknownMasks.clear();
+            defaultUnknown = false;
             HexLoader.load(text, dataWidth, this);
         }
 
         @Override
         public void clear() {
             store.clear();
+            unknownMasks.clear();
+            defaultUnknown = false;
         }
 
         @Override
         public Value read(long address) {
-            return Value.known(dataWidth, readLong(address));
+            return readValue(address);
         }
 
         @Override
@@ -1276,7 +1321,8 @@ public final class MemoryComponents {
         layout.clearName = layout.nrClr > 0 ? "clear" : null;
 
         buildMemoryPorts(layout, trigger, sync);
-        final var memory = new MemoryBank(addressWidth, dataWidth);
+        final var memory = new MemoryBank(addressWidth, dataWidth,
+                memoryStartUnknown(attrs));
         final ComponentNode node = rom
                 ? buildRomNode(id, layout, memory)
                 : dual ? buildDualRamNode(id, layout, memory, trigger, sync, asyncRead,
@@ -1588,7 +1634,7 @@ public final class MemoryComponents {
                     result.put(layout.dataOutNames[i], Value.error(layout.dataWidth));
                 } else {
                     result.put(layout.dataOutNames[i],
-                            Value.known(layout.dataWidth, memory.readLong(addr + i)));
+                            memory.readValue(addr + i));
                 }
             }
             return result;
@@ -1702,7 +1748,7 @@ public final class MemoryComponents {
         for (var i = 0; i < layout.nrDataOut; i++) {
             final Value out;
             if (outputEnabled && goodAddr && !misalignError) {
-                out = Value.known(layout.dataWidth, memory.readLong(addr + i));
+                out = memory.readValue(addr + i);
             } else if (outputEnabled && (errorValue || (goodAddr && misalignError))) {
                 out = Value.error(layout.dataWidth);
             } else {
@@ -1724,25 +1770,31 @@ public final class MemoryComponents {
         final boolean weAsync = (trigger == Trigger.HIGH && we == Value.TRUE)
                 || (trigger == Trigger.LOW && we == Value.FALSE);
         final boolean weTriggered = (async && weAsync) || (edgeValue && we == Value.TRUE);
-        final long oldMemValue = memory.readLong(addr);
-        long newMemValue = oldMemValue;
+        final Value oldMemOut = memory.readValue(addr);
+        long newMemValue = memory.readLong(addr);
         if (goodAddr && weTriggered) {
             final Value dataIn = layout.separated
                     ? fitWidth(in.get(layout.dataInNames[0]), layout.dataWidth)
                     : fitWidth(in.get(layout.dataOutNames[0]), layout.dataWidth);
             final long dataInValue = toLongUpstream(dataIn);
+            long writtenMask = mask(layout.dataWidth);
             if (layout.nrBE == 0) {
                 newMemValue = dataInValue;
-            }
-            for (var i = 0; i < layout.nrBE; i++) {
-                final long byteMask = 0xFFL << (i * 8);
-                if (single(in.get(layout.beNames[i])) == Value.TRUE) {
-                    newMemValue = (newMemValue & ~byteMask) | (dataInValue & byteMask);
+            } else {
+                writtenMask = 0L;
+                for (var i = 0; i < layout.nrBE; i++) {
+                    final long byteMask = 0xFFL << (i * 8);
+                    if (single(in.get(layout.beNames[i])) == Value.TRUE) {
+                        newMemValue = (newMemValue & ~byteMask) | (dataInValue & byteMask);
+                        writtenMask |= byteMask;
+                    }
                 }
+                writtenMask &= mask(layout.dataWidth);
             }
-            memory.writeLong(addr, newMemValue);
+            memory.writeMasked(addr, newMemValue, writtenMask);
             newMemValue &= mask(layout.dataWidth);
         }
+        final Value newMemOut = memory.readValue(addr);
 
         final Value oe = layout.nrOE > 0 ? single(in.get(layout.oeNames[0])) : Value.TRUE;
         final boolean outputNotEnabled = layout.nrOE > 0 && oe == Value.FALSE;
@@ -1775,14 +1827,12 @@ public final class MemoryComponents {
         }
         final boolean readNow = async || asyncRead;
         if (readNow) {
-            final Value out = Value.known(layout.dataWidth, newMemValue);
-            lastOut[0] = out;
-            result.put(layout.dataOutNames[0], out);
+            lastOut[0] = newMemOut;
+            result.put(layout.dataOutNames[0], newMemOut);
             return;
         }
         if (edgeValue) {
-            final Value out = Value.known(layout.dataWidth,
-                    readAfterWrite ? newMemValue : oldMemValue);
+            final Value out = readAfterWrite ? newMemOut : oldMemOut;
             lastOut[0] = out;
             result.put(layout.dataOutNames[0], out);
             return;
@@ -1909,7 +1959,7 @@ public final class MemoryComponents {
                 final int absIndex = p * dataLines + i;
                 final Value out;
                 if (outputEnabled && good[p] && !misalignError) {
-                    out = Value.known(layout.dataWidth, memory.readLong(addr + i));
+                    out = memory.readValue(addr + i);
                 } else if (outputEnabled && (err[p] || (good[p] && misalignError))) {
                     out = Value.error(layout.dataWidth);
                 } else {
@@ -1927,28 +1977,33 @@ public final class MemoryComponents {
             boolean async, boolean asyncRead, boolean readAfterWrite) {
         for (var p = 0; p < 2; p++) {
             final long addr = addrs[p];
-            final long oldMemValue = memory.readLong(addr);
-            long newMemValue = oldMemValue;
+            final Value oldMemOut = memory.readValue(addr);
+            long newMemValue = memory.readLong(addr);
             if (good[p] && writeEnabled[p]) {
                 final Value dataIn = fitWidth(in.get(layout.dataInNames[p]),
                         layout.dataWidth);
                 final long dataInValue = toLongUpstream(dataIn);
+                long writtenMask = mask(layout.dataWidth);
                 if (layout.nrBE == 0) {
                     newMemValue = dataInValue;
                 } else {
                     final int bytesPerWord = layout.nrBE / 2;
+                    writtenMask = 0L;
                     for (var i = 0; i < bytesPerWord; i++) {
                         final long byteMask = 0xFFL << (i * 8);
                         final int bePinIndex = p * bytesPerWord + i;
                         if (single(in.get(layout.beNames[bePinIndex])) == Value.TRUE) {
                             newMemValue = (newMemValue & ~byteMask)
                                     | (dataInValue & byteMask);
+                            writtenMask |= byteMask;
                         }
                     }
+                    writtenMask &= mask(layout.dataWidth);
                 }
-                memory.writeLong(addr, newMemValue);
+                memory.writeMasked(addr, newMemValue, writtenMask);
                 newMemValue &= mask(layout.dataWidth);
             }
+            final Value newMemOut = memory.readValue(addr);
             final int outIndex = p;
             final Value oe = layout.nrOE > 0 ? single(in.get(layout.oeNames[p])) : Value.TRUE;
             final boolean outputNotEnabled = layout.nrOE > 0 && oe == Value.FALSE;
@@ -1971,11 +2026,10 @@ public final class MemoryComponents {
             }
             final boolean readNow = async || asyncRead;
             if (readNow) {
-                lastOut[outIndex] = Value.known(layout.dataWidth, newMemValue);
+                lastOut[outIndex] = newMemOut;
                 result.put(layout.dataOutNames[outIndex], lastOut[outIndex]);
             } else if (edgeArr[p]) {
-                lastOut[outIndex] = Value.known(layout.dataWidth,
-                        readAfterWrite ? newMemValue : oldMemValue);
+                lastOut[outIndex] = readAfterWrite ? newMemOut : oldMemOut;
                 result.put(layout.dataOutNames[outIndex], lastOut[outIndex]);
             } else {
                 result.put(layout.dataOutNames[outIndex], lastOut[outIndex]);
@@ -2427,6 +2481,18 @@ public final class MemoryComponents {
     private static boolean isClassic(AttrMap attrs) {
         final var appearance = attrs.get("appearance");
         return appearance != null && appearance.trim().equalsIgnoreCase("classic");
+    }
+
+    private static boolean memoryStartUnknown(AttrMap attrs) {
+        final var raw = attrs.get("memoryInitialUnknown");
+        if (raw != null) {
+            return attrs.bool("memoryInitialUnknown", false);
+        }
+        final var memRaw = attrs.get("memStartUnknown");
+        if (memRaw != null) {
+            return attrs.bool("memStartUnknown", false);
+        }
+        return attrs.bool("MemStartUnknown", false);
     }
 
     private static boolean startupUnknown(AttrMap attrs) {

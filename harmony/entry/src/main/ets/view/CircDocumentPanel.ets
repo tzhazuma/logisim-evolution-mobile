@@ -25,6 +25,7 @@ import { CircProjectEditor } from '../core/CircProjectEditor';
 import type { CircComponentChanges } from '../core/CircProjectEditor';
 import { CircProjectMerger, exportSubcircuitProject } from '../core/CircProjectMerger';
 import { PlaEditorPanel } from './PlaEditorPanel';
+import { FpgaCommanderPanel } from './FpgaCommanderPanel';
 import { PlaEvaluator, StandardComponents } from '../core/StandardComponents';
 import type { PlaTable } from '../core/PlaTable';
 import type { MergeResult } from '../core/CircProjectMerger';
@@ -46,7 +47,9 @@ import { ClockState } from '../core/WiringStateComponents';
 import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ChronogramPanel } from './ChronogramPanel';
 import { CircPngExporter } from './CircImageExport';
-import { CircPdfExporter, CircPngSharer } from './CircDocumentExport';
+import { CircPdfExporter, CircPngSharer, CircTextExporter } from './CircDocumentExport';
+import { SvgCircuitExporter } from './SvgCircuitExporter';
+import { TikzCircuitExporter } from './TikzCircuitExporter';
 import { SIM_SPEEDS, SimulationController } from './SimulationController';
 import { TruthTablePanel } from './TruthTablePanel';
 import { TestVectorPanel } from './TestVectorPanel';
@@ -211,6 +214,8 @@ export struct CircDocumentPanel {
   private busy: boolean = false;
   private exportingImage: boolean = false;
   private exportingPdf: boolean = false;
+  private exportingSvg: boolean = false;
+  private exportingTikz: boolean = false;
   private sharingPng: boolean = false;
 
   private zoom: number = 1;
@@ -1446,7 +1451,7 @@ export struct CircDocumentPanel {
       this.status = '正在导出图片，请稍候';
       return;
     }
-    if (this.exportingPdf || this.sharingPng) {
+    if (this.exportingPdf || this.exportingSvg || this.exportingTikz || this.sharingPng) {
       this.status = '正在导出或分享，请稍候';
       return;
     }
@@ -1492,7 +1497,7 @@ export struct CircDocumentPanel {
       this.status = '正在导出 PDF，请稍候';
       return;
     }
-    if (this.exportingImage || this.sharingPng) {
+    if (this.exportingImage || this.exportingSvg || this.exportingTikz || this.sharingPng) {
       this.status = '正在导出或分享，请稍候';
       return;
     }
@@ -1520,6 +1525,84 @@ export struct CircDocumentPanel {
   }
 
   /**
+   * Exports the whole circuit as a vector SVG 1.1 document through the system
+   * save picker.
+   */
+  async exportSvg(): Promise<void> {
+    this.stopAuto();
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可导出的 SVG';
+      return;
+    }
+    if (this.exportingSvg || this.exportingImage || this.exportingPdf || this.exportingTikz) {
+      this.status = '正在导出，请稍候';
+      return;
+    }
+    this.exportingSvg = true;
+    this.status = '正在导出 SVG…';
+    try {
+      const text: string = SvgCircuitExporter.export(circuit, this.mapping);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircTextExporter.saveText(context, text, circuit.name,
+        '.svg', 'circuit.svg', ['SVG 矢量图 (.svg)|.svg']);
+      if (uri === null) {
+        this.status = '已取消导出 SVG';
+        return;
+      }
+      this.status = '已导出 SVG ' + CircTextExporter.fileName(circuit.name, '.svg', 'circuit.svg');
+    } catch (err) {
+      this.status = 'SVG 导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingSvg = false;
+    }
+  }
+
+  /**
+   * Exports the whole circuit as a standalone LaTeX/TikZ document through the
+   * system save picker.
+   */
+  async exportTikz(): Promise<void> {
+    this.stopAuto();
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可导出的 TikZ';
+      return;
+    }
+    if (this.exportingTikz || this.exportingImage || this.exportingPdf || this.exportingSvg) {
+      this.status = '正在导出，请稍候';
+      return;
+    }
+    this.exportingTikz = true;
+    this.status = '正在导出 TikZ…';
+    try {
+      const text: string = TikzCircuitExporter.export(circuit, this.mapping);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircTextExporter.saveText(context, text, circuit.name,
+        '.tex', 'circuit.tex', ['LaTeX/TikZ 文档 (.tex)|.tex']);
+      if (uri === null) {
+        this.status = '已取消导出 TikZ';
+        return;
+      }
+      this.status = '已导出 TikZ ' + CircTextExporter.fileName(circuit.name, '.tex', 'circuit.tex');
+    } catch (err) {
+      this.status = 'TikZ 导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingTikz = false;
+    }
+  }
+
+  /**
    * Renders the whole circuit as PNG in the app cache directory and opens the
    * system share panel for that temporary file URI.
    */
@@ -1538,7 +1621,7 @@ export struct CircDocumentPanel {
       this.status = '正在分享图片，请稍候';
       return;
     }
-    if (this.exportingImage || this.exportingPdf) {
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz) {
       this.status = '正在导出或分享，请稍候';
       return;
     }
@@ -2520,6 +2603,17 @@ export struct CircDocumentPanel {
       .width('100%')
       .height('100%')
       .backgroundColor('#0b1220')
+    } else if (this.analysisMode === 'fpga' && this.project !== null) {
+      FpgaCommanderPanel({
+        project: this.project,
+        circuitName: this.currentCircuitName(),
+        onBack: (): void => {
+          this.stopAuto();
+          this.analysisMode = '';
+        }
+      })
+        .width('100%')
+        .height('100%')
     } else if (this.analysisMode === 'pla' && this.project !== null) {
       if (this.plaActive !== null) {
         PlaEditorPanel({
@@ -3010,6 +3104,12 @@ export struct CircDocumentPanel {
           }
         })
         CircActionButton({
+          label: 'FPGA',
+          onTap: (): void => {
+            this.openAnalysis('fpga');
+          }
+        })
+        CircActionButton({
           label: '图片',
           onTap: (): void => {
             this.exportImage();
@@ -3019,6 +3119,18 @@ export struct CircDocumentPanel {
           label: 'PDF',
           onTap: (): void => {
             this.exportPdf();
+          }
+        })
+        CircActionButton({
+          label: 'SVG',
+          onTap: (): void => {
+            this.exportSvg();
+          }
+        })
+        CircActionButton({
+          label: 'TikZ',
+          onTap: (): void => {
+            this.exportTikz();
           }
         })
         CircActionButton({

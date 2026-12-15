@@ -1,0 +1,812 @@
+package com.logisim.evolution.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.AssetManager;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.CircXmlReader;
+import com.logisim.evolution.mobile.core.FpgaBoard;
+import com.logisim.evolution.mobile.core.FpgaBoardCatalog;
+import com.logisim.evolution.mobile.core.FpgaCircuitPorts;
+import com.logisim.evolution.mobile.core.FpgaConstraints;
+import com.logisim.evolution.mobile.core.FpgaDirection;
+import com.logisim.evolution.mobile.core.FpgaDrc;
+import com.logisim.evolution.mobile.core.FpgaPinAssignment;
+import com.logisim.evolution.mobile.core.FpgaPort;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * FPGA Commander UI over the FPGA core: board selection from assets, circuit port extraction,
+ * automatic pin assignment, assignment editing, DRC report and constraints export via SAF.
+ */
+public final class FpgaCommanderActivity extends Activity {
+
+    public static final String EXTRA_PROJECT_XML = "com.logisim.evolution.mobile.extra.FPGA_PROJECT_XML";
+    public static final String EXTRA_CIRCUIT_NAME =
+            "com.logisim.evolution.mobile.extra.FPGA_CIRCUIT_NAME";
+
+    private static final int REQUEST_EXPORT_TEXT = 51;
+    private static final int REQUEST_EXPORT_CSV = 52;
+    private static final String BOARDS_DIR = "boards";
+
+    private static final int COLOR_TEXT = 0xFFE2E8F0;
+    private static final int COLOR_TEXT_DIM = 0xFF94A3B8;
+    private static final int COLOR_ERROR = 0xFFF87171;
+    private static final int COLOR_ACCENT = 0xFF38BDF8;
+
+    /** Opens the FPGA Commander for an existing project XML document. */
+    public static void open(Context context, String projectXml, String circuitName) {
+        if (context == null) {
+            return;
+        }
+        final Intent intent = new Intent(context, FpgaCommanderActivity.class)
+                .putExtra(EXTRA_PROJECT_XML, projectXml == null ? "" : projectXml)
+                .putExtra(EXTRA_CIRCUIT_NAME, circuitName == null ? "" : circuitName);
+        context.startActivity(intent);
+    }
+
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private TextView status;
+    private TextView boardInfo;
+    private TextView drcReport;
+    private LinearLayout assignmentsContainer;
+
+    private FpgaBoardCatalog catalog;
+    private FpgaBoard selectedBoard;
+    private List<FpgaPort> ports = new ArrayList<>();
+    private List<FpgaPinAssignment> assignments = new ArrayList<>();
+
+    private String projectXml = "";
+    private String circuitName = "";
+    private CircProject project;
+    private String pendingExportText;
+    private String pendingExportName;
+
+    private static final class AssetSource implements FpgaBoardCatalog.AssetSource {
+        private final AssetManager assets;
+
+        AssetSource(AssetManager assets) {
+            this.assets = assets;
+        }
+
+        @Override
+        public InputStream open(String path) throws IOException {
+            return assets.open(path);
+        }
+
+        @Override
+        public List<String> list(String directory) throws IOException {
+            final String[] names = assets.list(directory);
+            return names == null ? new ArrayList<>() : Arrays.asList(names);
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_fpga_commander);
+        findViewById(android.R.id.content).setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+
+        status = findViewById(R.id.fpga_status);
+        boardInfo = findViewById(R.id.fpga_board_info);
+        drcReport = findViewById(R.id.fpga_drc_report);
+        assignmentsContainer = findViewById(R.id.fpga_assignments);
+
+        final Intent intent = getIntent();
+        if (intent != null) {
+            final String xml = intent.getStringExtra(EXTRA_PROJECT_XML);
+            final String circuit = intent.getStringExtra(EXTRA_CIRCUIT_NAME);
+            projectXml = xml == null ? "" : xml;
+            circuitName = circuit == null ? "" : circuit;
+        }
+
+        findViewById(R.id.btn_fpga_board).setOnClickListener(view -> showBoardChooser());
+        findViewById(R.id.btn_fpga_extract).setOnClickListener(view -> extractPortsAsync(true));
+        findViewById(R.id.btn_fpga_auto).setOnClickListener(view -> autoAssignPins());
+        findViewById(R.id.btn_fpga_drc).setOnClickListener(view -> runDrc(true));
+        findViewById(R.id.btn_fpga_export_text)
+                .setOnClickListener(view -> requestExport(false));
+        findViewById(R.id.btn_fpga_export_csv)
+                .setOnClickListener(view -> requestExport(true));
+        findViewById(R.id.btn_fpga_clear).setOnClickListener(view -> clearAllAssignments());
+        findViewById(R.id.btn_fpga_back).setOnClickListener(view -> finish());
+
+        setStatus(getString(R.string.fpga_catalog_loading), false);
+        loadInitial();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        io.shutdownNow();
+    }
+
+    private boolean isAlive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    private void setStatus(String message, boolean error) {
+        status.setText(message);
+        status.setTextColor(error ? COLOR_ERROR : COLOR_TEXT);
+    }
+
+    private void showToast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private static String describe(Throwable error) {
+        if (error == null) {
+            return "unknown";
+        }
+        final String message = error.getMessage();
+        return message == null || message.isEmpty()
+                ? error.getClass().getSimpleName() : message;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Loading board catalog and project ports
+
+    private void loadInitial() {
+        io.execute(() -> {
+            FpgaBoardCatalog loadedCatalog = null;
+            String catalogError = null;
+            int loadedCount = 0;
+            try {
+                loadedCatalog = loadCatalog();
+                loadedCount = loadedCatalog.size();
+            } catch (Throwable error) {
+                catalogError = describe(error);
+            }
+
+            CircProject parsedProject = null;
+            List<FpgaPort> extractedPorts = new ArrayList<>();
+            String projectError = null;
+            String extractionError = null;
+            final boolean hasProjectXml = !projectXml.trim().isEmpty();
+            if (hasProjectXml) {
+                try {
+                    parsedProject = CircXmlReader.read(projectXml);
+                    extractedPorts = extractPorts(parsedProject, circuitName);
+                } catch (Throwable error) {
+                    if (parsedProject == null) {
+                        projectError = describe(error);
+                    } else {
+                        extractionError = describe(error);
+                    }
+                }
+            }
+
+            final FpgaBoardCatalog finalCatalog = loadedCatalog;
+            final String finalCatalogError = catalogError;
+            final int finalLoadedCount = loadedCount;
+            final CircProject finalProject = parsedProject;
+            final List<FpgaPort> finalPorts = extractedPorts;
+            final String finalProjectError = projectError;
+            final String finalExtractionError = extractionError;
+
+            runOnUiThread(() -> {
+                if (!isAlive()) {
+                    return;
+                }
+                catalog = finalCatalog;
+                project = finalProject;
+                ports = new ArrayList<>(finalPorts);
+                assignments = new ArrayList<>();
+                if (boardInfo != null) {
+                    boardInfo.setText(R.string.fpga_board_none);
+                    boardInfo.setTextColor(COLOR_TEXT_DIM);
+                }
+                if (finalCatalogError != null) {
+                    setStatus(getString(R.string.fpga_catalog_failed, finalCatalogError), true);
+                } else if (finalCatalog == null || finalLoadedCount == 0) {
+                    setStatus(getString(R.string.fpga_catalog_empty), true);
+                } else if (!hasProjectXml) {
+                    setStatus(getString(R.string.fpga_catalog_loaded, finalLoadedCount)
+                            + " · " + getString(R.string.fpga_project_none), false);
+                } else if (finalProjectError != null) {
+                    setStatus(getString(R.string.fpga_project_failed, finalProjectError), true);
+                } else if (finalExtractionError != null) {
+                    setStatus(getString(R.string.fpga_ports_failed, finalExtractionError), true);
+                } else if (finalPorts.isEmpty()) {
+                    setStatus(getString(R.string.fpga_catalog_loaded, finalLoadedCount)
+                            + " · " + getString(R.string.fpga_ports_none), false);
+                } else {
+                    setStatus(getString(R.string.fpga_catalog_loaded, finalLoadedCount)
+                            + " · " + getString(R.string.fpga_project_loaded, finalPorts.size()),
+                            false);
+                }
+                renderAssignments();
+                drcReport.setText("");
+            });
+        });
+    }
+
+    private FpgaBoardCatalog loadCatalog() throws IOException, FpgaBoard.FpgaParseException {
+        final AssetSource source = new AssetSource(getAssets());
+        try {
+            return FpgaBoardCatalog.loadFromAssets(source, BOARDS_DIR);
+        } catch (FpgaBoard.FpgaParseException primary) {
+            final List<FpgaBoard> parsed = new ArrayList<>();
+            final List<String> names = source.list(BOARDS_DIR);
+            if (names != null) {
+                final List<String> xmlNames = new ArrayList<>();
+                for (final String name : names) {
+                    if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".xml")) {
+                        xmlNames.add(name);
+                    }
+                }
+                xmlNames.sort(String::compareTo);
+                for (final String fileName : xmlNames) {
+                    final String path = BOARDS_DIR + "/" + fileName;
+                    try (InputStream input = source.open(path)) {
+                        final String boardId = fileName.substring(0, fileName.length() - 4);
+                        parsed.add(FpgaBoard.parse(input, path, boardId));
+                    } catch (IOException | FpgaBoard.FpgaParseException skipped) {
+                        // Skip malformed board files; the rest of the catalog stays usable.
+                    }
+                }
+            }
+            if (parsed.isEmpty()) {
+                throw primary;
+            }
+            try {
+                return FpgaBoardCatalog.of(parsed);
+            } catch (IllegalArgumentException duplicate) {
+                throw primary;
+            }
+        }
+    }
+
+    private static List<FpgaPort> extractPorts(CircProject loaded, String circuit)
+            throws RuntimeException {
+        if (loaded == null) {
+            throw new IllegalArgumentException("project must not be null");
+        }
+        if (circuit != null && !circuit.isEmpty() && loaded.circuit(circuit) != null) {
+            return FpgaCircuitPorts.fromProject(loaded, circuit);
+        }
+        return FpgaCircuitPorts.fromProject(loaded);
+    }
+
+    private void extractPortsAsync(boolean clearAssignments) {
+        final String xml = projectXml;
+        if (xml.trim().isEmpty()) {
+            setStatus(getString(R.string.fpga_project_none), true);
+            return;
+        }
+        setStatus(getString(R.string.fpga_catalog_loading), false);
+        io.execute(() -> {
+            CircProject parsed = null;
+            List<FpgaPort> extracted = new ArrayList<>();
+            String error = null;
+            try {
+                parsed = CircXmlReader.read(xml);
+                extracted = extractPorts(parsed, circuitName);
+            } catch (Throwable failure) {
+                error = describe(failure);
+            }
+            final CircProject finalProject = parsed;
+            final List<FpgaPort> finalPorts = extracted;
+            final String finalError = error;
+            runOnUiThread(() -> {
+                if (!isAlive()) {
+                    return;
+                }
+                if (finalError != null) {
+                    setStatus(getString(R.string.fpga_ports_failed, finalError), true);
+                    return;
+                }
+                project = finalProject;
+                ports = new ArrayList<>(finalPorts);
+                if (clearAssignments) {
+                    assignments = new ArrayList<>();
+                } else {
+                    pruneAssignments();
+                }
+                if (ports.isEmpty()) {
+                    setStatus(getString(R.string.fpga_ports_none), false);
+                } else {
+                    setStatus(getString(R.string.fpga_project_loaded, ports.size()), false);
+                }
+                renderAssignments();
+            });
+        });
+    }
+
+    private void pruneAssignments() {
+        final List<FpgaPinAssignment> kept = new ArrayList<>();
+        for (final FpgaPinAssignment assignment : assignments) {
+            if (portByName(assignment.portName()) != null) {
+                kept.add(assignment);
+            }
+        }
+        assignments = kept;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Board selection and assignment actions
+
+    private void showBoardChooser() {
+        if (catalog == null || catalog.boards().isEmpty()) {
+            setStatus(getString(R.string.fpga_catalog_empty), true);
+            return;
+        }
+        final List<FpgaBoard> boards = catalog.boards();
+        final String[] labels = new String[boards.size()];
+        for (int i = 0; i < boards.size(); i++) {
+            final FpgaBoard board = boards.get(i);
+            labels[i] = getString(R.string.fpga_board_item_format, board.id(), board.name(),
+                    board.uniquePinCount());
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.fpga_board_select_title)
+                .setItems(labels, (dialog, which) -> {
+                    if (which >= 0 && which < boards.size()) {
+                        selectBoard(boards.get(which));
+                    }
+                })
+                .setNegativeButton(R.string.fpga_edit_cancel, null)
+                .show();
+    }
+
+    private void selectBoard(FpgaBoard board) {
+        selectedBoard = board;
+        assignments = new ArrayList<>();
+        boardInfo.setText(boardSummary(board));
+        boardInfo.setTextColor(COLOR_TEXT);
+        if (ports.isEmpty()) {
+            setStatus(getString(R.string.fpga_board_selected, board.id()), false);
+            renderAssignments();
+            return;
+        }
+        final int assignedPorts = autoAssignPins();
+        if (assignedPorts >= 0) {
+            setStatus(getString(R.string.fpga_board_selected, board.id())
+                    + " · " + getString(R.string.fpga_auto_done, ports.size(), countPins()),
+                    false);
+        }
+    }
+
+    private String boardSummary(FpgaBoard board) {
+        final String standards = board.ioStandards().isEmpty()
+                ? "—" : String.join(", ", board.ioStandards());
+        String text = getString(R.string.fpga_board_info,
+                board.name(), board.id(),
+                board.vendor(), board.family(), board.part(),
+                board.packageName(), board.speedGrade(),
+                board.clock().pin(),
+                String.format(Locale.ROOT, "%.2f", board.clock().frequencyMHz()),
+                board.clock().ioStandard(), board.clock().pullBehavior(),
+                board.componentCount(), board.totalPins(), board.uniquePinCount(),
+                standards);
+        if (!board.warnings().isEmpty()) {
+            text += "\n" + getString(R.string.fpga_board_warnings,
+                    String.join("; ", board.warnings()));
+        }
+        return text;
+    }
+
+    private int countPins() {
+        int total = 0;
+        for (final FpgaPinAssignment assignment : assignments) {
+            total += assignment.size();
+        }
+        return total;
+    }
+
+    /** Returns the number of assigned port entries, or -1 on failure. */
+    private int autoAssignPins() {
+        if (selectedBoard == null) {
+            setStatus(getString(R.string.fpga_need_board), true);
+            return -1;
+        }
+        if (ports.isEmpty()) {
+            setStatus(getString(R.string.fpga_no_ports), true);
+            return -1;
+        }
+        try {
+            final FpgaConstraints constraints = FpgaConstraints.autoAssign(selectedBoard, ports);
+            assignments = new ArrayList<>(constraints.assignments());
+            renderAssignments();
+            runDrcInternal(false);
+            return assignments.size();
+        } catch (RuntimeException error) {
+            setStatus(getString(R.string.fpga_auto_failed, describe(error)), true);
+            return -1;
+        }
+    }
+
+    private void clearAllAssignments() {
+        assignments = new ArrayList<>();
+        renderAssignments();
+        drcReport.setText("");
+        setStatus(getString(R.string.fpga_cleared_all), false);
+    }
+
+    private void clearPort(FpgaPort port) {
+        if (port == null) {
+            return;
+        }
+        final List<FpgaPinAssignment> kept = new ArrayList<>();
+        for (final FpgaPinAssignment assignment : assignments) {
+            if (!assignment.portName().equals(port.name())) {
+                kept.add(assignment);
+            }
+        }
+        assignments = kept;
+        renderAssignments();
+        runDrcInternal(false);
+        setStatus(getString(R.string.fpga_cleared_one, port.name()), false);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Assignments rendering and editing
+
+    private FpgaPort portByName(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (final FpgaPort port : ports) {
+            if (port.name().equals(name)) {
+                return port;
+            }
+        }
+        return null;
+    }
+
+    private FpgaPinAssignment assignmentFor(String portName) {
+        for (final FpgaPinAssignment assignment : assignments) {
+            if (assignment.portName().equals(portName)) {
+                return assignment;
+            }
+        }
+        return null;
+    }
+
+    private static String directionText(FpgaDirection direction) {
+        if (direction == null) {
+            return "unknown";
+        }
+        return switch (direction) {
+            case INPUT -> "input";
+            case OUTPUT -> "output";
+            case BIDIRECTIONAL -> "bidir";
+            default -> "unknown";
+        };
+    }
+
+    private String ioStandardText(FpgaPinAssignment assignment) {
+        if (selectedBoard == null || assignment == null || assignment.pins().isEmpty()) {
+            return "—";
+        }
+        final List<String> standards = new ArrayList<>();
+        for (final String pinName : assignment.pins()) {
+            final FpgaBoard.Pin pin = selectedBoard.pin(pinName);
+            if (pin == null) {
+                continue;
+            }
+            final String standard = pin.ioStandard() == null || pin.ioStandard().isEmpty()
+                    ? "Default" : pin.ioStandard();
+            if (!standards.contains(standard)) {
+                standards.add(standard);
+            }
+        }
+        return standards.isEmpty() ? "—" : String.join(", ", standards);
+    }
+
+    private String componentText(FpgaPinAssignment assignment) {
+        if (selectedBoard == null || assignment == null || assignment.pins().isEmpty()) {
+            return "—";
+        }
+        final List<String> components = new ArrayList<>();
+        for (final String pinName : assignment.pins()) {
+            final FpgaBoard.Pin pin = selectedBoard.pin(pinName);
+            if (pin == null) {
+                continue;
+            }
+            final String label = pin.label() == null || pin.label().isEmpty()
+                    ? "" : " · " + pin.label();
+            final String text = pin.componentType() + label;
+            if (!components.contains(text)) {
+                components.add(text);
+            }
+        }
+        return components.isEmpty() ? "—" : String.join(", ", components);
+    }
+
+    private void renderAssignments() {
+        if (assignmentsContainer == null) {
+            return;
+        }
+        assignmentsContainer.removeAllViews();
+        if (ports.isEmpty()) {
+            final TextView empty = new TextView(this);
+            empty.setText(R.string.fpga_ports_none);
+            empty.setTextColor(COLOR_TEXT_DIM);
+            empty.setTextSize(13f);
+            empty.setPadding(dp(4), dp(8), dp(4), dp(8));
+            assignmentsContainer.addView(empty);
+            return;
+        }
+        for (final FpgaPort port : ports) {
+            final FpgaPinAssignment assignment = assignmentFor(port.name());
+            assignmentsContainer.addView(buildAssignmentRow(port, assignment));
+        }
+    }
+
+    private LinearLayout buildAssignmentRow(FpgaPort port, FpgaPinAssignment assignment) {
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_panel);
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        final LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.bottomMargin = dp(8);
+        row.setLayoutParams(rowParams);
+
+        final TextView title = new TextView(this);
+        title.setText(port.name() + " · " + directionText(port.direction())
+                + " · " + port.width() + " bit");
+        title.setTextColor(COLOR_ACCENT);
+        title.setTextSize(13f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(title);
+
+        final String pins = assignment == null || assignment.pins().isEmpty()
+                ? getString(R.string.fpga_unassigned) : String.join(", ", assignment.pins());
+        final TextView pinsView = new TextView(this);
+        pinsView.setText(getString(R.string.fpga_row_pins, pins));
+        pinsView.setTextColor(COLOR_TEXT);
+        pinsView.setTextSize(12f);
+        row.addView(pinsView);
+
+        final TextView ioView = new TextView(this);
+        ioView.setText(getString(R.string.fpga_row_io, ioStandardText(assignment)));
+        ioView.setTextColor(COLOR_TEXT_DIM);
+        ioView.setTextSize(12f);
+        row.addView(ioView);
+
+        final TextView componentView = new TextView(this);
+        componentView.setText(getString(R.string.fpga_row_components, componentText(assignment)));
+        componentView.setTextColor(COLOR_TEXT_DIM);
+        componentView.setTextSize(12f);
+        row.addView(componentView);
+
+        final LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, dp(6), 0, 0);
+
+        final Button editButton = makeRowButton(R.string.fpga_edit_button);
+        editButton.setOnClickListener(view -> showEditDialog(port));
+        actions.addView(editButton);
+
+        final Button clearButton = makeRowButton(R.string.fpga_clear_button);
+        clearButton.setOnClickListener(view -> clearPort(port));
+        actions.addView(clearButton);
+
+        row.addView(actions);
+        return row;
+    }
+
+    private Button makeRowButton(int labelRes) {
+        final Button button = new Button(this);
+        button.setText(labelRes);
+        button.setTextColor(COLOR_TEXT);
+        button.setTextSize(12f);
+        button.setAllCaps(false);
+        button.setMinimumWidth(0);
+        button.setMinWidth(0);
+        button.setMinimumHeight(0);
+        button.setMinHeight(0);
+        button.setPadding(dp(12), dp(4), dp(12), dp(4));
+        button.setBackgroundResource(R.drawable.bg_button);
+        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        params.rightMargin = dp(8);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private void showEditDialog(FpgaPort port) {
+        final FpgaPinAssignment current = assignmentFor(port.name());
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextColor(COLOR_TEXT);
+        input.setHintTextColor(COLOR_TEXT_DIM);
+        input.setHint(R.string.fpga_edit_hint);
+        input.setText(current == null ? "" : String.join(", ", current.pins()));
+
+        final LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(8), dp(20), 0);
+        container.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.fpga_edit_title, port.name()))
+                .setMessage(getString(R.string.fpga_edit_message, port.name(),
+                        directionText(port.direction()), port.width()))
+                .setView(container)
+                .setPositiveButton(R.string.fpga_edit_save,
+                        (dialog, which) -> applyEditedPins(port, input.getText().toString()))
+                .setNeutralButton(R.string.fpga_clear_button,
+                        (dialog, which) -> clearPort(port))
+                .setNegativeButton(R.string.fpga_edit_cancel, null)
+                .show();
+    }
+
+    private void applyEditedPins(FpgaPort port, String text) {
+        final List<String> pins = new ArrayList<>();
+        for (final String token : (text == null ? "" : text).split(",", -1)) {
+            final String pin = token.trim();
+            if (!pin.isEmpty()) {
+                pins.add(pin);
+            }
+        }
+        final FpgaPinAssignment updated;
+        try {
+            updated = pins.isEmpty() ? null : new FpgaPinAssignment(port.name(), pins);
+        } catch (RuntimeException error) {
+            setStatus(getString(R.string.fpga_edit_invalid, describe(error)), true);
+            return;
+        }
+        final List<FpgaPinAssignment> next = new ArrayList<>();
+        for (final FpgaPinAssignment assignment : assignments) {
+            if (!assignment.portName().equals(port.name())) {
+                next.add(assignment);
+            }
+        }
+        if (updated != null) {
+            next.add(updated);
+        }
+        assignments = next;
+        renderAssignments();
+        runDrcInternal(false);
+        setStatus(getString(R.string.fpga_assign_updated, port.name()), false);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // DRC and export
+
+    private void runDrc(boolean updateStatus) {
+        if (selectedBoard == null) {
+            setStatus(getString(R.string.fpga_need_board), true);
+            return;
+        }
+        if (ports.isEmpty()) {
+            drcReport.setText("");
+            setStatus(getString(R.string.fpga_drc_no_ports), true);
+            return;
+        }
+        runDrcInternal(updateStatus);
+    }
+
+    private void runDrcInternal(boolean updateStatus) {
+        if (selectedBoard == null) {
+            return;
+        }
+        try {
+            final FpgaConstraints constraints = FpgaConstraints.fromAssignments(
+                    selectedBoard, ports, assignments);
+            final FpgaDrc.Report report = constraints.drc();
+            drcReport.setText(report.toText());
+            if (updateStatus) {
+                if (report.violations().isEmpty()) {
+                    setStatus(getString(R.string.fpga_drc_clean), false);
+                } else {
+                    setStatus(getString(R.string.fpga_drc_summary,
+                            report.errors().size(), report.warnings().size()),
+                            report.hasErrors());
+                }
+            }
+        } catch (RuntimeException error) {
+            if (updateStatus) {
+                setStatus(getString(R.string.fpga_drc_failed, describe(error)), true);
+            }
+        }
+    }
+
+    private void requestExport(boolean csv) {
+        if (selectedBoard == null) {
+            setStatus(getString(R.string.fpga_need_board_export), true);
+            showToast(getString(R.string.fpga_need_board_export));
+            return;
+        }
+        if (ports.isEmpty()) {
+            setStatus(getString(R.string.fpga_no_ports_export), true);
+            showToast(getString(R.string.fpga_no_ports_export));
+            return;
+        }
+        final String content;
+        try {
+            final FpgaConstraints constraints = FpgaConstraints.fromAssignments(
+                    selectedBoard, ports, assignments);
+            content = csv ? constraints.exportCsv() : constraints.exportText();
+        } catch (RuntimeException error) {
+            setStatus(getString(R.string.fpga_export_failed, describe(error)), true);
+            return;
+        }
+        pendingExportText = content;
+        pendingExportName = selectedBoard.id() + (csv ? "_constraints.csv" : "_constraints.txt");
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(csv ? "text/csv" : "text/plain")
+                .putExtra(Intent.EXTRA_TITLE, pendingExportName);
+        startActivityForResult(intent, csv ? REQUEST_EXPORT_CSV : REQUEST_EXPORT_TEXT);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_EXPORT_TEXT && requestCode != REQUEST_EXPORT_CSV) {
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            pendingExportText = null;
+            pendingExportName = null;
+            return;
+        }
+        final Uri uri = data.getData();
+        final String content = pendingExportText;
+        final String name = pendingExportName;
+        pendingExportText = null;
+        pendingExportName = null;
+        if (content == null) {
+            return;
+        }
+        io.execute(() -> {
+            try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+                if (output == null) {
+                    throw new IOException("cannot open output stream");
+                }
+                output.write(content.getBytes(StandardCharsets.UTF_8));
+                output.flush();
+                runOnUiThread(() -> {
+                    if (!isAlive()) {
+                        return;
+                    }
+                    final String message = getString(R.string.fpga_export_done, name);
+                    setStatus(message, false);
+                    showToast(message);
+                });
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> {
+                    if (!isAlive()) {
+                        return;
+                    }
+                    setStatus(getString(R.string.fpga_export_failed, describe(error)), true);
+                    showToast(getString(R.string.fpga_export_failed, describe(error)));
+                });
+            }
+        });
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}

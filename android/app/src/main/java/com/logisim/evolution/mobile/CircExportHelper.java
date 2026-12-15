@@ -8,13 +8,22 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.pdf.PdfDocument;
 
+import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.helpers.SvgCircuitExporter;
+import com.logisim.evolution.mobile.core.helpers.TikzCircuitExporter;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
-/** Builds single-page PDFs and cache files for circuit image sharing. */
+/** Builds single-page PDFs, SVG/TikZ text and cache files for circuit exports. */
 final class CircExportHelper {
+
+    static final String MIME_SVG = "image/svg+xml";
+    static final String MIME_TEX = "application/x-tex";
 
     static final int PDF_PAGE_LONG_SIDE = 842;
     static final int PDF_PAGE_SHORT_SIDE = 595;
@@ -55,6 +64,30 @@ final class CircExportHelper {
         } finally {
             document.close();
         }
+    }
+
+    /** Writes the circuit as an SVG 1.1 document to a SAF output stream. */
+    static void writeSvg(CircProject.Circuit circuit, Map<Integer, String> values,
+            OutputStream output) throws IOException {
+        writeText(SvgCircuitExporter.export(circuit, values), output);
+    }
+
+    /** Writes the circuit as a standalone LaTeX/TikZ document to a SAF output stream. */
+    static void writeTikz(CircProject.Circuit circuit, Map<Integer, String> values,
+            OutputStream output) throws IOException {
+        writeText(TikzCircuitExporter.export(circuit, values), output);
+    }
+
+    /** Writes UTF-8 text to an output stream and flushes it. */
+    static void writeText(String text, OutputStream output) throws IOException {
+        if (text == null) {
+            throw new IllegalArgumentException("text is null");
+        }
+        if (output == null) {
+            throw new IOException("Cannot open output stream");
+        }
+        output.write(text.getBytes(StandardCharsets.UTF_8));
+        output.flush();
     }
 
     /** Fits content into the page preserving aspect ratio and centering it. */

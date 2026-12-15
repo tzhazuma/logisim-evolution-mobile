@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas_bg"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/fpga_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="12dp"
+        android:paddingTop="10dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="10dp"
+        android:text="@string/fpga_catalog_loading"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_panel"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <Button
+                android:id="@+id/btn_fpga_board"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_choose_board" />
+
+            <Button
+                android:id="@+id/btn_fpga_extract"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_extract_ports" />
+
+            <Button
+                android:id="@+id/btn_fpga_auto"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_auto_assign" />
+
+            <Button
+                android:id="@+id/btn_fpga_drc"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_run_drc" />
+
+            <Button
+                android:id="@+id/btn_fpga_export_text"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_export_text" />
+
+            <Button
+                android:id="@+id/btn_fpga_export_csv"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_export_csv" />
+
+            <Button
+                android:id="@+id/btn_fpga_clear"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_clear_assignments" />
+
+            <Button
+                android:id="@+id/btn_fpga_back"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/fpga_back" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView
+        android:id="@+id/fpga_board_info"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="12dp"
+        android:paddingTop="8dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp"
+        android:text="@string/fpga_board_none"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="4dp"
+        android:text="@string/fpga_sec_assignments"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/canvas_bg">
+
+        <LinearLayout
+            android:id="@+id/fpga_assignments"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="8dp" />
+    </ScrollView>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="4dp"
+        android:text="@string/fpga_sec_drc"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_panel">
+
+        <TextView
+            android:id="@+id/fpga_drc_report"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:padding="10dp"
+            android:textColor="@color/text_primary"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
+</LinearLayout>

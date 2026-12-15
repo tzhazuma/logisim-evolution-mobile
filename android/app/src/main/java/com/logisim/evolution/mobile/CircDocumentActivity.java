@@ -71,6 +71,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private static final int REQUEST_MERGE = 44;
     private static final int REQUEST_EXPORT_SUBCIRCUIT = 45;
     private static final int REQUEST_EXPORT_PDF = 46;
+    private static final int REQUEST_EXPORT_SVG = 47;
+    private static final int REQUEST_EXPORT_TIKZ = 48;
     private static final int GRID = 10;
     private static final long AUTO_SAVE_DEBOUNCE_MS = 1200L;
     private static final int RECENT_OK = 0;
@@ -236,6 +238,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
         findViewById(R.id.btn_circ_image).setOnClickListener(view -> exportImageDocument());
         findViewById(R.id.btn_circ_pdf).setOnClickListener(view -> exportPdfDocument());
+        findViewById(R.id.btn_circ_svg).setOnClickListener(view -> exportSvgDocument());
+        findViewById(R.id.btn_circ_tikz).setOnClickListener(view -> exportTikzDocument());
         findViewById(R.id.btn_circ_share).setOnClickListener(view -> shareImage());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         startButton.setOnClickListener(view -> toggleRun());
@@ -251,6 +255,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         });
         findViewById(R.id.btn_circ_hex).setOnClickListener(view -> openHexEditor());
         findViewById(R.id.btn_circ_pla).setOnClickListener(view -> openPlaEditor());
+        findViewById(R.id.btn_circ_fpga).setOnClickListener(view -> openFpgaCommander());
         findViewById(R.id.btn_circ_truth).setOnClickListener(view -> {
             if (project != null && circuit != null) {
                 TruthTableActivity.open(this, project, circuit.name());
@@ -1534,6 +1539,101 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         startActivityForResult(intent, REQUEST_EXPORT_PDF);
     }
 
+    private void exportSvgDocument() {
+        if (!requireExportableCircuit()) {
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(CircExportHelper.MIME_SVG)
+                .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".svg");
+        startActivityForResult(intent, REQUEST_EXPORT_SVG);
+    }
+
+    private void exportTikzDocument() {
+        if (!requireExportableCircuit()) {
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(CircExportHelper.MIME_TEX)
+                .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".tex");
+        startActivityForResult(intent, REQUEST_EXPORT_TIKZ);
+    }
+
+    private Map<Integer, String> exportComponentValues() {
+        final Map<Integer, String> values = new LinkedHashMap<>();
+        if (mapping == null || circuit == null) {
+            return values;
+        }
+        for (int i = 0; i < circuit.components().size(); i++) {
+            final String id = "c" + i;
+            final CircSimulationMapper.ComponentInfo info = mapping.info(id);
+            if (info == null) {
+                continue;
+            }
+            if (info.kind() == CircSimulationMapper.Kind.INPUT_PIN) {
+                final var value = mapping.pinValue(id);
+                if (value != null) {
+                    values.put(i, value.toHexString());
+                }
+            } else if (info.kind() == CircSimulationMapper.Kind.OUTPUT_PIN
+                    && simulation != null) {
+                final var value = mapping.read(simulation, id);
+                if (value != null) {
+                    values.put(i, value.toHexString());
+                }
+            }
+        }
+        return values;
+    }
+
+    private void writeSvg(Uri uri) {
+        final CircProject.Circuit exportCircuit = circuit;
+        if (exportCircuit == null) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Map<Integer, String> values = exportComponentValues();
+        final android.content.ContentResolver resolver = getContentResolver();
+        io.execute(() -> {
+            try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                CircExportHelper.writeSvg(exportCircuit, values, out);
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this, R.string.circ_svg_exported,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                showExportError(R.string.circ_svg_error, error, true);
+            }
+        });
+    }
+
+    private void writeTikz(Uri uri) {
+        final CircProject.Circuit exportCircuit = circuit;
+        if (exportCircuit == null) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Map<Integer, String> values = exportComponentValues();
+        final android.content.ContentResolver resolver = getContentResolver();
+        io.execute(() -> {
+            try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                CircExportHelper.writeTikz(exportCircuit, values, out);
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this, R.string.circ_tikz_exported,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                showExportError(R.string.circ_tikz_error, error, true);
+            }
+        });
+    }
+
     private void writePdf(Uri uri) {
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport(
                 CircExportHelper.PDF_MAX_BITMAP_SIDE,
@@ -1709,6 +1809,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             writeImage(uri);
         } else if (requestCode == REQUEST_EXPORT_PDF) {
             writePdf(uri);
+        } else if (requestCode == REQUEST_EXPORT_SVG) {
+            writeSvg(uri);
+        } else if (requestCode == REQUEST_EXPORT_TIKZ) {
+            writeTikz(uri);
         } else if (requestCode == REQUEST_EXPORT) {
             final CircProject exportSnapshot = project;
             final String exportUri = uri.toString();
@@ -1776,6 +1880,18 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
             applyCircuit(loaded, main, mapped, true);
         });
+    }
+
+    private void openFpgaCommander() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            FpgaCommanderActivity.open(this, CircXmlWriter.write(project), circuit.name());
+        } catch (RuntimeException error) {
+            showError(error);
+        }
     }
 
     private void openPlaEditor() {

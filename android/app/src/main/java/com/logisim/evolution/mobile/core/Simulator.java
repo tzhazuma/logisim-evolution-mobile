@@ -35,11 +35,18 @@ public final class Simulator {
      *
      * @param values final value of every net, keyed by net id
      * @param oscillatingNetIds nets still scheduled when the run stopped; empty when the circuit
-     *     settled within {@link #MAX_BATCHES} batches
+     *     settled within the configured simulation limit
      * @param iterations number of batches processed
+     * @param limitExceeded true when the run stopped because the propagation limit or event
+     *     queue capacity was reached with events still pending
      */
     public record Result(Map<Integer, Value> values, List<Integer> oscillatingNetIds,
-            int iterations) {
+            int iterations, boolean limitExceeded) {
+
+        public Result(Map<Integer, Value> values, List<Integer> oscillatingNetIds,
+                int iterations) {
+            this(values, oscillatingNetIds, iterations, false);
+        }
 
         public Result {
             if (iterations < 0) {
@@ -79,6 +86,7 @@ public final class Simulator {
     }
 
     private final List<Net> nets;
+    private final SimulationOptions.Config options;
     private final Map<Integer, Net> netsById;
     private final Map<String, ComponentNode> componentsById;
     private final Map<String, Integer> sinkNetByEndpoint;
@@ -91,6 +99,18 @@ public final class Simulator {
      *     component or port, or an input port is connected to more than one net
      */
     public Simulator(List<Net> nets, List<ComponentNode> components) {
+        this(nets, components, SimulationOptions.defaults());
+    }
+
+    /**
+     * Creates a simulator using explicit project/circuit simulation options.
+     *
+     * @throws IllegalArgumentException if an id is duplicated, an endpoint names an unknown
+     *     component or port, an input port is connected to more than one net, or the options are
+     *     invalid
+     */
+    public Simulator(List<Net> nets, List<ComponentNode> components,
+            SimulationOptions.Config options) {
         Objects.requireNonNull(nets, "nets must not be null");
         Objects.requireNonNull(components, "components must not be null");
 
@@ -154,6 +174,14 @@ public final class Simulator {
             frozenDriverNets.put(entry.getKey(), List.copyOf(entry.getValue()));
         }
 
+        final var checkedOptions = Objects.requireNonNull(options,
+                "options must not be null");
+        final var optionsError = SimulationOptions.validate(checkedOptions);
+        if (optionsError != null) {
+            throw new IllegalArgumentException(
+                    "invalid simulation options: " + optionsError);
+        }
+        this.options = checkedOptions;
         this.nets = List.copyOf(netList);
         this.netsById = Collections.unmodifiableMap(byNetId);
         this.componentsById = Collections.unmodifiableMap(byComponentId);
@@ -161,9 +189,16 @@ public final class Simulator {
         this.driverNetsByEndpoint = Collections.unmodifiableMap(frozenDriverNets);
     }
 
+    /** Effective simulation options used by this simulator. */
+    public SimulationOptions.Config options() {
+        return options;
+    }
+
     /**
-     * Runs the circuit until the event queue drains or {@link #MAX_BATCHES} batches have been
-     * processed, whichever comes first.
+     * Runs the circuit until the event queue drains or the configured simulation limit
+     * ({@link SimulationOptions.Config#simulationLimit()}) batches have been processed,
+     * whichever comes first. Undefined input bits are transformed according to the configured
+     * {@link SimulationOptions.UndefinedInputPolicy} before each component evaluation.
      */
     public Result simulate() {
         final var driverValues = new LinkedHashMap<String, Value>();
@@ -195,8 +230,9 @@ public final class Simulator {
             }
         }
 
+        final int limit = options.simulationLimit();
         var iterations = 0;
-        while (!saturated && !queue.isEmpty() && iterations < MAX_BATCHES) {
+        while (!saturated && !queue.isEmpty() && iterations < limit) {
             final var batch = queue.drainBatch();
             iterations++;
 
@@ -236,7 +272,9 @@ public final class Simulator {
                     final var netId = sinkNetByEndpoint.get(endpointKey(componentId, portId));
                     final var value = netId == null ? null : netValues.get(netId);
                     inputs.put(component.inputs().get(portId),
-                            value == null ? Value.UNKNOWN : value);
+                            SimulationOptions.applyUndefinedPolicy(
+                                    value == null ? Value.UNKNOWN : value,
+                                    options.undefinedPolicy()));
                 }
 
                 final var outputs = Objects.requireNonNull(
@@ -292,7 +330,10 @@ public final class Simulator {
             }
         }
 
-        return new Result(netValues, new ArrayList<>(pendingNets), iterations);
+        final boolean limitExceeded = saturated
+                || (iterations >= limit && !queue.isEmpty());
+        return new Result(netValues, new ArrayList<>(pendingNets), iterations,
+                limitExceeded);
     }
 
     private static String endpointKey(Net.Endpoint endpoint) {

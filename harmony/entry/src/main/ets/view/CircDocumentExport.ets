@@ -145,6 +145,71 @@ export class CircPdfExporter {
   }
 }
 
+export class CircTextExporter {
+  /** Builds a safe "<circuit name><suffix>" file name from a circuit name. */
+  static fileName(name: string, suffix: string, defaultName: string): string {
+    let cleaned: string = name.trim();
+    let safe: string = '';
+    for (let i: number = 0; i < cleaned.length; i++) {
+      const ch: string = cleaned.charAt(i);
+      if (ch === '/' || ch === '\\' || ch === ':' || ch === '*' || ch === '?' ||
+        ch === '"' || ch === '<' || ch === '>' || ch === '|') {
+        safe += '_';
+      } else {
+        safe += ch;
+      }
+    }
+    safe = safe.replace(/\.+$/, '').trim();
+    if (safe.length === 0) {
+      return defaultName;
+    }
+    return safe.toLowerCase().endsWith(suffix.toLowerCase()) ? safe : safe + suffix;
+  }
+
+  /**
+   * Asks the user where to save a text file (SVG/TikZ/...) and writes the
+   * UTF-8 text there. Resolves to the written URI, or null when cancelled.
+   */
+  static async saveText(context: common.Context, text: string, suggestedName: string,
+    suffix: string, defaultName: string, suffixChoices: string[]): Promise<string | null> {
+    const displayName: string = CircTextExporter.fileName(suggestedName, suffix, defaultName);
+    const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+    options.newFileNames = [displayName];
+    options.fileSuffixChoices = suffixChoices;
+    let uri: string | null = null;
+    try {
+      const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
+      if (uris.length === 0) {
+        return null;
+      }
+      uri = uris[0];
+    } catch (err) {
+      const error: BusinessError = err as BusinessError;
+      if (error.code === PICKER_CANCELLED_CODE) {
+        return null;
+      }
+      const message: string = error.message !== undefined && error.message.length > 0 ?
+        error.message : 'error code ' + String(error.code);
+      throw new Error('选择保存位置失败：' + message);
+    }
+    let file: fileIo.File | null = null;
+    try {
+      const mode: number = fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC;
+      file = await fileIo.open(uri, mode);
+      await fileIo.write(file.fd, text);
+    } finally {
+      if (file !== null) {
+        try {
+          await fileIo.close(file);
+        } catch (err) {
+          // Content has been written; close failure cannot be acted on here.
+        }
+      }
+    }
+    return uri;
+  }
+}
+
 export class CircPngSharer {
   /**
    * Encodes the offscreen canvas as PNG in the app cache directory and opens

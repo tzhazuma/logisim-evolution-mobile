@@ -264,6 +264,18 @@ function startupUnknown(attributes: Record<string, string>): boolean {
   return false;
 }
 
+function memoryStartUnknown(attributes: Record<string, string>): boolean {
+  const raw: string | undefined = getAttr(attributes, 'memoryInitialUnknown');
+  if (raw !== undefined) {
+    return parseBoolText(raw, 'memoryInitialUnknown');
+  }
+  const memRaw: string | undefined = getAttr(attributes, 'memStartUnknown');
+  if (memRaw !== undefined) {
+    return parseBoolText(memRaw, 'memStartUnknown');
+  }
+  return false;
+}
+
 function zeroBits(width: number): number[] {
   const bits: number[] = new Array<number>(width);
   for (let i: number = 0; i < width; i++) {
@@ -1266,12 +1278,17 @@ class MemoryStore {
   readonly depth: number;
   private readonly cells: Map<number, Value> = new Map<number, Value>();
   private readonly zero: Value;
+  private readonly unknownValue: Value;
+  private unknownDefault: boolean;
 
-  constructor(addrWidth: number, dataWidth: number) {
+  constructor(addrWidth: number, dataWidth: number,
+    initialUnknown: boolean = false) {
     this.addrWidth = addrWidth;
     this.dataWidth = dataWidth;
     this.depth = 2 ** addrWidth;
     this.zero = zeroValue(dataWidth);
+    this.unknownValue = Value.unknown(dataWidth);
+    this.unknownDefault = initialUnknown;
   }
 
   get(addr: number): Value {
@@ -1279,7 +1296,10 @@ class MemoryStore {
       return this.zero;
     }
     const stored: Value | undefined = this.cells.get(addr);
-    return stored === undefined ? this.zero : stored;
+    if (stored !== undefined) {
+      return stored;
+    }
+    return this.unknownDefault ? this.unknownValue : this.zero;
   }
 
   setBits(addr: number, bits: number[]): void {
@@ -1298,6 +1318,7 @@ class MemoryStore {
 
   clear(): void {
     this.cells.clear();
+    this.unknownDefault = false;
   }
 
   read(address: number): Value {
@@ -1318,6 +1339,7 @@ class MemoryStore {
   loadHex(text: string): void {
     const loaded: Map<number, Value> = parseHexCells(text, this.dataWidth, this.depth);
     this.replaceAll(loaded);
+    this.unknownDefault = false;
   }
 }
 
@@ -2084,11 +2106,12 @@ class RamEvaluator implements Evaluator, MemoryAccess {
   private outputs: Value[];
 
   constructor(layout: MemoryLayout, indices: RamPortIndices,
-    allowMisaligned: boolean) {
+    allowMisaligned: boolean, memoryStartUnknown: boolean = false) {
     this.layout = layout;
     this.indices = indices;
     this.allowMisaligned = allowMisaligned;
-    this.store = new MemoryStore(layout.addrWidth, layout.dataWidth);
+    this.store = new MemoryStore(layout.addrWidth, layout.dataWidth,
+      memoryStartUnknown);
     this.outputs = new Array<Value>(layout.nrDataOut);
     for (let i: number = 0; i < layout.nrDataOut; i++) {
       this.outputs[i] = Value.unknown(layout.dataWidth);
@@ -2230,7 +2253,8 @@ function createRam(id: string, attributes: Record<string, string>): MemoryDefini
   const allowMisaligned: boolean = readBoolAttr(attributes, 'misaligned', false);
   const ports: PortCollector = new PortCollector();
   const indices: RamPortIndices = addRamPorts(ports, layout);
-  const evaluator: RamEvaluator = new RamEvaluator(layout, indices, allowMisaligned);
+  const evaluator: RamEvaluator = new RamEvaluator(layout, indices, allowMisaligned,
+    memoryStartUnknown(attributes));
   const contents: string | undefined = getAttr(attributes, 'contents');
   if (contents !== undefined && contents.length > 0) {
     evaluator.loadHex(contents);
@@ -2249,11 +2273,12 @@ class RomEvaluator implements Evaluator, MemoryAccess {
   private readonly allowMisaligned: boolean;
 
   constructor(layout: MemoryLayout, indices: RamPortIndices,
-    allowMisaligned: boolean) {
+    allowMisaligned: boolean, memoryStartUnknown: boolean = false) {
     this.layout = layout;
     this.indices = indices;
     this.allowMisaligned = allowMisaligned;
-    this.store = new MemoryStore(layout.addrWidth, layout.dataWidth);
+    this.store = new MemoryStore(layout.addrWidth, layout.dataWidth,
+      memoryStartUnknown);
   }
 
   getAddrWidth(): number {
@@ -2306,7 +2331,8 @@ function createRom(id: string, attributes: Record<string, string>): MemoryDefini
   const allowMisaligned: boolean = readBoolAttr(attributes, 'misaligned', false);
   const ports: PortCollector = new PortCollector();
   const indices: RamPortIndices = addRomPorts(ports, layout);
-  const evaluator: RomEvaluator = new RomEvaluator(layout, indices, allowMisaligned);
+  const evaluator: RomEvaluator = new RomEvaluator(layout, indices, allowMisaligned,
+    memoryStartUnknown(attributes));
   const contents: string | undefined = getAttr(attributes, 'contents');
   if (contents !== undefined && contents.length > 0) {
     evaluator.loadHex(contents);
@@ -2327,11 +2353,12 @@ class DualRamEvaluator implements Evaluator, MemoryAccess {
   private outputs: Value[];
 
   constructor(layout: MemoryLayout, indices: RamPortIndices,
-    allowMisaligned: boolean) {
+    allowMisaligned: boolean, memoryStartUnknown: boolean = false) {
     this.layout = layout;
     this.indices = indices;
     this.allowMisaligned = allowMisaligned;
-    this.store = new MemoryStore(layout.addrWidth, layout.dataWidth);
+    this.store = new MemoryStore(layout.addrWidth, layout.dataWidth,
+      memoryStartUnknown);
     this.outputs = new Array<Value>(layout.nrDataOut);
     for (let i: number = 0; i < layout.nrDataOut; i++) {
       this.outputs[i] = Value.unknown(layout.dataWidth);
@@ -2485,7 +2512,7 @@ function createDualRam(id: string, attributes: Record<string, string>): MemoryDe
   const ports: PortCollector = new PortCollector();
   const indices: RamPortIndices = addDualPorts(ports, layout);
   const evaluator: DualRamEvaluator = new DualRamEvaluator(layout, indices,
-    allowMisaligned);
+    allowMisaligned, memoryStartUnknown(attributes));
   const contents: string | undefined = getAttr(attributes, 'contents');
   if (contents !== undefined && contents.length > 0) {
     evaluator.loadHex(contents);

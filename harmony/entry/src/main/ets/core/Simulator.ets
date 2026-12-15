@@ -22,6 +22,13 @@ import { ComponentNode } from './ComponentNode';
 import { CircuitEvent } from './CircuitEvent';
 import { Endpoint, Net } from './Net';
 import { EventQueue } from './EventQueue';
+import {
+  SimulationOptionsConfig,
+  UndefinedInputPolicy,
+  applyUndefinedPolicy,
+  defaultSimulationOptions,
+  validateSimulationOptions
+} from './SimulationOptions';
 import { Value } from './Value';
 
 /** Upper bound on the number of batches one run may execute. */
@@ -32,9 +39,10 @@ export class SimulationResult {
   readonly values: Map<number, Value>;
   readonly oscillatingNetIds: number[];
   readonly iterations: number;
+  readonly limitExceeded: boolean;
 
   constructor(values: Map<number, Value>, oscillatingNetIds: number[],
-    iterations: number) {
+    iterations: number, limitExceeded: boolean = false) {
     if (values === null || values === undefined) {
       throw new Error('SimulationResult values are missing');
     }
@@ -48,6 +56,7 @@ export class SimulationResult {
     this.values = copy;
     this.oscillatingNetIds = oscillatingNetIds.slice();
     this.iterations = iterations;
+    this.limitExceeded = limitExceeded;
   }
 }
 
@@ -58,6 +67,7 @@ export class Simulator {
   private readonly nodesById: Map<string, ComponentNode> = new Map<string, ComponentNode>();
   private readonly inputNet: Map<string, number> = new Map<string, number>();
   private readonly outputNet: Map<string, number> = new Map<string, number>();
+  private readonly options: SimulationOptionsConfig;
 
   private queue: EventQueue = new EventQueue();
   private queued: Set<number> = new Set<number>();
@@ -66,19 +76,37 @@ export class Simulator {
   private oscillating: Set<number> = new Set<number>();
   private seed: boolean = true;
 
-  constructor(nets: Net[], components: ComponentNode[]) {
+  constructor(nets: Net[], components: ComponentNode[],
+    options: SimulationOptionsConfig = defaultSimulationOptions()) {
     if (!Array.isArray(nets)) {
       throw new Error('Simulator nets must be an array');
     }
     if (!Array.isArray(components)) {
       throw new Error('Simulator components must be an array');
     }
+    if (options === null || options === undefined) {
+      throw new Error('Simulator options are missing');
+    }
+    const optionsError: string = validateSimulationOptions(options);
+    if (optionsError.length > 0) {
+      throw new Error('Invalid simulation options: ' + optionsError);
+    }
+    this.options = options;
     this.nets = nets.slice();
     this.components = components.slice();
     this.index();
   }
 
-  /** Simulates until quiescence or MAX_BATCHES and returns a snapshot. */
+  /** Effective simulation options used by this simulator. */
+  getOptions(): SimulationOptionsConfig {
+    return this.options;
+  }
+
+  /**
+   * Simulates until quiescence or the configured simulation limit and returns
+   * a snapshot. Unknown input bits are transformed per undefinedPolicy before
+   * each component evaluation.
+   */
   run(): SimulationResult {
     this.queue = new EventQueue();
     this.queued = new Set<number>();
@@ -107,9 +135,10 @@ export class Simulator {
       this.evaluateComponent(sourceIds[i]);
     }
 
+    const limit: number = this.options.simulationLimit;
     let iterations: number = 0;
     while (!this.queue.isEmpty()) {
-      if (iterations >= MAX_BATCHES) {
+      if (iterations >= limit) {
         this.queued.forEach((netId: number): void => {
           this.oscillating.add(netId);
         });
@@ -119,9 +148,10 @@ export class Simulator {
       iterations += 1;
       this.processBatch(batch);
     }
+    const limitExceeded: boolean = !this.queue.isEmpty();
 
     return new SimulationResult(this.values, this.sortedNumbers(this.oscillating),
-      iterations);
+      iterations, limitExceeded);
   }
 
   /* ---------------------------------------------------------------- */
@@ -263,7 +293,9 @@ export class Simulator {
       const netId: number | undefined = this.inputNet.get(componentId + ':' + i);
       const value: Value | undefined = netId === undefined ? undefined :
         this.values.get(netId);
-      inputs[i] = value === undefined ? Value.unknown(width) : value;
+      const raw: Value = value === undefined ? Value.unknown(width) : value;
+      const policy: UndefinedInputPolicy = this.options.undefinedPolicy;
+      inputs[i] = applyUndefinedPolicy(raw, policy);
     }
 
     const outputs: Value[] = node.evaluate(inputs);

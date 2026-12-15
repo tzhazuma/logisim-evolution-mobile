@@ -29,6 +29,10 @@
             android:name=".CircDocumentActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false" />
+        <activity
+            android:name=".FpgaCommanderActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false" />
         <provider
             android:name=".CircFileProvider"
             android:authorities="${applicationId}.fileprovider"

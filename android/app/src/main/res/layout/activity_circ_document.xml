@@ -222,6 +222,18 @@
                 android:text="@string/circ_pdf" />
 
             <Button
+                android:id="@+id/btn_circ_svg"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_svg" />
+
+            <Button
+                android:id="@+id/btn_circ_tikz"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_tikz" />
+
+            <Button
                 android:id="@+id/btn_circ_share"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
@@ -262,6 +274,12 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_pla" />
+
+            <Button
+                android:id="@+id/btn_circ_fpga"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_fpga" />
 
             <Button
                 android:id="@+id/btn_circ_back"

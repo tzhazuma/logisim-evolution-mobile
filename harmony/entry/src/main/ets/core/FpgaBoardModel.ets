@@ -345,9 +345,11 @@ export class FpgaBoard {
    * attributed to the component direction (a mixed LocalBus counts as bidir).
    */
   pinDirectionTotals(): Record<string, number> {
-    const totals: Record<string, number> = {
-      input: 0, output: 0, bidir: 0, unknown: 0
-    };
+    const totals: Record<string, number> = {};
+    totals['input'] = 0;
+    totals['output'] = 0;
+    totals['bidir'] = 0;
+    totals['unknown'] = 0;
     for (let i: number = 0; i < this.components.length; i++) {
       const component: FpgaIoComponent = this.components[i];
       const direction: string = component.direction;
@@ -358,9 +360,11 @@ export class FpgaBoard {
 
   /** Totals of individual pin sides (InputPinSet/OutputPinSet/BiDirPinSet). */
   pinSideDirectionTotals(): Record<string, number> {
-    const totals: Record<string, number> = {
-      input: 0, output: 0, bidir: 0, unknown: 0
-    };
+    const totals: Record<string, number> = {};
+    totals['input'] = 0;
+    totals['output'] = 0;
+    totals['bidir'] = 0;
+    totals['unknown'] = 0;
     for (let i: number = 0; i < this.pins.length; i++) {
       const direction: string = this.pins[i].direction;
       totals[direction] = (totals[direction] ?? 0) + 1;
