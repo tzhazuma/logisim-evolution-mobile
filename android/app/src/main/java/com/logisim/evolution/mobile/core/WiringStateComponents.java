@@ -562,9 +562,7 @@ public final class WiringStateComponents {
             }
             nowMillis = millis;
             final boolean wasActive = active;
-            if (active && millis - startMillis >= durationMillis) {
-                active = false;
-            }
+            active = millis - startMillis < durationMillis;
             return wasActive != active;
         }
 

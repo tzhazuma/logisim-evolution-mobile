@@ -614,6 +614,7 @@ public final class CircProjectEditor {
             case "soc", "systemonachip", "system-on-a-chip" -> "Soc";
             case "hdl-ip", "hdlip", "hdl" -> "HDL-IP";
             case "tcl" -> "TCL";
+            case "base" -> "Base";
             default -> null;
         };
     }

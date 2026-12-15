@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import com.logisim.evolution.mobile.core.CircAnnotations;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircuitAppearance;
 import com.logisim.evolution.mobile.core.Value;
@@ -62,6 +63,13 @@ public final class CircDocumentView extends View {
 
         /** An endpoint of a wire was dragged to a snapped coordinate. */
         default void onWireEndpointMoved(int index, boolean moveFrom, int newX, int newY) {
+        }
+
+        /** Simulation-mode tap on a canvas component; index is the top-level circuit index. */
+        default void onPokeTargetTapped(int index, CircProject.Component component) {
+            if (component != null && "Pin".equals(component.name())) {
+                onInputPinTapped(component);
+            }
         }
     }
 
@@ -132,6 +140,15 @@ public final class CircDocumentView extends View {
     private final int[] singleDragIndex = new int[1];
     private CircProject.Circuit cachedRenderCircuit;
     private RenderCache cachedRenderCache;
+    private static final Map<String, Bitmap> ANNOTATION_IMAGE_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
+                    return size() > 16;
+                }
+            });
+    private static final java.util.Set<String> ANNOTATION_IMAGE_FAILED =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     public CircDocumentView(Context context) {
         this(context, null);
@@ -244,6 +261,11 @@ public final class CircDocumentView extends View {
 
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    /** Current viewport centre in circuit world coordinates (for placing annotations). */
+    public float[] viewportCenterWorld() {
+        return new float[] {toWorldX(getWidth() / 2f), toWorldY(getHeight() / 2f)};
     }
 
     public void setEditMode(boolean editMode) {
@@ -743,6 +765,11 @@ public final class CircDocumentView extends View {
                     || bounds.bottom < cullTop || bounds.top > cullBottom)) {
                 continue;
             }
+            if (CircAnnotations.isAnnotation(component)) {
+                drawAnnotation(canvas, component, x, y, bounds, contains(state.selection, i),
+                        paint, text, state.lightTheme);
+                continue;
+            }
             final String labelOverride = i < cache.pinLabelOverrides.length
                     ? cache.pinLabelOverrides[i] : null;
             drawComponent(canvas, component, i, x, y, bounds, values.get(i),
@@ -796,6 +823,12 @@ public final class CircDocumentView extends View {
 
     private static void componentBounds(RenderCache cache, CircProject.Component component,
             int index, int pointX, int pointY, RectF out) {
+        final int[] annotationBounds = CircAnnotations.componentBounds(component, pointX, pointY);
+        if (annotationBounds != null) {
+            out.set(annotationBounds[0], annotationBounds[1], annotationBounds[2],
+                    annotationBounds[3]);
+            return;
+        }
         final boolean pin = cache != null && index >= 0 && index < cache.pin.length
                 ? cache.pin[index] : "Pin".equals(component.name());
         final float halfWidth = pin ? 30f : 40f;
@@ -816,10 +849,177 @@ public final class CircDocumentView extends View {
                 centerX + halfWidth, centerY + halfHeight);
     }
 
+    private static Bitmap annotationBitmap(String source) {
+        if (source == null || source.trim().isEmpty()) {
+            return null;
+        }
+        final String key = source.trim();
+        final Bitmap cached = ANNOTATION_IMAGE_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        if (ANNOTATION_IMAGE_FAILED.contains(key)) {
+            return null;
+        }
+        Bitmap decoded = null;
+        try {
+            final byte[] data = CircAnnotations.decodeBase64DataUrl(key);
+            if (data != null) {
+                decoded = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+            } else if (!key.startsWith("data:")) {
+                final java.io.File file = new java.io.File(key);
+                if (file.isFile() && file.canRead() && file.length() <= 8 * 1024 * 1024) {
+                    decoded = android.graphics.BitmapFactory.decodeFile(key);
+                }
+            }
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+            decoded = null;
+        }
+        if (decoded == null) {
+            if (ANNOTATION_IMAGE_FAILED.size() > 128) {
+                ANNOTATION_IMAGE_FAILED.clear();
+            }
+            ANNOTATION_IMAGE_FAILED.add(key);
+            return null;
+        }
+        ANNOTATION_IMAGE_CACHE.put(key, decoded);
+        return decoded;
+    }
+
+    private static void drawAnnotation(Canvas canvas, CircProject.Component component,
+            int locX, int locY, RectF bounds, boolean selected, Paint paint, Paint text,
+            boolean lightTheme) {
+        if (CircAnnotations.isText(component)) {
+            final String raw = component.attribute("text");
+            final String value = raw == null ? "" : raw;
+            final CircAnnotations.FontSpec font =
+                    CircAnnotations.parseFont(component.attribute("font"));
+            final int color = CircAnnotations.parseColor(component.attribute("color"), 0xff000000);
+            final int effectiveColor = (!lightTheme && ((color & 0xff000000) == 0xff000000)
+                    && ((color & 0xffffff) < 0x404040)) ? 0xffe2e8f0 : color;
+            final int saveColor = text.getColor();
+            final float saveSize = text.getTextSize();
+            final Paint.Align saveAlign = Paint.Align.CENTER;
+            final android.graphics.Typeface saveTypeface = text.getTypeface();
+            final int style;
+            if (font.bold() && font.italic()) {
+                style = android.graphics.Typeface.BOLD_ITALIC;
+            } else if (font.bold()) {
+                style = android.graphics.Typeface.BOLD;
+            } else if (font.italic()) {
+                style = android.graphics.Typeface.ITALIC;
+            } else {
+                style = android.graphics.Typeface.NORMAL;
+            }
+            text.setTypeface(android.graphics.Typeface.create(font.family(), style));
+            text.setTextSize(font.size());
+            text.setColor(effectiveColor);
+            final Paint.FontMetrics metrics = text.getFontMetrics();
+            final float lineHeight = font.size() * 1.25f;
+            final String[] lines = value.split("\n", -1);
+            final String halign = CircAnnotations.normalizeHAlign(component.attribute("halign"));
+            if ("left".equals(halign)) {
+                text.setTextAlign(Paint.Align.LEFT);
+            } else if ("right".equals(halign)) {
+                text.setTextAlign(Paint.Align.RIGHT);
+            } else {
+                text.setTextAlign(Paint.Align.CENTER);
+            }
+            final float anchorX = "left".equals(halign) ? bounds.left
+                    : ("right".equals(halign) ? bounds.right : bounds.centerX());
+            float baseline = bounds.top - metrics.ascent;
+            for (final String line : lines) {
+                canvas.drawText(line, anchorX, baseline, text);
+                baseline += lineHeight;
+            }
+            text.setColor(saveColor);
+            text.setTextSize(saveSize);
+            text.setTextAlign(saveAlign);
+            text.setTypeface(saveTypeface);
+            if (selected) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2f);
+                paint.setColor(0xff38bdf8);
+                canvas.drawRect(bounds, paint);
+            }
+            return;
+        }
+        if (!CircAnnotations.isImage(component)) {
+            return;
+        }
+        final String source = component.attribute("image");
+        final Bitmap bitmap = annotationBitmap(source);
+        if (bitmap != null && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+            final String scale = CircAnnotations.normalizeScale(component.attribute("scale"));
+            paint.setStyle(Paint.Style.FILL);
+            paint.setFilterBitmap(true);
+            final android.graphics.RectF dst = new android.graphics.RectF(bounds);
+            if ("stretch".equals(scale)) {
+                canvas.drawBitmap(bitmap, null, dst, paint);
+            } else if ("cover".equals(scale)) {
+                final float scaleFactor = Math.max(bounds.width() / bitmap.getWidth(),
+                        bounds.height() / bitmap.getHeight());
+                final float drawW = bitmap.getWidth() * scaleFactor;
+                final float drawH = bitmap.getHeight() * scaleFactor;
+                final android.graphics.RectF cover = new android.graphics.RectF(
+                        bounds.centerX() - drawW / 2f, bounds.centerY() - drawH / 2f,
+                        bounds.centerX() + drawW / 2f, bounds.centerY() + drawH / 2f);
+                final int save = canvas.save();
+                canvas.clipRect(bounds);
+                canvas.drawBitmap(bitmap, null, cover, paint);
+                canvas.restoreToCount(save);
+            } else {
+                final float scaleFactor = Math.min(bounds.width() / bitmap.getWidth(),
+                        bounds.height() / bitmap.getHeight());
+                final float drawW = bitmap.getWidth() * scaleFactor;
+                final float drawH = bitmap.getHeight() * scaleFactor;
+                final android.graphics.RectF fit = new android.graphics.RectF(
+                        bounds.centerX() - drawW / 2f, bounds.centerY() - drawH / 2f,
+                        bounds.centerX() + drawW / 2f, bounds.centerY() + drawH / 2f);
+                canvas.drawBitmap(bitmap, null, fit, paint);
+            }
+            paint.setFilterBitmap(false);
+        } else {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(lightTheme ? 0xffe2e8f0 : 0xff1e293b);
+            canvas.drawRect(bounds, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.5f);
+            paint.setColor(0xff94a3b8);
+            canvas.drawRect(bounds, paint);
+            canvas.drawLine(bounds.left, bounds.top, bounds.right, bounds.bottom, paint);
+            canvas.drawLine(bounds.left, bounds.bottom, bounds.right, bounds.top, paint);
+            final float saveSize = text.getTextSize();
+            final Paint.Align saveAlign = Paint.Align.CENTER;
+            final int saveColor = text.getColor();
+            text.setTextAlign(Paint.Align.CENTER);
+            final float labelSize = Math.min(12f, Math.max(8f, Math.min(bounds.width() / 6f,
+                    bounds.height() / 3f)));
+            text.setTextSize(labelSize);
+            text.setColor(0xff94a3b8);
+            canvas.drawText("Image", bounds.centerX(), bounds.centerY() - 2f, text);
+            text.setTextSize(Math.max(7f, labelSize - 3f));
+            canvas.drawText(CircAnnotations.imageSourceName(source), bounds.centerX(),
+                    bounds.centerY() + labelSize + 2f, text);
+            text.setColor(saveColor);
+            text.setTextSize(saveSize);
+            text.setTextAlign(saveAlign);
+        }
+        if (selected) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.5f);
+            paint.setColor(0xff38bdf8);
+            canvas.drawRect(bounds, paint);
+        }
+    }
+
     private static void drawComponent(Canvas canvas, CircProject.Component component,
             int index, int pointX, int pointY, RectF bounds, Value value, boolean selected,
             Paint paint, Paint text, String labelOverride, boolean evolution,
             boolean showPinValues, boolean lightTheme, RenderCache cache) {
+        if (CircAnnotations.isAnnotation(component)) {
+            return;
+        }
         final boolean pin = cache.pin[index];
         final boolean outputPin = cache.outputPin[index];
         int fill;
@@ -1011,10 +1211,16 @@ public final class CircDocumentView extends View {
                                 }
                             }
                         }
-                    } else {
+                    } else if (circuit != null) {
                         CircProject.Component pin = findInputPin(worldX, worldY);
                         if (pin != null) {
-                            listener.onInputPinTapped(pin);
+                            listener.onPokeTargetTapped(circuit.components().indexOf(pin), pin);
+                        } else {
+                            final int hit = findComponentAt(worldX, worldY);
+                            if (hit >= 0) {
+                                listener.onPokeTargetTapped(hit,
+                                        circuit.components().get(hit));
+                            }
                         }
                     }
                 } else if (moved && !multiTouch && listener != null) {

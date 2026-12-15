@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="annotation_add_text">文字</string>
+    <string name="annotation_add_image">图片</string>
+    <string name="annotation_hist_add_text">添加文字注释</string>
+    <string name="annotation_hist_add_image">添加图片注释</string>
+    <string name="annotation_dialog_text_title">文字注释</string>
+    <string name="annotation_dialog_image_title">图片注释</string>
+    <string name="annotation_field_text">文本</string>
+    <string name="annotation_field_font">字体（族 样式 字号）</string>
+    <string name="annotation_field_color">颜色（#rrggbb）</string>
+    <string name="annotation_field_halign">水平对齐（left/center/right）</string>
+    <string name="annotation_field_valign">垂直对齐（top/base/center/bottom）</string>
+    <string name="annotation_field_image_source">图片来源（文件路径或 data:image/...;base64,...）</string>
+    <string name="annotation_field_image_width">宽度（像素）</string>
+    <string name="annotation_field_image_height">高度（像素）</string>
+    <string name="annotation_field_image_scale">缩放（fit/stretch/cover）</string>
+    <string name="annotation_invalid_color">颜色格式无效，请使用 #rrggbb</string>
+    <string name="annotation_invalid_size">图片宽高需为 1..4096 的整数</string>
+    <string name="annotation_added">已添加注释 %1$s</string>
+    <string name="annotation_updated">已更新注释</string>
+    <string name="annotation_needs_edit_mode">请先进入编辑模式</string>
+    <string name="annotation_placeholder">图片</string>
+    <string name="annotation_poke_header">—— 交互 Poke（点击切换） ——</string>
+    <string name="annotation_poke_empty">此范围没有可切换的输入控件</string>
+    <string name="annotation_poke_row">%1$s: %2$s  [点击切换]</string>
+    <string name="annotation_unsupported_component">该组件不支持 Poke: %1$s</string>
+    <string name="annotation_instance_title">子电路实例 %1$s 交互</string>
+    <string name="annotation_instance_empty">该子电路没有可从外部 Poke 的控件（边界输入由上级网络驱动）</string>
+</resources>

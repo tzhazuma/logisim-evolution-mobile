@@ -280,6 +280,18 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_wire_diag" />
+
+            <Button
+                android:id="@+id/btn_circ_add_text"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/annotation_add_text" />
+
+            <Button
+                android:id="@+id/btn_circ_add_image"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/annotation_add_image" />
         </LinearLayout>
     </HorizontalScrollView>
 

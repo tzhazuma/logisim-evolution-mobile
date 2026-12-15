@@ -40,7 +40,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.logisim.evolution.mobile.core.AutoSaveController;
+import com.logisim.evolution.mobile.core.CircAnnotations;
 import com.logisim.evolution.mobile.core.CircDraftStore;
+import com.logisim.evolution.mobile.core.CircPokeSupport;
 import com.logisim.evolution.mobile.core.CircEditHistory;
 import com.logisim.evolution.mobile.core.CircHistoryLog;
 import com.logisim.evolution.mobile.core.CircFileStore;
@@ -379,6 +381,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         splitWireButton.setOnClickListener(view -> splitSelectedWire());
         simplifyWireButton.setOnClickListener(view -> simplifyWires());
         diagnoseWireButton.setOnClickListener(view -> runWireDiagnostics());
+        findViewById(R.id.btn_circ_add_text).setOnClickListener(view -> addTextAnnotation());
+        findViewById(R.id.btn_circ_add_image).setOnClickListener(view -> addImageAnnotation());
         historyButton.setOnClickListener(view -> showHistoryDialog());
         statsButton.setOnClickListener(view -> showStatisticsDialog());
         findViewById(R.id.btn_circ_appearance).setOnClickListener(view -> showAppearanceDialog());
@@ -1244,6 +1248,307 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         for (final String line : detailLines) {
             addHierarchyRow(line, getResources().getColor(R.color.text_secondary), 6, null);
         }
+        addHierarchyRow(getString(R.string.annotation_poke_header),
+                getResources().getColor(R.color.accent), 4, null);
+        final List<CircPokeSupport.Target> pokeTargets =
+                CircPokeSupport.collectScopeTargets(project, mapping, hierarchyScope);
+        if (pokeTargets.isEmpty()) {
+            addHierarchyRow(getString(R.string.annotation_poke_empty),
+                    getResources().getColor(R.color.text_secondary), 6, null);
+        } else {
+            final CircProject.Circuit scopeCircuit = project.circuit(hierarchyScope.circuitName);
+            for (final CircPokeSupport.Target target : pokeTargets) {
+                final String value = CircPokeSupport.describe(mapping, target, simulation);
+                final String rowText = getString(R.string.annotation_poke_row,
+                        target.label(), value.isEmpty() ? "-" : value);
+                addHierarchyRow(rowText, getResources().getColor(R.color.accent), 6, () -> {
+                    if (scopeCircuit == null || target.componentIndex() < 0
+                            || target.componentIndex() >= scopeCircuit.components().size()) {
+                        return;
+                    }
+                    applyPoke(target.mappedId(),
+                            scopeCircuit.components().get(target.componentIndex()));
+                });
+            }
+        }
+    }
+
+    private void applyPoke(String mappedId, CircProject.Component component) {
+        final CircPokeSupport.Result result =
+                CircPokeSupport.poke(mapping, mappedId, component);
+        if (result.changed() && timedSimulation != null) {
+            recompute();
+        }
+        if (hierarchyOpen) {
+            refreshHierarchyPanel();
+        }
+        Toast.makeText(this, result.message(), Toast.LENGTH_SHORT).show();
+    }
+
+    private void showSubcircuitPokeDialog(int instanceIndex, CircProject.Component instance) {
+        if (project == null || circuit == null || mapping == null) {
+            return;
+        }
+        final List<CircPokeSupport.Target> targets = CircPokeSupport.collectInstanceTargets(
+                project, mapping, instance, instanceIndex);
+        if (targets.isEmpty()) {
+            Toast.makeText(this, R.string.annotation_instance_empty, Toast.LENGTH_LONG).show();
+            return;
+        }
+        final CircProject.Circuit definition = project.circuit(instance.name());
+        if (definition == null) {
+            return;
+        }
+        final String[] labels = new String[targets.size()];
+        for (int i = 0; i < targets.size(); i++) {
+            final CircPokeSupport.Target target = targets.get(i);
+            final String value = CircPokeSupport.describe(mapping, target, simulation);
+            labels[i] = target.label() + (value.isEmpty() ? "" : " = " + value);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.annotation_instance_title, instance.name()))
+                .setItems(labels, (dialog, which) -> {
+                    final CircPokeSupport.Target target = targets.get(which);
+                    if (target.componentIndex() >= 0
+                            && target.componentIndex() < definition.components().size()) {
+                        applyPoke(target.mappedId(),
+                                definition.components().get(target.componentIndex()));
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    // ---- Canvas annotations (upstream Base Text/Image components) ----
+
+    private void addTextAnnotation() {
+        if (!editMode || project == null || circuit == null || history == null) {
+            Toast.makeText(this, R.string.annotation_needs_edit_mode, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final float[] center = canvas.viewportCenterWorld();
+        final int x = snapGrid(center[0]);
+        final int y = snapGrid(center[1]);
+        final LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        final int padding = dp(16);
+        form.setPadding(padding, dp(8), padding, 0);
+        final EditText textInput = new EditText(this);
+        final EditText fontInput = new EditText(this);
+        final EditText colorInput = new EditText(this);
+        final EditText halignInput = new EditText(this);
+        final EditText valignInput = new EditText(this);
+        textInput.setText("Text");
+        fontInput.setText("SansSerif plain 12");
+        colorInput.setText(CircAnnotations.DEFAULT_COLOR);
+        halignInput.setText(CircAnnotations.DEFAULT_HALIGN);
+        valignInput.setText(CircAnnotations.DEFAULT_VALIGN);
+        addLabeledField(form, getString(R.string.annotation_field_text), textInput);
+        addLabeledField(form, getString(R.string.annotation_field_font), fontInput);
+        addLabeledField(form, getString(R.string.annotation_field_color), colorInput);
+        addLabeledField(form, getString(R.string.annotation_field_halign), halignInput);
+        addLabeledField(form, getString(R.string.annotation_field_valign), valignInput);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.annotation_dialog_text_title)
+                .setView(new ScrollView(this) {{ addView(form); }})
+                .setPositiveButton(R.string.dialog_confirm, null)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    final String color = colorInput.getText().toString();
+                    if (!CircAnnotations.isValidColor(color)) {
+                        Toast.makeText(this, R.string.annotation_invalid_color,
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    final Map<String, String> attributes = CircAnnotations.textAttributes(
+                            textInput.getText().toString(), fontInput.getText().toString(),
+                            color, halignInput.getText().toString(),
+                            valignInput.getText().toString());
+                    final CircProject edited;
+                    try {
+                        edited = CircProjectEditor.addComponent(project, circuit.name(),
+                                CircAnnotations.LIBRARY, CircAnnotations.TEXT, x, y, attributes);
+                    } catch (RuntimeException error) {
+                        showEditError(error);
+                        return;
+                    }
+                    dialog.dismiss();
+                    if (applyEdit(edited, getString(R.string.annotation_hist_add_text))) {
+                        selectedIndices = new int[] {circuit.components().size() - 1};
+                        canvas.setSelection(selectedIndices);
+                        updateEditUi();
+                        Toast.makeText(this, getString(R.string.annotation_added,
+                                CircAnnotations.TEXT), Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        dialog.show();
+    }
+
+    private void addImageAnnotation() {
+        if (!editMode || project == null || circuit == null || history == null) {
+            Toast.makeText(this, R.string.annotation_needs_edit_mode, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final float[] center = canvas.viewportCenterWorld();
+        final int x = snapGrid(center[0]);
+        final int y = snapGrid(center[1]);
+        final LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        final int padding = dp(16);
+        form.setPadding(padding, dp(8), padding, 0);
+        final EditText sourceInput = new EditText(this);
+        final EditText widthInput = new EditText(this);
+        final EditText heightInput = new EditText(this);
+        final EditText scaleInput = new EditText(this);
+        sourceInput.setHint(R.string.annotation_field_image_source);
+        widthInput.setText("80");
+        heightInput.setText("60");
+        scaleInput.setText(CircAnnotations.DEFAULT_SCALE);
+        addLabeledField(form, getString(R.string.annotation_field_image_source), sourceInput);
+        addLabeledField(form, getString(R.string.annotation_field_image_width), widthInput);
+        addLabeledField(form, getString(R.string.annotation_field_image_height), heightInput);
+        addLabeledField(form, getString(R.string.annotation_field_image_scale), scaleInput);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.annotation_dialog_image_title)
+                .setView(new ScrollView(this) {{ addView(form); }})
+                .setPositiveButton(R.string.dialog_confirm, null)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    final int width = parseAnnotationDimension(widthInput.getText().toString());
+                    final int height = parseAnnotationDimension(heightInput.getText().toString());
+                    if (width < 1 || height < 1) {
+                        Toast.makeText(this, R.string.annotation_invalid_size,
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    final Map<String, String> attributes = CircAnnotations.imageAttributes(
+                            sourceInput.getText().toString(), width, height,
+                            scaleInput.getText().toString());
+                    final CircProject edited;
+                    try {
+                        edited = CircProjectEditor.addComponent(project, circuit.name(),
+                                CircAnnotations.LIBRARY, CircAnnotations.IMAGE, x, y, attributes);
+                    } catch (RuntimeException error) {
+                        showEditError(error);
+                        return;
+                    }
+                    dialog.dismiss();
+                    if (applyEdit(edited, getString(R.string.annotation_hist_add_image))) {
+                        selectedIndices = new int[] {circuit.components().size() - 1};
+                        canvas.setSelection(selectedIndices);
+                        updateEditUi();
+                        Toast.makeText(this, getString(R.string.annotation_added,
+                                CircAnnotations.IMAGE), Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        dialog.show();
+    }
+
+    private static int parseAnnotationDimension(String raw) {
+        try {
+            final int value = Integer.parseInt(raw == null ? "" : raw.trim());
+            return value >= 1 && value <= 4096 ? value : -1;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private void editAnnotationProperties(int index, CircProject.Component component) {
+        if (project == null || circuit == null) {
+            return;
+        }
+        final LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        final int padding = dp(16);
+        form.setPadding(padding, dp(8), padding, 0);
+        final boolean isText = CircAnnotations.isText(component);
+        final EditText firstInput = new EditText(this);
+        final EditText secondInput = new EditText(this);
+        final EditText thirdInput = new EditText(this);
+        final EditText fourthInput = new EditText(this);
+        final EditText fifthInput = new EditText(this);
+        if (isText) {
+            final String text = component.attribute("text");
+            final String font = component.attribute("font");
+            final String color = component.attribute("color");
+            final String halign = component.attribute("halign");
+            final String valign = component.attribute("valign");
+            firstInput.setText(text == null ? "" : text);
+            secondInput.setText(font == null ? "SansSerif plain 12" : font);
+            thirdInput.setText(color == null ? CircAnnotations.DEFAULT_COLOR : color);
+            fourthInput.setText(halign == null ? CircAnnotations.DEFAULT_HALIGN : halign);
+            fifthInput.setText(valign == null ? CircAnnotations.DEFAULT_VALIGN : valign);
+            addLabeledField(form, getString(R.string.annotation_field_text), firstInput);
+            addLabeledField(form, getString(R.string.annotation_field_font), secondInput);
+            addLabeledField(form, getString(R.string.annotation_field_color), thirdInput);
+            addLabeledField(form, getString(R.string.annotation_field_halign), fourthInput);
+            addLabeledField(form, getString(R.string.annotation_field_valign), fifthInput);
+        } else {
+            final String source = component.attribute("image");
+            firstInput.setText(source == null ? "" : source);
+            secondInput.setText(String.valueOf(CircAnnotations.imageWidth(component)));
+            thirdInput.setText(String.valueOf(CircAnnotations.imageHeight(component)));
+            fourthInput.setText(CircAnnotations.normalizeScale(component.attribute("scale")));
+            addLabeledField(form, getString(R.string.annotation_field_image_source), firstInput);
+            addLabeledField(form, getString(R.string.annotation_field_image_width), secondInput);
+            addLabeledField(form, getString(R.string.annotation_field_image_height), thirdInput);
+            addLabeledField(form, getString(R.string.annotation_field_image_scale), fourthInput);
+        }
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(isText ? R.string.annotation_dialog_text_title
+                        : R.string.annotation_dialog_image_title)
+                .setView(new ScrollView(this) {{ addView(form); }})
+                .setPositiveButton(R.string.dialog_confirm, null)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    final Map<String, String> updates;
+                    if (isText) {
+                        final String color = thirdInput.getText().toString();
+                        if (!CircAnnotations.isValidColor(color)) {
+                            Toast.makeText(this, R.string.annotation_invalid_color,
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        updates = CircAnnotations.textAttributes(
+                                firstInput.getText().toString(),
+                                secondInput.getText().toString(), color,
+                                fourthInput.getText().toString(),
+                                fifthInput.getText().toString());
+                    } else {
+                        final int width = parseAnnotationDimension(
+                                secondInput.getText().toString());
+                        final int height = parseAnnotationDimension(
+                                thirdInput.getText().toString());
+                        if (width < 1 || height < 1) {
+                            Toast.makeText(this, R.string.annotation_invalid_size,
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        updates = CircAnnotations.imageAttributes(
+                                firstInput.getText().toString(), width, height,
+                                fourthInput.getText().toString());
+                    }
+                    final CircProject edited;
+                    try {
+                        edited = CircProjectEditor.updateAttributes(project, circuit.name(),
+                                index, updates);
+                    } catch (RuntimeException error) {
+                        showEditError(error);
+                        return;
+                    }
+                    dialog.dismiss();
+                    if (applyEdit(edited, getString(R.string.editor_hist_edit_properties))) {
+                        Toast.makeText(this, R.string.annotation_updated,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        dialog.show();
     }
 
     private void addHierarchyRow(String text, int color, int paddingLeftDp, Runnable onClick) {
@@ -1940,6 +2245,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         final int index = selection[0];
         final CircProject.Component component = circuit.components().get(index);
+        if (CircAnnotations.isAnnotation(component)) {
+            editAnnotationProperties(index, component);
+            return;
+        }
         final LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         final int padding = dp(16);
@@ -4653,27 +4962,33 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     @Override
     public void onInputPinTapped(CircProject.Component component) {
-        if (mapping == null || circuit == null) {
+        if (circuit == null) {
             return;
         }
-        int index = circuit.components().indexOf(component);
-        if (index < 0) {
+        onPokeTargetTapped(circuit.components().indexOf(component), component);
+    }
+
+    @Override
+    public void onPokeTargetTapped(int index, CircProject.Component component) {
+        if (mapping == null || circuit == null || component == null) {
             return;
         }
-        String id = "c" + index;
-        var info = mapping.info(id);
-        if (info == null || info.kind() != CircSimulationMapper.Kind.INPUT_PIN) {
+        if (index < 0 || index >= circuit.components().size()) {
             return;
         }
-        var value = mapping.pinValue(id);
-        long next = 0;
-        for (int bit = 0; bit < value.width(); bit++) {
-            if (value.get(bit) == com.logisim.evolution.mobile.core.Value.Signal.TRUE) {
-                next |= 1L << bit;
-            }
+        if (CircAnnotations.isAnnotation(component)) {
+            return;
         }
-        mapping.setPin(id, next + 1);
-        recompute();
+        if (CircPokeSupport.isPokeableName(component.name())) {
+            applyPoke("c" + index, component);
+            return;
+        }
+        if (project != null && project.circuit(component.name()) != null) {
+            showSubcircuitPokeDialog(index, component);
+            return;
+        }
+        Toast.makeText(this, getString(R.string.annotation_unsupported_component,
+                component.name()), Toast.LENGTH_SHORT).show();
     }
 
     private void toggleRun() {

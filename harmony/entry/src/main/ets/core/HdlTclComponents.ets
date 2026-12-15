@@ -48,12 +48,18 @@
  *                 RestrictedTclConsole (safe whitelist commands + upstream wire
  *                 protocol) and accepts an explicit TclProtocolService; the
  *                 TclExternalServiceAdapter bridges a host-provided socket /
- *                 remote process using the same message protocol.
+ *                 remote process using the same message protocol. A bounded
+ *                 TclExecutionService (backed by TclInterpreter) provides the
+ *                 controlled script execution API with port-variable mapping,
+ *                 command/recursion/output budgets and a bounded history ring;
+ *                 inline scripts run through it on new clock ticks and callers
+ *                 can execute script lines directly via executeScript().
  */
 
 import { ComponentNode, Evaluator, MIN_DELAY, Port } from './ComponentNode';
 import { MAX_WIDTH, Sig, Value } from './Value';
 import { BlifModel, BlifPort } from './BlifModel';
+import { TclInterpreter, TclOptions, TclResult } from './TclInterpreter';
 
 /* -------------------------------------------------------------------------- */
 /* Upstream templates                                                          */
@@ -251,6 +257,36 @@ export class HdlTclDefinition {
 
   evaluate(inputs: Value[]): Value[] {
     return this.node.evaluate(inputs);
+  }
+
+  /** TCL component state, or null for VHDL/BLIF definitions. */
+  tclState(): TclComponentState | null {
+    return this.state instanceof TclComponentState ? this.state : null;
+  }
+
+  /**
+   * Executes a script through the bounded Tcl controlled execution service using the
+   * component's current inputs (or explicit inputs), publishing outputs on success.
+   * Returns null for non-TCL components.
+   */
+  executeTcl(script: string, inputs: Map<string, Value> | null = null): TclExecutionResult | null {
+    const tcl: TclComponentState | null = this.tclState();
+    if (tcl === null) {
+      return null;
+    }
+    return tcl.executeScript(script, inputs);
+  }
+
+  setTclVariable(name: string, value: string): void {
+    const tcl: TclComponentState | null = this.tclState();
+    if (tcl !== null) {
+      tcl.setTclVariable(name, value);
+    }
+  }
+
+  getTclVariable(name: string): string {
+    const tcl: TclComponentState | null = this.tclState();
+    return tcl === null ? '' : tcl.getTclVariable(name);
   }
 
   content(): string {
@@ -1586,6 +1622,249 @@ export class TclCommandResult {
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* Bounded controlled Tcl execution service (TclInterpreter integration)      */
+/* -------------------------------------------------------------------------- */
+
+export const TCL_CONTROLLED_MAX_COMMANDS: number = 1000;
+export const TCL_CONTROLLED_MAX_RECURSION_DEPTH: number = 32;
+export const TCL_CONTROLLED_MAX_OUTPUT_CHARS: number = 16384;
+export const TCL_CONTROLLED_MAX_SCRIPT_CHARS: number = 65536;
+export const TCL_CONTROLLED_HISTORY_LIMIT: number = 32;
+
+function clipTclText(text: string, max: number): string {
+  if (typeof text !== 'string') {
+    return '';
+  }
+  if (max < 1 || text.length <= max) {
+    return text;
+  }
+  return text.substring(0, max) + '...[truncated]';
+}
+
+/**
+ * Immutable result of one controlled Tcl script execution. Successful results
+ * carry the last value, captured puts output, executed commands and the
+ * published output port values. Failures carry a deterministic error and the
+ * retained output values (same shape as Java HdlTclComponents.TclExecutionResult).
+ */
+export class TclExecutionResult {
+  readonly ok: boolean;
+  readonly value: string;
+  readonly output: string;
+  readonly error: string;
+  readonly commandsExecuted: number;
+  readonly outputs: Map<string, Value>;
+  readonly scriptPreview: string;
+  readonly truncated: boolean;
+
+  constructor(ok: boolean, value: string, output: string, error: string,
+    commandsExecuted: number, outputs: Map<string, Value>, scriptPreview: string,
+    truncated: boolean) {
+    this.ok = ok;
+    this.value = value;
+    this.output = output;
+    this.error = error;
+    this.commandsExecuted = commandsExecuted;
+    const copy: Map<string, Value> = new Map<string, Value>();
+    outputs.forEach((entry: Value, key: string): void => {
+      copy.set(key, entry);
+    });
+    this.outputs = copy;
+    this.scriptPreview = scriptPreview;
+    this.truncated = truncated;
+  }
+
+  success(): boolean {
+    return this.ok;
+  }
+
+  result(): string {
+    return this.value;
+  }
+
+  withOutputs(published: Map<string, Value>): TclExecutionResult {
+    return new TclExecutionResult(this.ok, this.value, this.output, this.error,
+      this.commandsExecuted, published, this.scriptPreview, this.truncated);
+  }
+}
+
+/**
+ * Bounded, side-effect-free controlled execution service wrapping
+ * TclInterpreter with safe command/recursion/output budgets, a script length
+ * limit, a bounded history ring and deterministic error reporting. Variables
+ * and procedures persist across execute() calls on the same service.
+ */
+export class TclExecutionService {
+  private readonly interpreter: TclInterpreter;
+  private readonly maxCommands: number;
+  private readonly maxOutputChars: number;
+  private readonly maxScriptChars: number;
+  private readonly historyLimit: number;
+  private readonly history: TclExecutionResult[] = [];
+
+  constructor(maxCommands: number = TCL_CONTROLLED_MAX_COMMANDS,
+    maxRecursionDepth: number = TCL_CONTROLLED_MAX_RECURSION_DEPTH,
+    maxOutputChars: number = TCL_CONTROLLED_MAX_OUTPUT_CHARS,
+    historyLimit: number = TCL_CONTROLLED_HISTORY_LIMIT) {
+    if (!Number.isInteger(maxCommands) || maxCommands < 1) {
+      throw new Error('maxCommands must be >= 1');
+    }
+    if (!Number.isInteger(maxRecursionDepth) || maxRecursionDepth < 1) {
+      throw new Error('maxRecursionDepth must be >= 1');
+    }
+    if (!Number.isInteger(maxOutputChars) || maxOutputChars < 1) {
+      throw new Error('maxOutputChars must be >= 1');
+    }
+    if (!Number.isInteger(historyLimit) || historyLimit < 1) {
+      throw new Error('historyLimit must be >= 1');
+    }
+    const options: TclOptions = new TclOptions()
+      .setMaxCommands(maxCommands)
+      .setMaxRecursionDepth(maxRecursionDepth)
+      .setMaxOutputChars(maxOutputChars);
+    this.interpreter = new TclInterpreter(options);
+    this.maxCommands = maxCommands;
+    this.maxOutputChars = maxOutputChars;
+    this.maxScriptChars = TCL_CONTROLLED_MAX_SCRIPT_CHARS;
+    this.historyLimit = historyLimit;
+  }
+
+  maxCommandsLimit(): number {
+    return this.maxCommands;
+  }
+
+  maxOutputCharsLimit(): number {
+    return this.maxOutputChars;
+  }
+
+  maxScriptCharsLimit(): number {
+    return this.maxScriptChars;
+  }
+
+  historyLimitCount(): number {
+    return this.historyLimit;
+  }
+
+  setVariable(name: string, value: string): void {
+    if (typeof name === 'string' && name.length > 0) {
+      this.interpreter.setVariable(name, typeof value === 'string' ? value : '');
+    }
+  }
+
+  getVariable(name: string): string {
+    return typeof name === 'string' ? this.interpreter.getVariable(name) : '';
+  }
+
+  hasVariable(name: string): boolean {
+    return typeof name === 'string' && this.interpreter.hasVariable(name);
+  }
+
+  execute(script: string): TclExecutionResult {
+    const text: string = typeof script === 'string' ? script : '';
+    const preview: string = clipTclText(text, 160);
+    if (text.length > this.maxScriptChars) {
+      const tooLong: TclExecutionResult = new TclExecutionResult(false, '', '',
+        'script length exceeds ' + String(this.maxScriptChars) + ' characters', 0,
+        new Map<string, Value>(), preview, true);
+      this.record(tooLong);
+      return tooLong;
+    }
+    let raw: TclResult;
+    try {
+      raw = this.interpreter.eval(text);
+    } catch (err) {
+      const detail: string = String(err);
+      const failed: TclExecutionResult = new TclExecutionResult(false, '', '',
+        clipTclText('tcl execution failed: ' + detail, this.maxOutputChars), 0,
+        new Map<string, Value>(), preview, false);
+      this.record(failed);
+      return failed;
+    }
+    const valueClipped: boolean = raw.result.length > this.maxOutputChars;
+    const outputClipped: boolean = raw.output.length > this.maxOutputChars;
+    const errorClipped: boolean = raw.error.length > this.maxOutputChars;
+    const result: TclExecutionResult = new TclExecutionResult(raw.success,
+      clipTclText(raw.result, this.maxOutputChars),
+      clipTclText(raw.output, this.maxOutputChars),
+      clipTclText(raw.error, this.maxOutputChars),
+      raw.commandsExecuted, new Map<string, Value>(), preview,
+      valueClipped || outputClipped || errorClipped);
+    this.record(result);
+    return result;
+  }
+
+  getHistory(): TclExecutionResult[] {
+    return this.history.slice();
+  }
+
+  lastResult(): TclExecutionResult | null {
+    return this.history.length === 0 ? null : this.history[this.history.length - 1];
+  }
+
+  clearHistory(): void {
+    this.history.length = 0;
+  }
+
+  private record(result: TclExecutionResult): void {
+    while (this.history.length >= this.historyLimit) {
+      this.history.shift();
+    }
+    this.history.push(result);
+  }
+}
+
+/** Parses a four-state Tcl port string ("01X3"/true/false) into a Value. */
+export function parseTclLogicValue(raw: string, width: number): Value {
+  const bits: Sig[] = new Array<Sig>(width);
+  for (let i: number = 0; i < width; i++) {
+    bits[i] = Sig.UNKNOWN;
+  }
+  if (typeof raw !== 'string') {
+    return Value.create(bits);
+  }
+  const text: string = raw.trim();
+  if (text.length === 0) {
+    return Value.create(bits);
+  }
+  const lower: string = text.toLowerCase();
+  if (lower === 'true') {
+    bits[0] = Sig.ONE;
+    return Value.create(bits);
+  }
+  if (lower === 'false') {
+    bits[0] = Sig.ZERO;
+    return Value.create(bits);
+  }
+  let source: string = text;
+  if (source.length > width) {
+    source = source.substring(source.length - width);
+  }
+  for (let i: number = 0; i < source.length; i++) {
+    const ch: string = source.charAt(source.length - 1 - i).toUpperCase();
+    if (ch === '0' || ch === 'L') {
+      bits[i] = Sig.ZERO;
+    } else if (ch === '1' || ch === 'H') {
+      bits[i] = Sig.ONE;
+    } else if (ch === 'E') {
+      bits[i] = Sig.ERROR;
+    } else {
+      bits[i] = Sig.UNKNOWN;
+    }
+  }
+  return Value.create(bits);
+}
+
+function fitTclValue(value: Value | null, width: number): Value {
+  if (value === null) {
+    return Value.unknown(width);
+  }
+  if (value.width() === width) {
+    return value;
+  }
+  return parseTclLogicValue(value.toBinaryString(), width);
+}
+
 /** Hook invoked when the TCL protocol reaches a synchronisation point. */
 export interface TclSyncHook {
   onForce(console: RestrictedTclConsole): void;
@@ -2513,6 +2792,10 @@ export class TclComponentState extends HdlTclState {
   outputValues: Value[];
   prevClockValue: Value = Value.UNKNOWN;
   clockPortMissing: boolean = false;
+  private readonly controlled: TclExecutionService;
+  private readonly script: string;
+  private readonly lastInputs: Map<string, Value> = new Map<string, Value>();
+  private controlledScript: string;
 
   constructor(kind: string, content: VhdlContent | null, filePath: string, script: string,
     portNames: string[], portWidths: number[], portIsOutput: boolean[]) {
@@ -2535,6 +2818,9 @@ export class TclComponentState extends HdlTclState {
     this.outputCount = outputs;
     this.console = new RestrictedTclConsole(script);
     this.service = this.console;
+    this.script = typeof script === 'string' ? script : '';
+    this.controlledScript = this.script;
+    this.controlled = new TclExecutionService();
     this.outputValues = new Array<Value>(outputs);
     for (let i: number = 0; i < outputs; i++) {
       this.outputValues[i] = Value.unknown(this.outputWidthAt(i));
@@ -2565,6 +2851,118 @@ export class TclComponentState extends HdlTclState {
       }
     }
     return null;
+  }
+
+  /**
+   * Bounded controlled execution service backed by TclInterpreter. Exposed so
+   * callers can set/get persistent variables, inspect the bounded history ring
+   * or invoke TclExecutionService.execute() directly.
+   */
+  executionService(): TclExecutionService {
+    return this.controlled;
+  }
+
+  executionHistory(): TclExecutionResult[] {
+    return this.controlled.getHistory();
+  }
+
+  lastExecution(): TclExecutionResult | null {
+    return this.controlled.lastResult();
+  }
+
+  setTclVariable(name: string, value: string): void {
+    this.controlled.setVariable(name, value);
+  }
+
+  getTclVariable(name: string): string {
+    return this.controlled.getVariable(name);
+  }
+
+  hasTclVariable(name: string): boolean {
+    return this.controlled.hasVariable(name);
+  }
+
+  /** Script executed automatically on each new clock tick when using the local service. */
+  getControlledScript(): string {
+    return this.controlledScript;
+  }
+
+  /**
+   * Replaces the script executed on new clock ticks by the bounded controlled
+   * service. An empty script disables tick-driven controlled execution.
+   */
+  setControlledScript(script: string): void {
+    this.controlledScript = typeof script === 'string' ? script : '';
+  }
+
+  /** Executes one console line/script through the controlled Tcl service. */
+  executeLine(line: string): TclExecutionResult {
+    return this.executeScript(line, null);
+  }
+
+  /**
+   * Executes a script through the bounded TclInterpreter. Input port values are
+   * injected as Tcl variables (binary four-state port strings); when inputs is
+   * null the last evaluated component inputs are used (missing ports become
+   * UNKNOWN). Output port variables are preloaded from current outputs and, on
+   * success, published back to outputValues. Errors are reported in the result
+   * and lastError without throwing.
+   */
+  executeScript(script: string, inputs: Map<string, Value> | null = null): TclExecutionResult {
+    const currentOutputs: Map<string, Value> = new Map<string, Value>();
+    let outCursor: number = 0;
+    for (let i: number = 0; i < this.portNames.length; i++) {
+      if (this.portIsOutput[i]) {
+        currentOutputs.set(this.portNames[i], this.outputValues[outCursor]);
+        outCursor++;
+      }
+    }
+    for (let i: number = 0; i < this.portNames.length; i++) {
+      if (this.portIsOutput[i]) {
+        continue;
+      }
+      let raw: Value | null = null;
+      if (inputs !== null) {
+        const supplied: Value | undefined = inputs.get(this.portNames[i]);
+        if (supplied !== undefined) {
+          raw = supplied;
+        }
+      } else {
+        const previous: Value | undefined = this.lastInputs.get(this.portNames[i]);
+        if (previous !== undefined) {
+          raw = previous;
+        }
+      }
+      const fitted: Value = fitTclValue(raw, this.portWidths[i]);
+      this.controlled.setVariable(this.portNames[i], fitted.toBinaryString());
+    }
+    const outputKeys: string[] = Array.from(currentOutputs.keys());
+    for (let i: number = 0; i < outputKeys.length; i++) {
+      const key: string = outputKeys[i];
+      const previous: Value | undefined = currentOutputs.get(key);
+      if (previous !== undefined) {
+        this.controlled.setVariable(key, previous.toBinaryString());
+      }
+    }
+    const result: TclExecutionResult = this.controlled.execute(script);
+    if (!result.ok) {
+      this.lastError = result.error;
+      return result.withOutputs(currentOutputs);
+    }
+    this.lastError = null;
+    const published: Map<string, Value> = new Map<string, Value>();
+    let publishCursor: number = 0;
+    for (let i: number = 0; i < this.portNames.length; i++) {
+      if (!this.portIsOutput[i]) {
+        continue;
+      }
+      const value: Value = parseTclLogicValue(this.controlled.getVariable(this.portNames[i]),
+        this.portWidths[i]);
+      this.outputValues[publishCursor] = value;
+      published.set(this.portNames[i], value);
+      publishCursor++;
+    }
+    return result.withOutputs(published);
   }
 
   evaluate(node: ComponentNode, inputs: Value[]): Value[] {
@@ -2603,8 +3001,12 @@ export class TclComponentState extends HdlTclState {
       }
       this.clockPortMissing = !clockFound;
       if (!clockFound) {
-        this.lastError = 'Could not find the \'sysclock\' in the TCL component';
         newTick = true;
+      }
+      for (let i: number = 0; i < total; i++) {
+        if (!this.portIsOutput[i]) {
+          this.lastInputs.set(this.portNames[i], allValues[i]);
+        }
       }
 
       const responseLines: string[] = [];
@@ -2631,7 +3033,14 @@ export class TclComponentState extends HdlTclState {
           this.applyResponse(line);
         }
       }
-      if (this.lastError === 'Could not find the \'sysclock\' in the TCL component' && clockFound) {
+      if (newTick && this.service === this.console && this.controlledScript.length > 0) {
+        this.executeScript(this.controlledScript, null);
+      }
+      if (!clockFound) {
+        if (this.lastError === null) {
+          this.lastError = 'Could not find the \'sysclock\' in the TCL component';
+        }
+      } else if (this.lastError === 'Could not find the \'sysclock\' in the TCL component') {
         this.lastError = null;
       }
       return this.outputValues.slice();

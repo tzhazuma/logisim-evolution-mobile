@@ -30,6 +30,7 @@
 - 自定义 `<appear>` 符号外观编辑，以及 Gates/Plexers/Arithmetic/IO/SoC/Memory 等器件族的双平台行为验收。
 - 主界面与 `.circ` 界面的安全区、无障碍描述、大字体弹性布局、平板宽屏与 Android RTL 改进。
 - 旧主界面新内核桥接、画布视口裁剪/渲染缓存与 Chronogram 环形日志优化，全工作台主题与关键中英标签覆盖。
+- Text/Image 画布注释、扩展 Poke 与子电路交互、Tcl 受控执行服务，以及全部 13 个库共 198 个器件的双平台行为验收。
 - 器件收藏、电路依赖树、主电路与工程库管理，扩展的项目仿真选项与偏好存储。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 

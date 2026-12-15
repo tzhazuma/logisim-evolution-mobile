@@ -32,8 +32,13 @@ import java.util.TreeSet;
  *
  * <p>TCL components never start a {@code tclsh} subprocess, never read script files implicitly and
  * never execute system commands. Instead, an explicit {@link TclService} adapter can bridge to an
- * external/remote Tcl engine, or an inline {@code script} attribute can be run by the built-in
- * {@link TclRestrictedInterpreter}, which only permits a small side-effect-free command subset.
+ * external/remote Tcl engine, an inline {@code script} attribute can be evaluated by the bounded
+ * {@link TclExecutionService} backed by {@link TclInterpreter}, or the legacy
+ * {@link TclRestrictedInterpreter} command subset remains available through
+ * {@link TclState#runRestricted(String)}. The controlled execution service injects component
+ * inputs/outputs as Tcl variables, applies command/recursion/output budgets, records a bounded
+ * history ring and reports errors through {@link TclExecutionResult} and {@code lastError()}
+ * instead of throwing from simulation evaluation.
  */
 public final class HdlTclComponents {
 
@@ -57,6 +62,13 @@ public final class HdlTclComponents {
     public static final int PORT_GAP = 10;
 
     public static final int MAX_CONTENT_CHARS = 1_000_000;
+
+    /** Safe budgets applied to component-driven Tcl controlled execution. */
+    public static final int TCL_EXEC_MAX_COMMANDS = 1000;
+    public static final int TCL_EXEC_MAX_RECURSION_DEPTH = 32;
+    public static final int TCL_EXEC_MAX_OUTPUT_CHARS = 16384;
+    public static final int TCL_EXEC_MAX_SCRIPT_CHARS = 65536;
+    public static final int TCL_EXEC_HISTORY_LIMIT = 32;
 
     private static final List<String> VHDL_GAPS = List.of(
             "VHDL: full language semantics (processes, sequential statements, component "
@@ -281,6 +293,243 @@ public final class HdlTclComponents {
         public String toString() {
             return ok ? "TclResult{ok, value=" + value + "}" : "TclResult{error=" + error + "}";
         }
+    }
+
+    /**
+     * Immutable result of one controlled Tcl script execution. Successful results carry the
+     * script's last value, captured {@code puts} output, executed command count and the component
+     * output port values published from Tcl variables. Failed results carry a deterministic error
+     * message (never an exception from the simulator) and retain the previous output values.
+     */
+    public static final class TclExecutionResult {
+        private final boolean ok;
+        private final String value;
+        private final String output;
+        private final String error;
+        private final int commandsExecuted;
+        private final Map<String, Value> outputs;
+        private final String scriptPreview;
+        private final boolean truncated;
+
+        TclExecutionResult(boolean ok, String value, String output, String error,
+                int commandsExecuted, Map<String, Value> outputs, String scriptPreview,
+                boolean truncated) {
+            this.ok = ok;
+            this.value = value == null ? "" : value;
+            this.output = output == null ? "" : output;
+            this.error = error == null ? "" : error;
+            this.commandsExecuted = commandsExecuted;
+            this.outputs = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    outputs == null ? Map.of() : outputs));
+            this.scriptPreview = scriptPreview == null ? "" : scriptPreview;
+            this.truncated = truncated;
+        }
+
+        static TclExecutionResult failure(String error, String script) {
+            final var text = script == null ? "" : script;
+            return new TclExecutionResult(false, "", "", error, 0, Map.of(),
+                    clipStatic(text, 160), false);
+        }
+
+        public boolean ok() {
+            return ok;
+        }
+
+        public boolean success() {
+            return ok;
+        }
+
+        public String value() {
+            return value;
+        }
+
+        /** Alias of {@link #value()} matching {@link TclInterpreter.TclResult#result}. */
+        public String result() {
+            return value;
+        }
+
+        public String output() {
+            return output;
+        }
+
+        public String error() {
+            return error;
+        }
+
+        public int commandsExecuted() {
+            return commandsExecuted;
+        }
+
+        /** Output port values after this execution (or the retained values on failure). */
+        public Map<String, Value> outputs() {
+            return outputs;
+        }
+
+        /** First 160 characters of the executed script, for bounded diagnostics/history. */
+        public String scriptPreview() {
+            return scriptPreview;
+        }
+
+        /** True when the script, value, output or error was clipped to the configured limit. */
+        public boolean truncated() {
+            return truncated;
+        }
+
+        TclExecutionResult withOutputs(Map<String, Value> published) {
+            return new TclExecutionResult(ok, value, output, error, commandsExecuted,
+                    published, scriptPreview, truncated);
+        }
+
+        @Override
+        public String toString() {
+            return ok
+                    ? "TclExecutionResult{ok, value=" + value + ", outputs=" + outputs.keySet()
+                            + ", commands=" + commandsExecuted + "}"
+                    : "TclExecutionResult{error=" + error + ", commands=" + commandsExecuted
+                            + "}";
+        }
+    }
+
+    /**
+     * Bounded, side-effect-free controlled execution service for TCL components. Wraps
+     * {@link TclInterpreter} with safe command, recursion and output budgets, a script length
+     * limit, a bounded result history ring and deterministic error capture. Interpreter variables
+     * and procedures persist across {@link #execute(String)} calls on the same service.
+     */
+    public static final class TclExecutionService {
+        private final TclInterpreter interpreter;
+        private final int maxCommands;
+        private final int maxOutputChars;
+        private final int maxScriptChars;
+        private final int historyLimit;
+        private final java.util.Deque<TclExecutionResult> history = new java.util.ArrayDeque<>();
+
+        public TclExecutionService() {
+            this(TCL_EXEC_MAX_COMMANDS, TCL_EXEC_MAX_RECURSION_DEPTH,
+                    TCL_EXEC_MAX_OUTPUT_CHARS, TCL_EXEC_HISTORY_LIMIT);
+        }
+
+        public TclExecutionService(int maxCommands, int maxRecursionDepth, int maxOutputChars) {
+            this(maxCommands, maxRecursionDepth, maxOutputChars, TCL_EXEC_HISTORY_LIMIT);
+        }
+
+        public TclExecutionService(int maxCommands, int maxRecursionDepth, int maxOutputChars,
+                int historyLimit) {
+            if (maxCommands < 1) {
+                throw new IllegalArgumentException("maxCommands must be >= 1");
+            }
+            if (maxRecursionDepth < 1) {
+                throw new IllegalArgumentException("maxRecursionDepth must be >= 1");
+            }
+            if (maxOutputChars < 1) {
+                throw new IllegalArgumentException("maxOutputChars must be >= 1");
+            }
+            if (historyLimit < 1) {
+                throw new IllegalArgumentException("historyLimit must be >= 1");
+            }
+            this.maxCommands = maxCommands;
+            this.maxOutputChars = maxOutputChars;
+            this.maxScriptChars = TCL_EXEC_MAX_SCRIPT_CHARS;
+            this.historyLimit = historyLimit;
+            this.interpreter = new TclInterpreter(new TclInterpreter.TclOptions()
+                    .setMaxCommands(maxCommands)
+                    .setMaxRecursionDepth(maxRecursionDepth)
+                    .setMaxOutputChars(maxOutputChars));
+        }
+
+        public int maxCommands() {
+            return maxCommands;
+        }
+
+        public int maxOutputChars() {
+            return maxOutputChars;
+        }
+
+        public int maxScriptChars() {
+            return maxScriptChars;
+        }
+
+        public int historyLimit() {
+            return historyLimit;
+        }
+
+        public void setVariable(String name, String value) {
+            if (name != null && !name.isEmpty()) {
+                interpreter.setVariable(name, value == null ? "" : value);
+            }
+        }
+
+        public String getVariable(String name) {
+            return interpreter.getVariable(name);
+        }
+
+        public boolean hasVariable(String name) {
+            return interpreter.hasVariable(name);
+        }
+
+        public TclExecutionResult execute(String script) {
+            final var text = script == null ? "" : script;
+            final var preview = clipStatic(text, 160);
+            if (text.length() > maxScriptChars) {
+                final var error = "script length exceeds " + maxScriptChars + " characters";
+                final var tooLong = new TclExecutionResult(false, "", "", error, 0, Map.of(),
+                        preview, true);
+                record(tooLong);
+                return tooLong;
+            }
+            final TclInterpreter.TclResult raw;
+            try {
+                raw = interpreter.eval(text);
+            } catch (RuntimeException exception) {
+                final var detail = exception.getMessage() == null
+                        ? exception.toString() : exception.getMessage();
+                final var failed = new TclExecutionResult(false, "", "", clipStatic(
+                        "tcl execution failed: " + detail, maxOutputChars), 0, Map.of(), preview,
+                        false);
+                record(failed);
+                return failed;
+            }
+            final var valueClipped = raw.result.length() > maxOutputChars;
+            final var outputClipped = raw.output.length() > maxOutputChars;
+            final var errorClipped = raw.error.length() > maxOutputChars;
+            final var result = new TclExecutionResult(raw.success,
+                    clipStatic(raw.result, maxOutputChars),
+                    clipStatic(raw.output, maxOutputChars),
+                    clipStatic(raw.error, maxOutputChars),
+                    raw.commandsExecuted, Map.of(), preview,
+                    valueClipped || outputClipped || errorClipped);
+            record(result);
+            return result;
+        }
+
+        public List<TclExecutionResult> history() {
+            return List.copyOf(history);
+        }
+
+        public TclExecutionResult lastResult() {
+            return history.peekLast();
+        }
+
+        public void clearHistory() {
+            history.clear();
+        }
+
+        private void record(TclExecutionResult result) {
+            while (history.size() >= historyLimit) {
+                history.removeFirst();
+            }
+            history.addLast(result);
+        }
+    }
+
+    private static String clipStatic(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        if (max < 1 || text.length() <= max) {
+            return text;
+        }
+        return text.substring(0, max) + "...[truncated]";
     }
 
     /** Exchange passed to an injected Tcl service on each evaluated tick. */
@@ -689,6 +938,7 @@ public final class HdlTclComponents {
         private final String parseError;
         private final List<String> uncovered;
         private final TclRestrictedInterpreter interpreter;
+        private final TclExecutionService controlledExecutor;
         private TclService service;
         private Value previousClock = Value.UNKNOWN;
         private long evaluations;
@@ -710,6 +960,7 @@ public final class HdlTclComponents {
             this.uncovered = List.copyOf(new LinkedHashSet<>(uncovered));
             this.service = service;
             this.interpreter = new TclRestrictedInterpreter();
+            this.controlledExecutor = new TclExecutionService();
             this.hasClockPort = ports.stream().anyMatch(p -> p.name().equals("sysclk_i"));
             final var outputs = new LinkedHashMap<String, Value>();
             for (final var port : ports) {
@@ -793,6 +1044,106 @@ public final class HdlTclComponents {
             return interpreter.execute(command);
         }
 
+        /**
+         * Bounded controlled execution service backed by {@link TclInterpreter}. Exposed so
+         * callers can set/get persistent variables, configure/inspect the bounded history ring or
+         * invoke {@link TclExecutionService#execute(String)} directly.
+         */
+        public TclExecutionService executionService() {
+            return controlledExecutor;
+        }
+
+        public List<TclExecutionResult> executionHistory() {
+            return controlledExecutor.history();
+        }
+
+        public TclExecutionResult lastExecution() {
+            return controlledExecutor.lastResult();
+        }
+
+        public void setExecutionVariable(String name, String value) {
+            controlledExecutor.setVariable(name, value);
+        }
+
+        public String getExecutionVariable(String name) {
+            return controlledExecutor.getVariable(name);
+        }
+
+        public boolean hasExecutionVariable(String name) {
+            return controlledExecutor.hasVariable(name);
+        }
+
+        /**
+         * Executes a script line/script through the bounded {@link TclInterpreter} using the
+         * current input values. Input ports are injected as Tcl variables using their binary,
+         * four-state port strings; output port variables are published back to the component
+         * outputs on success. Errors are reported in the returned result and in
+         * {@link #lastError()} without throwing.
+         */
+        public TclExecutionResult executeScript(String script) {
+            return executeScriptInternal(script, null);
+        }
+
+        /** Alias of {@link #executeScript(String)} for REDS console line execution. */
+        public TclExecutionResult executeLine(String line) {
+            return executeScriptInternal(line, null);
+        }
+
+        /**
+         * Same as {@link #executeScript(String)} but injects the supplied port input values
+         * (missing input ports become UNKNOWN) instead of the last evaluated inputs.
+         */
+        public TclExecutionResult executeScript(String script, Map<String, Value> inputs) {
+            return executeScriptInternal(script, inputs);
+        }
+
+        private TclExecutionResult executeScriptInternal(String scriptText,
+                Map<String, Value> suppliedInputs) {
+            final var currentOutputs = new LinkedHashMap<String, Value>();
+            for (final var port : ports) {
+                if (port.output()) {
+                    currentOutputs.put(port.name(), lastOutputs.getOrDefault(port.name(),
+                            Value.unknown(port.width())));
+                }
+            }
+            for (final var port : ports) {
+                if (port.isInput()) {
+                    Value raw;
+                    if (suppliedInputs != null && suppliedInputs.containsKey(port.name())) {
+                        raw = suppliedInputs.get(port.name());
+                    } else if (suppliedInputs == null && lastInputs.containsKey(port.name())) {
+                        raw = lastInputs.get(port.name());
+                    } else {
+                        raw = Value.unknown(port.width());
+                    }
+                    final var binary = fitValue(raw, port.width()).toBinaryString();
+                    controlledExecutor.setVariable(port.name(), binary);
+                    interpreter.variables().put(port.name(), binary);
+                }
+            }
+            for (final var entry : currentOutputs.entrySet()) {
+                final var binary = entry.getValue().toBinaryString();
+                controlledExecutor.setVariable(entry.getKey(), binary);
+                interpreter.variables().put(entry.getKey(), binary);
+            }
+            final var result = controlledExecutor.execute(scriptText);
+            if (!result.ok()) {
+                lastError = result.error();
+                return result.withOutputs(currentOutputs);
+            }
+            lastError = "";
+            final var published = new LinkedHashMap<String, Value>();
+            for (final var port : ports) {
+                if (port.output()) {
+                    final var raw = controlledExecutor.getVariable(port.name());
+                    interpreter.variables().put(port.name(), raw);
+                    published.put(port.name(), parseLogicString(raw, port.width()));
+                }
+            }
+            lastOutputs = Collections.unmodifiableMap(published);
+            return result.withOutputs(published);
+        }
+
         Map<String, Value> evaluate(Map<String, Value> inputs) {
             final var fitted = new LinkedHashMap<String, Value>();
             for (final var port : ports) {
@@ -843,7 +1194,11 @@ public final class HdlTclComponents {
                     lastError = String.valueOf(exception.getMessage());
                 }
             } else if (!script.isBlank()) {
-                runScript(fitted, outputs);
+                final var result = executeScriptInternal(script, fitted);
+                if (result.ok()) {
+                    outputs.clear();
+                    outputs.putAll(lastOutputs);
+                }
             } else {
                 for (final var port : ports) {
                     if (port.output()) {
@@ -853,35 +1208,6 @@ public final class HdlTclComponents {
             }
             lastOutputs = Collections.unmodifiableMap(outputs);
             return new LinkedHashMap<>(outputs);
-        }
-
-        private void runScript(Map<String, Value> fitted, Map<String, Value> outputs) {
-            final var vars = interpreter.variables();
-            for (final var port : ports) {
-                if (port.isInput()) {
-                    vars.put(port.name(), fitValue(fitted.get(port.name()), port.width)
-                            .toBinaryString());
-                }
-            }
-            for (final var port : ports) {
-                if (port.isOutput()) {
-                    vars.put(port.name(),
-                            fitValue(outputs.get(port.name()), port.width).toBinaryString());
-                }
-            }
-            final var result = interpreter.execute(script);
-            if (!result.ok()) {
-                lastError = result.error();
-                return;
-            }
-            lastError = "";
-            for (final var port : ports) {
-                if (!port.output()) {
-                    continue;
-                }
-                final var raw = vars.get(port.name());
-                outputs.put(port.name(), parseLogicString(raw, port.width));
-            }
         }
 
         private List<String> outputNames() {
@@ -1044,6 +1370,52 @@ public final class HdlTclComponents {
 
         public TclState tcl() {
             return stateAs(TclState.class);
+        }
+
+        public boolean isTcl() {
+            return state instanceof TclState;
+        }
+
+        /**
+         * Executes a script through the bounded Tcl controlled execution service using the
+         * component's current input values, publishing output port variables on success.
+         * Non-TCL components return a deterministic failed result instead of throwing.
+         */
+        public TclExecutionResult executeTcl(String script) {
+            final TclState tcl = stateAs(TclState.class);
+            if (tcl == null) {
+                return TclExecutionResult.failure(
+                        "component is not a TCL component: " + componentName, script);
+            }
+            return tcl.executeScript(script);
+        }
+
+        /** Overload injecting explicit input port values into the Tcl variables. */
+        public TclExecutionResult executeTcl(String script, Map<String, Value> inputs) {
+            final TclState tcl = stateAs(TclState.class);
+            if (tcl == null) {
+                return TclExecutionResult.failure(
+                        "component is not a TCL component: " + componentName, script);
+            }
+            return tcl.executeScript(script, inputs);
+        }
+
+        /** Controlled execution service of a TCL component, or null for other components. */
+        public TclExecutionService tclExecutionService() {
+            final TclState tcl = stateAs(TclState.class);
+            return tcl == null ? null : tcl.executionService();
+        }
+
+        public void setTclVariable(String name, String value) {
+            final TclState tcl = stateAs(TclState.class);
+            if (tcl != null) {
+                tcl.setExecutionVariable(name, value);
+            }
+        }
+
+        public String getTclVariable(String name) {
+            final TclState tcl = stateAs(TclState.class);
+            return tcl == null ? "" : tcl.getExecutionVariable(name);
         }
 
         public List<String> uncovered() {

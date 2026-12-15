@@ -173,6 +173,39 @@ import {
 import { CircPropertyPanel } from './CircEditPanel';
 import { FavoritesCatalogPanel, CircLibraryManagerPanel } from './CircWorkflowPanels';
 import { ComponentFavoritesStore } from '../store/ComponentFavoritesStore';
+import {
+  ANNOTATION_IMAGE,
+  ANNOTATION_LIBRARY,
+  ANNOTATION_TEXT,
+  DEFAULT_COLOR,
+  DEFAULT_HALIGN,
+  DEFAULT_SCALE,
+  DEFAULT_VALIGN,
+  annotationBounds,
+  annotationImageHeight,
+  annotationImageSourceName,
+  annotationImageWidth,
+  imageAnnotationAttributes,
+  isAnnotationComponent,
+  isImageAnnotation,
+  isTextAnnotation,
+  isValidAnnotationColor,
+  normalizeHAlign,
+  normalizeImageScale,
+  normalizeVAlign,
+  parseAnnotationFont,
+  textAnnotationAttributes
+} from '../core/CircAnnotationSupport';
+import type { AnnotationBounds, AnnotationFont } from '../core/CircAnnotationSupport';
+import {
+  PokeTarget,
+  collectInstancePokeTargets,
+  collectScopePokeTargets,
+  describePokeTarget,
+  isPokeableComponentName,
+  pokeMappedComponent
+} from '../core/CircPokeSupport';
+import type { PokeResult } from '../core/CircPokeSupport';
 import { buildCircuitTree } from '../core/CircuitTree';
 import type { CircuitTreeNode } from '../core/CircuitTree';
 import {
@@ -353,6 +386,24 @@ export struct CircDocumentPanel {
   @State hierarchyBreadcrumb: string = '';
   @State hierarchyReadonly: boolean = false;
   @State hierarchyDetailLines: string[] = [];
+  @State hierarchyPokeTargets: PokeTarget[] = [];
+  @State hierarchyPokeValues: string[] = [];
+  @State pokePanelOpen: boolean = false;
+  @State pokePanelTitle: string = '';
+  @State pokePanelTargets: PokeTarget[] = [];
+  @State pokePanelValues: string[] = [];
+  @State annotationPanelOpen: boolean = false;
+  @State annotationMode: string = 'text';
+  @State annotationEditIndex: number = -1;
+  @State annotationTextValue: string = 'Text';
+  @State annotationFontValue: string = 'SansSerif plain 12';
+  @State annotationColorValue: string = '#000000';
+  @State annotationHAlignValue: string = 'center';
+  @State annotationVAlignValue: string = 'base';
+  @State annotationImageSourceValue: string = '';
+  @State annotationImageWidthValue: string = '80';
+  @State annotationImageHeightValue: string = '60';
+  @State annotationScaleValue: string = 'fit';
   @State mergeChooser: boolean = false;
   @State mergeCircuitNames: string[] = [];
   @State mergeSourceLabel: string = '';
@@ -393,6 +444,7 @@ export struct CircDocumentPanel {
   private hierarchyRoot: HierarchyNode | null = null;
   private hierarchyScope: HierarchyNode | null = null;
   private hierarchyRootCircuit: string = '';
+  private pokePanelSourceCircuit: string = '';
   private controller: SimulationController = new SimulationController();
   private preferencesStore: PreferencesStore = new PreferencesStore();
   private userChangedSpeed: boolean = false;
@@ -1520,6 +1572,15 @@ export struct CircDocumentPanel {
     }
     for (let i: number = circuit.components.length - 1; i >= 0; i--) {
       const component: CircComponent = circuit.components[i];
+      if (isAnnotationComponent(component)) {
+        const bounds: AnnotationBounds | null = annotationBounds(component,
+          component.loc.x, component.loc.y);
+        if (bounds !== null && point.x >= bounds.minX && point.x <= bounds.maxX &&
+          point.y >= bounds.minY && point.y <= bounds.maxY) {
+          return i;
+        }
+        continue;
+      }
       const box: EditBox = editComponentBox(component, component.loc);
       if (pointInEditBox(point, box)) {
         return i;
@@ -1925,6 +1986,10 @@ export struct CircDocumentPanel {
     const editor: CircProjectEditor | null = this.editor;
     if (editor === null || this.selectedIndex < 0) {
       this.status = '请先选择一个组件';
+      return;
+    }
+    if (this.isSelectedAnnotation()) {
+      this.openEditAnnotationSelection();
       return;
     }
     const changes: CircComponentChanges = {
@@ -2924,11 +2989,296 @@ export struct CircDocumentPanel {
   }
 
   /* ---------------------------------------------------------------- */
+  /* Canvas annotations (upstream Base Text/Image components)          */
+  /* ---------------------------------------------------------------- */
+
+  private isSelectedAnnotation(): boolean {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || this.selectedIndex < 0 ||
+      this.selectedIndex >= circuit.components.length) {
+      return false;
+    }
+    return isAnnotationComponent(circuit.components[this.selectedIndex]);
+  }
+
+  private openAddTextAnnotation(): void {
+    if (!this.editMode || this.editor === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    this.annotationMode = 'text';
+    this.annotationEditIndex = -1;
+    this.annotationTextValue = 'Text';
+    this.annotationFontValue = 'SansSerif plain 12';
+    this.annotationColorValue = DEFAULT_COLOR;
+    this.annotationHAlignValue = DEFAULT_HALIGN;
+    this.annotationVAlignValue = DEFAULT_VALIGN;
+    this.annotationPanelOpen = true;
+    this.hierarchyOpen = false;
+    this.pokePanelOpen = false;
+    this.status = '编辑文字注释后保存';
+  }
+
+  private openAddImageAnnotation(): void {
+    if (!this.editMode || this.editor === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    this.annotationMode = 'image';
+    this.annotationEditIndex = -1;
+    this.annotationImageSourceValue = '';
+    this.annotationImageWidthValue = '80';
+    this.annotationImageHeightValue = '60';
+    this.annotationScaleValue = DEFAULT_SCALE;
+    this.annotationPanelOpen = true;
+    this.hierarchyOpen = false;
+    this.pokePanelOpen = false;
+    this.status = '编辑图片注释后保存';
+  }
+
+  private openEditAnnotationSelection(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (!this.editMode || circuit === null || this.selectedIndex < 0 ||
+      this.selectedIndex >= circuit.components.length) {
+      this.status = '请先在编辑模式选择一个注释';
+      return;
+    }
+    const component: CircComponent = circuit.components[this.selectedIndex];
+    if (!isAnnotationComponent(component)) {
+      this.status = '当前选中组件不是文字或图片注释';
+      return;
+    }
+    this.annotationEditIndex = this.selectedIndex;
+    if (isTextAnnotation(component)) {
+      this.annotationMode = 'text';
+      this.annotationTextValue = component.attributes['text'] ?? '';
+      this.annotationFontValue = component.attributes['font'] ?? 'SansSerif plain 12';
+      this.annotationColorValue = component.attributes['color'] ?? DEFAULT_COLOR;
+      this.annotationHAlignValue = normalizeHAlign(component.attributes['halign']);
+      this.annotationVAlignValue = normalizeVAlign(component.attributes['valign']);
+    } else {
+      this.annotationMode = 'image';
+      this.annotationImageSourceValue = component.attributes['image'] ?? '';
+      this.annotationImageWidthValue = String(annotationImageWidth(component));
+      this.annotationImageHeightValue = String(annotationImageHeight(component));
+      this.annotationScaleValue = normalizeImageScale(component.attributes['scale']);
+    }
+    this.annotationPanelOpen = true;
+    this.hierarchyOpen = false;
+    this.pokePanelOpen = false;
+    this.status = '编辑注释 #' + String(this.selectedIndex);
+  }
+
+  private annotationPlacementLoc(): CircPoint {
+    const width: number = this.canvasCtx.width;
+    const height: number = this.canvasCtx.height;
+    let wx: number = 100;
+    let wy: number = 100;
+    if (width > 0 && height > 0) {
+      const point: CircPoint = this.toWorld(width / 2, height / 2);
+      wx = snapToGrid(point.x);
+      wy = snapToGrid(point.y);
+    } else {
+      wx = snapToGrid(this.panX * -1 / Math.max(0.1, this.zoom) + 100);
+      wy = snapToGrid(this.panY * -1 / Math.max(0.1, this.zoom) + 100);
+    }
+    return { x: wx, y: wy };
+  }
+
+  private submitAnnotationPanel(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    try {
+      if (this.annotationMode === 'text') {
+        if (!isValidAnnotationColor(this.annotationColorValue)) {
+          this.status = '颜色格式无效，请使用 #rrggbb';
+          return;
+        }
+        const attributes: Record<string, string> = textAnnotationAttributes(
+          this.annotationTextValue, this.annotationFontValue, this.annotationColorValue,
+          this.annotationHAlignValue, this.annotationVAlignValue);
+        if (this.annotationEditIndex >= 0) {
+          if (editor.updateComponentAttributes(this.annotationEditIndex, attributes)) {
+            this.recordEditAction('编辑文字注释');
+            this.annotationPanelOpen = false;
+            this.rebuildAfterEdit('已更新文字注释');
+          } else {
+            this.status = '文字注释没有变化';
+          }
+        } else {
+          const loc: CircPoint = this.annotationPlacementLoc();
+          const libName: string = editor.resolveLibraryName(ANNOTATION_LIBRARY);
+          const index: number = editor.addComponent(libName, ANNOTATION_TEXT, loc, attributes);
+          this.recordEditAction('添加文字注释');
+          this.annotationPanelOpen = false;
+          this.selectComponent(index);
+          this.rebuildAfterEdit('已添加文字注释 #' + String(index));
+        }
+      } else {
+        const width: number = Number(this.annotationImageWidthValue.trim());
+        const height: number = Number(this.annotationImageHeightValue.trim());
+        if (!Number.isFinite(width) || !Number.isFinite(height) ||
+          width < 1 || height < 1 || width > 4096 || height > 4096 ||
+          !Number.isInteger(width) || !Number.isInteger(height)) {
+          this.status = '图片宽高需为 1..4096 的整数';
+          return;
+        }
+        const attributes: Record<string, string> = imageAnnotationAttributes(
+          this.annotationImageSourceValue, width, height, this.annotationScaleValue);
+        if (this.annotationEditIndex >= 0) {
+          if (editor.updateComponentAttributes(this.annotationEditIndex, attributes)) {
+            this.recordEditAction('编辑图片注释');
+            this.annotationPanelOpen = false;
+            this.rebuildAfterEdit('已更新图片注释');
+          } else {
+            this.status = '图片注释没有变化';
+          }
+        } else {
+          const loc: CircPoint = this.annotationPlacementLoc();
+          const libName: string = editor.resolveLibraryName(ANNOTATION_LIBRARY);
+          const index: number = editor.addComponent(libName, ANNOTATION_IMAGE, loc, attributes);
+          this.recordEditAction('添加图片注释');
+          this.annotationPanelOpen = false;
+          this.selectComponent(index);
+          this.rebuildAfterEdit('已添加图片注释 #' + String(index));
+        }
+      }
+    } catch (err) {
+      this.status = '注释编辑失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Hierarchy / subcircuit state interaction                           */
+  /* ---------------------------------------------------------------- */
+
+  private applyPokeMapped(mappedId: string, component: CircComponent | null): void {
+    const result: PokeResult = pokeMappedComponent(this.mapping, mappedId, component);
+    if (result.changed) {
+      this.runSimulation();
+    }
+    if (this.hierarchyOpen) {
+      this.refreshHierarchyPanel();
+    }
+    this.status = result.message;
+    this.redraw();
+  }
+
+  private pokeHierarchyTarget(target: PokeTarget): void {
+    const project: CircProject | null = this.project;
+    const node: HierarchyNode | null = this.hierarchyScope;
+    if (project === null || node === null) {
+      return;
+    }
+    const circuit: CircCircuit | null = project.circuit(node.circuitName);
+    if (circuit === null || target.componentIndex < 0 ||
+      target.componentIndex >= circuit.components.length) {
+      return;
+    }
+    this.applyPokeMapped(target.mappedId, circuit.components[target.componentIndex]);
+  }
+
+  private pokePanelTarget(target: PokeTarget): void {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      return;
+    }
+    const circuit: CircCircuit | null = project.circuit(this.pokePanelSourceCircuit);
+    if (circuit === null || target.componentIndex < 0 ||
+      target.componentIndex >= circuit.components.length) {
+      return;
+    }
+    this.applyPokeMapped(target.mappedId, circuit.components[target.componentIndex]);
+    this.refreshPokePanelValues();
+  }
+
+  private refreshPokePanelValues(): void {
+    const values: string[] = [];
+    for (let i: number = 0; i < this.pokePanelTargets.length; i++) {
+      values.push(describePokeTarget(this.mapping, this.pokePanelTargets[i], this.simulation));
+    }
+    this.pokePanelValues = values;
+  }
+
+  private openInstancePokePanel(component: CircComponent, index: number): void {
+    const project: CircProject | null = this.project;
+    if (project === null || project.circuit(component.name) === null) {
+      this.status = '该组件不支持 Poke: ' + component.name;
+      this.redraw();
+      return;
+    }
+    const targets: PokeTarget[] = collectInstancePokeTargets(
+      project, this.mapping, component, index);
+    this.pokePanelSourceCircuit = component.name;
+    this.pokePanelTitle = '子电路实例 ' + component.name + ' 交互';
+    this.pokePanelTargets = targets;
+    const values: string[] = [];
+    for (let i: number = 0; i < targets.length; i++) {
+      values.push(describePokeTarget(this.mapping, targets[i], this.simulation));
+    }
+    this.pokePanelValues = values;
+    this.pokePanelOpen = true;
+    this.hierarchyOpen = false;
+    this.annotationPanelOpen = false;
+    this.status = targets.length === 0 ?
+      '该子电路没有可从外部 Poke 的控件（边界输入由上级网络驱动）' :
+      this.pokePanelTitle;
+    this.redraw();
+  }
+
+  private pokeAtWorld(point: CircPoint): boolean {
+    const circuit: CircCircuit | null = this.circuit;
+    const mapping: CircuitMappingResult | null = this.mapping;
+    if (circuit === null || mapping === null) {
+      return false;
+    }
+    for (let i: number = circuit.components.length - 1; i >= 0; i--) {
+      const component: CircComponent = circuit.components[i];
+      if (isAnnotationComponent(component)) {
+        continue;
+      }
+      if (component.name === 'Pin') {
+        const pin: PinBinding | null = mapping.pinAt(i);
+        if (pin === null || pin.output) {
+          continue;
+        }
+        const box: Box = this.pinBox(component);
+        if (point.x >= box.x - PIN_HIT_PAD && point.x <= box.x + box.w + PIN_HIT_PAD &&
+          point.y >= box.y - PIN_HIT_PAD && point.y <= box.y + box.h + PIN_HIT_PAD) {
+          this.applyPokeMapped('c' + String(i), component);
+          return true;
+        }
+        continue;
+      }
+      const box: EditBox = editComponentBox(component, component.loc);
+      if (pointInEditBox(point, box)) {
+        if (isPokeableComponentName(component.name)) {
+          this.applyPokeMapped('c' + String(i), component);
+          return true;
+        }
+        if (this.project !== null && this.project.circuit(component.name) !== null) {
+          this.openInstancePokePanel(component, i);
+          return true;
+        }
+        this.status = '该组件不支持 Poke: ' + component.name;
+        this.redraw();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /* ---------------------------------------------------------------- */
   /* Hierarchy / subcircuit scope navigation (read-only inspection)   */
   /* ---------------------------------------------------------------- */
 
   private openHierarchyPanel(): void {
     this.hierarchyOpen = true;
+    this.annotationPanelOpen = false;
+    this.pokePanelOpen = false;
     this.statsPanelOpen = false;
     this.historyPanelOpen = false;
     this.mergeChooser = false;
@@ -3011,6 +3361,13 @@ export struct CircDocumentPanel {
     this.hierarchyReadonly = !scope.root;
     this.hierarchyRows = buildHierarchyRows(project, root, scope, this.mapping, this.simulation);
     this.hierarchyDetailLines = hierarchyScopeLines(project, scope, this.mapping, this.simulation);
+    const targets: PokeTarget[] = collectScopePokeTargets(project, this.mapping, scope);
+    const values: string[] = [];
+    for (let i: number = 0; i < targets.length; i++) {
+      values.push(describePokeTarget(this.mapping, targets[i], this.simulation));
+    }
+    this.hierarchyPokeTargets = targets;
+    this.hierarchyPokeValues = values;
   }
 
   private undoEdit(): void {
@@ -4589,9 +4946,17 @@ export struct CircDocumentPanel {
     for (let i: number = 0; i < indices.length; i++) {
       const component: CircComponent = circuit.components[indices[i]];
       const loc: CircPoint = this.displayLoc(component, indices[i]);
-      const box: EditBox = editComponentBox(component, loc);
       ctx.lineWidth = 2;
       ctx.strokeStyle = indices.length === 1 ? '#fbbf24' : '#fde68a';
+      if (isAnnotationComponent(component)) {
+        const bounds: AnnotationBounds | null = annotationBounds(component, loc.x, loc.y);
+        if (bounds !== null) {
+          ctx.strokeRect(bounds.minX - 3, bounds.minY - 3,
+            bounds.maxX - bounds.minX + 6, bounds.maxY - bounds.minY + 6);
+        }
+        continue;
+      }
+      const box: EditBox = editComponentBox(component, loc);
       this.roundRect(ctx, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 6);
       ctx.stroke();
     }
@@ -4654,6 +5019,10 @@ export struct CircDocumentPanel {
     this.hierarchyRoot = null;
     this.hierarchyScope = null;
     this.hierarchyRootCircuit = '';
+    this.annotationPanelOpen = false;
+    this.pokePanelOpen = false;
+    this.hierarchyPokeTargets = [];
+    this.hierarchyPokeValues = [];
     let targetName: string = circuitName.length > 0 ? circuitName : project.mainName;
     if (project.circuit(targetName) === null) {
       targetName = project.mainName;
@@ -4911,27 +5280,7 @@ export struct CircDocumentPanel {
 
   private handleTap(sx: number, sy: number): void {
     const p: CircPoint = this.toWorld(sx, sy);
-    const circuit: CircCircuit | null = this.circuit;
-    const mapping: CircuitMappingResult | null = this.mapping;
-    if (circuit === null || mapping === null) {
-      return;
-    }
-    for (let i: number = circuit.components.length - 1; i >= 0; i--) {
-      const component: CircComponent = circuit.components[i];
-      if (component.name !== 'Pin') {
-        continue;
-      }
-      const pin: PinBinding | null = mapping.pinAt(i);
-      if (pin === null || pin.output) {
-        continue;
-      }
-      const box: Box = this.pinBox(component);
-      if (p.x >= box.x - PIN_HIT_PAD && p.x <= box.x + box.w + PIN_HIT_PAD &&
-        p.y >= box.y - PIN_HIT_PAD && p.y <= box.y + box.h + PIN_HIT_PAD) {
-        this.togglePinAt(i);
-        return;
-      }
-    }
+    this.pokeAtWorld(p);
   }
 
   private pinBox(component: CircComponent): Box {
@@ -5039,21 +5388,33 @@ export struct CircDocumentPanel {
       const component: CircComponent = components[i];
       const loc: CircPoint = this.displayLoc(component, i);
       if (viewport !== null) {
-        let extent: number = 140;
-        if (component.name === 'Probe') {
-          extent = 150;
-        } else if (component.name !== 'Pin') {
-          const sizeText: string = CircDocumentPanel.attr(component, 'size', '50');
-          const parsedSize: number = Number(sizeText);
-          const size: number = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 50;
-          extent = size + 160;
-        }
-        if (loc.x + extent < viewport.minX || loc.x - extent > viewport.maxX ||
-          loc.y + extent < viewport.minY || loc.y - extent > viewport.maxY) {
-          continue;
+        if (isAnnotationComponent(component)) {
+          const annotationBox: AnnotationBounds | null =
+            annotationBounds(component, loc.x, loc.y);
+          if (annotationBox !== null &&
+            (annotationBox.maxX < viewport.minX - 8 || annotationBox.minX > viewport.maxX + 8 ||
+              annotationBox.maxY < viewport.minY - 8 || annotationBox.minY > viewport.maxY + 8)) {
+            continue;
+          }
+        } else {
+          let extent: number = 140;
+          if (component.name === 'Probe') {
+            extent = 150;
+          } else if (component.name !== 'Pin') {
+            const sizeText: string = CircDocumentPanel.attr(component, 'size', '50');
+            const parsedSize: number = Number(sizeText);
+            const size: number = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 50;
+            extent = size + 160;
+          }
+          if (loc.x + extent < viewport.minX || loc.x - extent > viewport.maxX ||
+            loc.y + extent < viewport.minY || loc.y - extent > viewport.maxY) {
+            continue;
+          }
         }
       }
-      if (component.name === 'Pin') {
+      if (isAnnotationComponent(component)) {
+        this.drawAnnotation(ctx, component, loc);
+      } else if (component.name === 'Pin') {
         this.drawPin(ctx, component, i, loc);
       } else if (component.name === 'Probe') {
         this.drawProbe(ctx, component, i, loc);
@@ -5061,6 +5422,80 @@ export struct CircDocumentPanel {
         this.drawGate(ctx, component, i, loc);
       }
     }
+  }
+
+  private drawAnnotation(ctx: CanvasRenderer, component: CircComponent,
+    loc: CircPoint): void {
+    if (isTextAnnotation(component)) {
+      const font: AnnotationFont = parseAnnotationFont(component.attributes['font']);
+      const text: string = component.attributes['text'] ?? '';
+      const computedBounds: AnnotationBounds | null =
+        annotationBounds(component, loc.x, loc.y);
+      if (computedBounds === null) {
+        return;
+      }
+      const bounds: AnnotationBounds = computedBounds;
+      const rawColor: string = component.attributes['color'] ?? '#000000';
+      let color: string = rawColor;
+      if (!this.lightMode && (rawColor === '#000000' || rawColor === '#000')) {
+        color = '#e2e8f0';
+      }
+      const stylePrefix: string = (font.italic ? 'italic ' : '') + (font.bold ? 'bold ' : '');
+      ctx.font = stylePrefix + String(font.size) + 'px ' + font.family;
+      ctx.fillStyle = color;
+      ctx.textBaseline = 'top';
+      const halign: string = normalizeHAlign(component.attributes['halign']);
+      if (halign === 'left') {
+        ctx.textAlign = 'left';
+      } else if (halign === 'right') {
+        ctx.textAlign = 'right';
+      } else {
+        ctx.textAlign = 'center';
+      }
+      const lines: string[] = text.split('\n');
+      const lineHeight: number = font.size * 1.25;
+      const anchorX: number = halign === 'left' ? bounds.minX :
+        (halign === 'right' ? bounds.maxX : (bounds.minX + bounds.maxX) / 2);
+      for (let i: number = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], anchorX, bounds.minY + i * lineHeight);
+      }
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      return;
+    }
+    if (!isImageAnnotation(component)) {
+      return;
+    }
+    const computedBox: AnnotationBounds | null = annotationBounds(component, loc.x, loc.y);
+    if (computedBox === null) {
+      return;
+    }
+    const box: AnnotationBounds = computedBox;
+    const width: number = Math.max(1, box.maxX - box.minX);
+    const height: number = Math.max(1, box.maxY - box.minY);
+    ctx.fillStyle = this.lightMode ? '#e2e8f0' : '#1e293b';
+    ctx.fillRect(box.minX, box.minY, width, height);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(box.minX, box.minY, width, height);
+    ctx.beginPath();
+    ctx.moveTo(box.minX, box.minY);
+    ctx.lineTo(box.maxX, box.maxY);
+    ctx.moveTo(box.minX, box.maxY);
+    ctx.lineTo(box.maxX, box.minY);
+    ctx.stroke();
+    const rawSource: string | undefined = component.attributes['image'];
+    const labelSize: number = Math.min(12, Math.max(8, Math.min(width / 6, height / 3)));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = String(labelSize) + 'px sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Image', box.minX + width / 2, box.minY + height / 2 - 4);
+    ctx.font = String(Math.max(7, labelSize - 3)) + 'px sans-serif';
+    ctx.fillText(annotationImageSourceName(rawSource), box.minX + width / 2,
+      box.minY + height / 2 + labelSize + 2);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
   }
 
   private componentValueText(index: number): string {
@@ -5444,7 +5879,198 @@ export struct CircDocumentPanel {
       .alignItems(VerticalAlign.Center)
       .padding({ left: 16, right: 16, bottom: 6 })
 
-      if (this.hierarchyOpen) {
+      if (this.annotationPanelOpen) {
+        Scroll() {
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text(this.annotationEditIndex >= 0 ? '编辑注释' : '添加注释')
+                .fontSize(14)
+                .fontWeight(600)
+                .fontColor(this.textColor())
+                .layoutWeight(1)
+              Text('关闭')
+                .fontSize(12)
+                .fontColor(this.mutedColor())
+                .padding(8)
+                .onClick(() => {
+                  this.annotationPanelOpen = false;
+                  this.redraw();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            if (this.annotationMode === 'text') {
+              Text('文本').fontSize(11).fontColor(this.mutedColor())
+              TextInput({ text: this.annotationTextValue })
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
+                .onChange((value: string): void => {
+                  this.annotationTextValue = value;
+                })
+              Text('字体（族 样式 字号）').fontSize(11).fontColor(this.mutedColor())
+              TextInput({ text: this.annotationFontValue })
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
+                .onChange((value: string): void => {
+                  this.annotationFontValue = value;
+                })
+              Text('颜色（#rrggbb）').fontSize(11).fontColor(this.mutedColor())
+              TextInput({ text: this.annotationColorValue })
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
+                .onChange((value: string): void => {
+                  this.annotationColorValue = value;
+                })
+              Row({ space: 8 }) {
+                Text('水平对齐').fontSize(11).fontColor(this.mutedColor())
+                TextInput({ text: this.annotationHAlignValue })
+                  .fontSize(13)
+                  .fontColor(this.textColor())
+                  .backgroundColor(this.cardColor())
+                  .layoutWeight(1)
+                  .onChange((value: string): void => {
+                    this.annotationHAlignValue = value;
+                  })
+              }.width('100%')
+              Row({ space: 8 }) {
+                Text('垂直对齐').fontSize(11).fontColor(this.mutedColor())
+                TextInput({ text: this.annotationVAlignValue })
+                  .fontSize(13)
+                  .fontColor(this.textColor())
+                  .backgroundColor(this.cardColor())
+                  .layoutWeight(1)
+                  .onChange((value: string): void => {
+                    this.annotationVAlignValue = value;
+                  })
+              }.width('100%')
+            } else {
+              Text('图片来源（文件路径或 data:image/...;base64,...）')
+                .fontSize(11).fontColor(this.mutedColor())
+              TextInput({ text: this.annotationImageSourceValue })
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
+                .onChange((value: string): void => {
+                  this.annotationImageSourceValue = value;
+                })
+              Row({ space: 8 }) {
+                Column() {
+                  Text('宽度').fontSize(11).fontColor(this.mutedColor())
+                  TextInput({ text: this.annotationImageWidthValue })
+                    .fontSize(13)
+                    .fontColor(this.textColor())
+                    .backgroundColor(this.cardColor())
+                    .onChange((value: string): void => {
+                      this.annotationImageWidthValue = value;
+                    })
+                }.layoutWeight(1)
+                Column() {
+                  Text('高度').fontSize(11).fontColor(this.mutedColor())
+                  TextInput({ text: this.annotationImageHeightValue })
+                    .fontSize(13)
+                    .fontColor(this.textColor())
+                    .backgroundColor(this.cardColor())
+                    .onChange((value: string): void => {
+                      this.annotationImageHeightValue = value;
+                    })
+                }.layoutWeight(1)
+              }.width('100%')
+              Text('缩放（fit/stretch/cover）').fontSize(11).fontColor(this.mutedColor())
+              TextInput({ text: this.annotationScaleValue })
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
+                .onChange((value: string): void => {
+                  this.annotationScaleValue = value;
+                })
+              Text('Harmony 端图片注释显示占位框与来源名称，.circ 中保留原始来源字符串').fontSize(10)
+                .fontColor(this.mutedColor())
+            }
+            Row({ space: 8 }) {
+              Text('保存')
+                .fontSize(13)
+                .fontColor('#0b1220')
+                .fontWeight(600)
+                .backgroundColor(this.accentColor())
+                .borderRadius(8)
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .onClick(() => {
+                  this.submitAnnotationPanel();
+                })
+              Text('取消')
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .onClick(() => {
+                  this.annotationPanelOpen = false;
+                  this.redraw();
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.pokePanelOpen) {
+        Column() {
+          Row({ space: 8 }) {
+            Text(this.pokePanelTitle)
+              .fontSize(14)
+              .fontWeight(600)
+              .fontColor(this.textColor())
+              .layoutWeight(1)
+            Text('关闭')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .padding(8)
+              .onClick(() => {
+                this.pokePanelOpen = false;
+                this.redraw();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: 12, right: 12, top: 6, bottom: 4 })
+          if (this.pokePanelTargets.length === 0) {
+            Text('该子电路没有可从外部 Poke 的控件（边界输入由上级网络驱动）')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+              .padding(12)
+          } else {
+            Scroll() {
+              Column() {
+                ForEach(this.pokePanelTargets, (target: PokeTarget, index: number) => {
+                  Text(target.label + ': ' +
+                    (index < this.pokePanelValues.length && this.pokePanelValues[index].length > 0 ?
+                      this.pokePanelValues[index] : '-') + '  [点击切换]')
+                    .fontSize(12)
+                    .fontColor(this.accentColor())
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .border({ width: { bottom: 1 }, color: '#16233a' })
+                    .onClick(() => {
+                      this.pokePanelTarget(target);
+                    })
+                }, (target: PokeTarget, index: number) => target.mappedId + ':' + index)
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .layoutWeight(1)
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.hierarchyOpen) {
         Column() {
           Row({ space: 8 }) {
             Text('层次与状态')
@@ -5544,6 +6170,31 @@ export struct CircDocumentPanel {
                   .width('100%')
                   .padding({ left: 12, right: 12, top: 2, bottom: 2 })
               }, (line: string, index: number) => index + ':' + line)
+              Text('—— 交互 Poke（点击切换） ——')
+                .fontSize(11)
+                .fontColor(this.accentColor())
+                .width('100%')
+                .padding({ left: 12, right: 12, top: 12, bottom: 4 })
+              if (this.hierarchyPokeTargets.length === 0) {
+                Text('此范围没有可切换的输入控件')
+                  .fontSize(11)
+                  .fontColor(this.mutedColor())
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 2, bottom: 2 })
+              }
+              ForEach(this.hierarchyPokeTargets, (target: PokeTarget, index: number) => {
+                Text(target.label + ': ' +
+                  (index < this.hierarchyPokeValues.length && this.hierarchyPokeValues[index].length > 0 ?
+                    this.hierarchyPokeValues[index] : '-') + '  [点击切换]')
+                  .fontSize(11)
+                  .fontColor(this.accentColor())
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                  .border({ width: { bottom: 1 }, color: '#16233a' })
+                  .onClick(() => {
+                    this.pokeHierarchyTarget(target);
+                  })
+              }, (target: PokeTarget, index: number) => target.mappedId + ':' + index)
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
@@ -6478,7 +7129,36 @@ export struct CircDocumentPanel {
 
       if (this.editMode && !this.catalogOpen) {
         Column() {
-          if (this.selectedIndex >= 0) {
+          if (this.selectedIndex >= 0 && this.isSelectedAnnotation()) {
+            Row({ space: 8 }) {
+              Text('注释: ' + this.selectedName)
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor(this.textColor())
+                .layoutWeight(1)
+              Text('编辑注释')
+                .fontSize(12)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.cardColor())
+                .borderRadius(8)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.openEditAnnotationSelection();
+                })
+              Text('删除')
+                .fontSize(12)
+                .fontColor('#fca5a5')
+                .backgroundColor('#2a1518')
+                .borderRadius(8)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.deleteSelected();
+                })
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .alignItems(VerticalAlign.Center)
+          } else if (this.selectedIndex >= 0) {
             CircPropertyPanel({
               selectedIndex: this.selectedIndex,
               componentName: this.selectedName,
@@ -6805,6 +7485,26 @@ export struct CircDocumentPanel {
               } else {
                 this.openAppearancePanel();
               }
+            }
+          })
+          CircActionButton({
+            label: '文字',
+            highlighted: this.annotationPanelOpen && this.annotationMode === 'text',
+            onTap: (): void => {
+              this.openAddTextAnnotation();
+            }
+          })
+          CircActionButton({
+            label: '图片',
+            highlighted: this.annotationPanelOpen && this.annotationMode === 'image',
+            onTap: (): void => {
+              this.openAddImageAnnotation();
+            }
+          })
+          CircActionButton({
+            label: '改注释',
+            onTap: (): void => {
+              this.openEditAnnotationSelection();
             }
           })
         }

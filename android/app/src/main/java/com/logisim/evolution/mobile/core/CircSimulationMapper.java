@@ -825,6 +825,7 @@ public final class CircSimulationMapper {
             case "soc", "systemonachip", "system-on-a-chip" -> "Soc";
             case "hdl-ip", "hdlip", "hdl" -> "HDL-IP";
             case "tcl" -> "TCL";
+            case "base" -> "Base";
             default -> null;
         };
     }
@@ -1085,6 +1086,13 @@ public final class CircSimulationMapper {
             }
             case "Soc" -> mapSoc(context, id, lib, component);
             case "HDL-IP", "TCL" -> mapHdlTcl(context, id, lib, component);
+            case "Base" -> {
+                // Canvas annotations (Text/Image) have no simulation ports. The id counter
+                // still advances in mapInternal, so later component ids stay index-aligned.
+                if (!"Text".equals(name) && !"Image".equals(name)) {
+                    throw unsupported(context, component, lib);
+                }
+            }
             default -> throw unsupported(context, component, lib);
         }
     }
@@ -3759,21 +3767,36 @@ public final class CircSimulationMapper {
                 }
             }
             Long rootSource = null;
+            int sourceCount = 0;
             for (final var node : componentNodes) {
-                if (regularSources.contains(node)
-                        && (rootSource == null || node < rootSource)) {
-                    rootSource = node;
-                }
-            }
-            if (rootSource == null) {
-                for (final var node : componentNodes) {
-                    if (pullSources.contains(node)
-                            && (rootSource == null || node < rootSource)) {
+                if (regularSources.contains(node)) {
+                    sourceCount++;
+                    if (rootSource == null || node < rootSource) {
                         rootSource = node;
                     }
                 }
             }
             if (rootSource == null) {
+                for (final var node : componentNodes) {
+                    if (pullSources.contains(node)) {
+                        sourceCount++;
+                        if (rootSource == null || node < rootSource) {
+                            rootSource = node;
+                        }
+                    }
+                }
+            }
+            if (rootSource == null) {
+                continue;
+            }
+            if (sourceCount > 1) {
+                // Multiple drivers on the same bit thread must merge across every splitter
+                // end (a splitter is just wiring), so allow flow in both directions and
+                // let net resolution report the conflict on both sides.
+                for (final int edgeIndex : componentEdges) {
+                    final var edge = edges.get(edgeIndex);
+                    edge.info.bitDirections[edge.bitIndex] = 3;
+                }
                 continue;
             }
             final var reached = new HashSet<Long>();

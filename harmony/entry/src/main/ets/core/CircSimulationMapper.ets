@@ -1812,6 +1812,12 @@ export class CircuitMappingResult {
 }
 
 /** Entry point: maps a parsed CircCircuit into Simulator inputs. */
+class AnnotationNoopEvaluator implements Evaluator {
+  evaluate(_node: ComponentNode, _inputs: Value[]): Value[] {
+    return [];
+  }
+}
+
 export class CircuitSimulationMapper {
   static mapCircuit(circuit: CircCircuit): CircuitMappingResult {
     if (circuit === null || circuit === undefined) {
@@ -2238,6 +2244,18 @@ export class CircuitSimulationMapper {
     wiringStates: MappedWiringState[], ttls: MappedTtl[],
     hdlTcls: MappedHdlTcl[], socs: MappedSoc[]): BuiltComponent {
     const name: string = component.name;
+    if (name === 'Text' || name === 'Image') {
+      // Upstream Base canvas annotations have no simulation ports.
+      const annotationNode: ComponentNode = new ComponentNode('c' + index,
+        new Array<Port>(0), new Array<Port>(0), new AnnotationNoopEvaluator());
+      return {
+        node: annotationNode,
+        ports: new Array<PortDef>(0),
+        label: '',
+        pin: null,
+        probe: null
+      };
+    }
     const hdlTclName: string = CircuitSimulationMapper.hdlTclName(name);
     if (hdlTclName.length > 0) {
       return CircuitSimulationMapper.mapHdlTcl(component, index, hdlTcls, hdlTclName);
@@ -2333,7 +2351,11 @@ export class CircuitSimulationMapper {
   private static mapPin(component: CircComponent, index: number,
     pins: PinBinding[]): BuiltComponent {
     const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    CircuitSimulationMapper.checkKnownAttributes(component,
+      ['facing', 'width', 'output', 'type', 'tristate', 'behavior', 'pull',
+        'label', 'labelloc', 'labelfont', 'radix', 'appearance', 'initial'], ctx);
     const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    CircuitSimulationMapper.readFacing(component, 'east', ctx);
     const label: string = CircuitSimulationMapper.readLabel(component);
     const id: string = 'c' + index;
 
@@ -2358,12 +2380,19 @@ export class CircuitSimulationMapper {
       const behavior: string = behaviorRaw.trim().toLowerCase();
       if (behavior === 'tristate') {
         tristate = true;
-      } else if (behavior === 'simple') {
+      } else if (behavior === 'simple' || behavior === 'pullup' ||
+        behavior === 'pulldown') {
         tristate = false;
-      } else if (behavior === 'pullup' || behavior === 'pulldown') {
-        throw new Error(ctx + ': Pin behavior "' + behaviorRaw + '" is not supported');
       } else {
         throw new Error(ctx + ': invalid Pin behavior "' + behaviorRaw + '"');
+      }
+    } else if (CircuitSimulationMapper.readAttr(component, 'pull') !== undefined) {
+      const pullRaw: string = CircuitSimulationMapper.readAttr(component, 'pull') as string;
+      const pullValue: string = pullRaw.trim().toLowerCase();
+      if (pullValue === 'up' || pullValue === 'down') {
+        tristate = false;
+      } else {
+        throw new Error(ctx + ': invalid Pin pull "' + pullRaw + '"');
       }
     } else if (CircuitSimulationMapper.readAttr(component, 'tristate') !== undefined) {
       tristate = CircuitSimulationMapper.readBool(component, 'tristate', false, ctx);
@@ -2374,10 +2403,6 @@ export class CircuitSimulationMapper {
 
     const state: boolean[] = new Array<boolean>(width);
     if (output) {
-      for (let i: number = 0; i < width; i++) {
-        state[i] = false;
-      }
-    } else if (tristate) {
       for (let i: number = 0; i < width; i++) {
         state[i] = false;
       }
@@ -2410,7 +2435,13 @@ export class CircuitSimulationMapper {
   private static mapProbe(component: CircComponent, index: number,
     probes: ProbeBinding[]): BuiltComponent {
     const ctx: string = CircuitSimulationMapper.componentContext(component, index);
-    const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    CircuitSimulationMapper.checkKnownAttributes(component,
+      ['facing', 'width', 'label', 'labelloc', 'labelfont', 'radix', 'appearance'],
+      ctx);
+    CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const hasWidth: boolean = CircuitSimulationMapper.readAttr(component, 'width') !== undefined;
+    const width: number = hasWidth ?
+      CircuitSimulationMapper.readWidth(component, 1, ctx) : 1;
     const label: string = CircuitSimulationMapper.readLabel(component);
     const id: string = 'c' + index;
     const state: boolean[] = new Array<boolean>(width);
@@ -2425,20 +2456,26 @@ export class CircuitSimulationMapper {
       upstreamIndex: 0,
       isOutput: false,
       nodeIndex: 0,
-      width: width,
+      width: hasWidth ? width : 0,
       dx: 0,
-      dy: 0
+      dy: 0,
+      flexibleWidth: !hasWidth
     };
     return { node: node, ports: ports, label: label, pin: null, probe: binding };
   }
 
   private static mapConstantSource(component: CircComponent, index: number): BuiltComponent {
     const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const name: string = component.name;
+    const allowed: string[] = name === 'Constant' ?
+      ['facing', 'width', 'value'] : ['facing', 'width'];
+    CircuitSimulationMapper.checkKnownAttributes(component, allowed, ctx);
     const width: number = CircuitSimulationMapper.readWidth(component, 1, ctx);
+    CircuitSimulationMapper.readFacing(component,
+      name === 'Power' ? 'north' : (name === 'Ground' ? 'south' : 'east'), ctx);
     const label: string = CircuitSimulationMapper.readLabel(component);
     const id: string = 'c' + index;
     const state: boolean[] = new Array<boolean>(width);
-    const name: string = component.name;
     if (name === 'Power') {
       for (let i: number = 0; i < width; i++) {
         state[i] = true;
