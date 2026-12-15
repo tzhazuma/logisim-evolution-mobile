@@ -45,7 +45,7 @@
 
 import { ComponentNode, Evaluator, MIN_DELAY, Port } from './ComponentNode';
 import { CircProject, pointKey } from './CircProject';
-import type { CircCircuit, CircComponent, CircPoint, CircWire } from './CircProject';
+import type { CircCircuit, CircComponent, CircLibrary, CircPoint, CircWire } from './CircProject';
 import { Endpoint, Net } from './Net';
 import type { Point } from './Net';
 import { PlaRow, PullMode, StandardComponents } from './StandardComponents';
@@ -2235,7 +2235,46 @@ export class CircuitSimulationMapper {
     if (circuit === null) {
       throw new Error('Project has no circuit named "' + name + '"');
     }
-    return CircuitSimulationMapper.mapCircuit(circuit);
+    const libMap: Map<string, string> = new Map<string, string>();
+    for (let i: number = 0; i < project.libraries.length; i++) {
+      const library: CircLibrary = project.libraries[i];
+      const rawDesc: string = library.desc.trim();
+      const canonical: string = rawDesc.startsWith('#') ? rawDesc.substring(1) : rawDesc;
+      libMap.set(library.name, canonical);
+    }
+    let sameLibraries: boolean = true;
+    const resolvedComponents: CircComponent[] = new Array<CircComponent>(circuit.components.length);
+    for (let i: number = 0; i < circuit.components.length; i++) {
+      const component: CircComponent = circuit.components[i];
+      const canonical: string | undefined = libMap.get(component.lib);
+      if (canonical !== undefined && canonical.length > 0 && canonical !== component.lib) {
+        sameLibraries = false;
+        resolvedComponents[i] = {
+          lib: canonical,
+          name: component.name,
+          loc: component.loc,
+          attributes: component.attributes,
+          extraAttributes: component.extraAttributes,
+          preservedElements: component.preservedElements,
+          parts: component.parts
+        };
+      } else {
+        resolvedComponents[i] = component;
+      }
+    }
+    if (sameLibraries) {
+      return CircuitSimulationMapper.mapCircuit(circuit);
+    }
+    const resolvedCircuit: CircCircuit = {
+      name: circuit.name,
+      attributes: circuit.attributes,
+      components: resolvedComponents,
+      wires: circuit.wires,
+      extraAttributes: circuit.extraAttributes,
+      preservedElements: circuit.preservedElements,
+      parts: circuit.parts
+    };
+    return CircuitSimulationMapper.mapCircuit(resolvedCircuit);
   }
 
   private static mapComponent(component: CircComponent, index: number,
@@ -2280,7 +2319,8 @@ export class CircuitSimulationMapper {
       return CircuitSimulationMapper.mapWiringState(component, index, wiringStates);
     }
     if (CircuitSimulationMapper.advancedIoName(name).length > 0 ||
-      (name === 'PLA' && CircuitSimulationMapper.isAdvancedPla(component))) {
+      (name === 'PLA' && (component.lib === 'Input/Output-Extra' ||
+        CircuitSimulationMapper.isAdvancedPla(component)))) {
       return CircuitSimulationMapper.mapAdvancedIo(component, index, advancedIos);
     }
     if (name === 'Pin') {
@@ -3605,20 +3645,21 @@ export class CircuitSimulationMapper {
     if (name === 'D Flip-Flop' || name === 'T Flip-Flop' ||
       name === 'J-K Flip-Flop' || name === 'S-R Flip-Flop') {
       return ['trigger', 'label', 'labelfont', 'appearance',
-        'startunknown', 'memstartunknown'];
+        'startupunknown', 'startunknown', 'memstartunknown'];
     }
     if (name === 'Register') {
       return ['width', 'trigger', 'label', 'labelloc', 'labelfont',
-        'showintab', 'appearance', 'startunknown', 'memstartunknown'];
+        'showintab', 'appearance', 'startupunknown', 'startunknown',
+        'memstartunknown'];
     }
     if (name === 'Counter') {
       return ['width', 'max', 'ongoal', 'trigger', 'label', 'labelloc',
-        'labelfont', 'showintab', 'appearance', 'startunknown',
-        'memstartunknown'];
+        'labelfont', 'showintab', 'appearance', 'startupunknown',
+        'startunknown', 'memstartunknown'];
     }
     if (name === 'Shift Register') {
       return ['width', 'length', 'parallel', 'trigger', 'label', 'labelfont',
-        'appearance', 'startunknown', 'memstartunknown'];
+        'appearance', 'startupunknown', 'startunknown', 'memstartunknown'];
     }
     if (name === 'Random Generator') {
       return ['width', 'seed', 'trigger', 'label', 'labelfont', 'appearance',
@@ -3628,11 +3669,12 @@ export class CircuitSimulationMapper {
       return ['addrwidth', 'datawidth', 'enables', 'type', 'clearpin',
         'trigger', 'asyncread', 'readbehav', 'line', 'misaligned', 'databus',
         'byteenables', 'contents', 'label', 'labelfont', 'labelvisible',
-        'appearance'];
+        'appearance', 'startupunknown', 'startunknown', 'memstartunknown'];
     }
     if (name === 'ROM') {
       return ['addrwidth', 'datawidth', 'line', 'misaligned', 'contents',
-        'label', 'labelfont', 'labelvisible', 'appearance'];
+        'label', 'labelfont', 'labelvisible', 'appearance', 'startupunknown',
+        'startunknown', 'memstartunknown'];
     }
     return [];
   }
@@ -3671,13 +3713,13 @@ export class CircuitSimulationMapper {
         'labelcolor', 'labelvisible', 'mapinfo'];
     }
     if (name === '7-Segment Display') {
-      return ['color', 'offcolor', 'bg', 'active', 'decimalpoint', 'inputmode',
-        'busside', 'label', 'labelloc', 'labelfont', 'labelvisible',
-        'mapinfo'];
+      return ['color', 'offcolor', 'bg', 'active', 'decimalpoint', 'input',
+        'inputmode', 'facing', 'busside', 'label', 'labelloc', 'labelfont',
+        'labelvisible', 'mapinfo'];
     }
     if (name === 'Hex Digit Display') {
-      return ['color', 'offcolor', 'bg', 'decimalpoint', 'label', 'labelloc',
-        'labelfont', 'labelvisible', 'mapinfo'];
+      return ['color', 'offcolor', 'bg', 'facing', 'decimalpoint', 'label',
+        'labelloc', 'labelfont', 'labelvisible', 'mapinfo'];
     }
     if (name === 'Switch') {
       return ['facing', 'width', 'color', 'label', 'labelloc', 'labelfont'];
@@ -3859,7 +3901,8 @@ export class CircuitSimulationMapper {
     const name: string = component.name;
     let canonical: string = CircuitSimulationMapper.advancedIoName(name);
     if (canonical.length === 0 && name === 'PLA' &&
-      CircuitSimulationMapper.isAdvancedPla(component)) {
+      (component.lib === 'Input/Output-Extra' ||
+        CircuitSimulationMapper.isAdvancedPla(component))) {
       canonical = 'PLA';
     }
     if (canonical.length === 0) {
@@ -4324,8 +4367,8 @@ export class CircuitSimulationMapper {
 
   private static wiringStateAttributeNames(name: string): string[] {
     if (name === 'Clock') {
-      return ['highduration', 'lowduration', 'phaseoffset', 'label', 'labelfont',
-        'labelloc', 'labelcolor', 'labelvisible'];
+      return ['facing', 'highduration', 'lowduration', 'phaseoffset', 'label',
+        'labelfont', 'labelloc', 'labelcolor', 'labelvisible'];
     }
     if (name === 'POR') {
       return ['facing', 'porsize', 'portransition', 'porhighduration', 'label',
@@ -4339,7 +4382,7 @@ export class CircuitSimulationMapper {
       return ['facing', 'selloc', 'select_loc', 'width', 'label', 'labelfont',
         'labelloc', 'labelcolor', 'labelvisible'];
     }
-    return ['width', 'label', 'labelfont', 'labelloc', 'labelcolor',
+    return ['facing', 'width', 'label', 'labelfont', 'labelloc', 'labelcolor',
       'labelvisible'];
   }
 
@@ -4933,6 +4976,16 @@ export class CircuitSimulationMapper {
     if (raw === undefined) {
       return 50;
     }
+    const text: string = raw.trim().toLowerCase();
+    if (text === 'narrow') {
+      return 30;
+    }
+    if (text === 'normal') {
+      return 50;
+    }
+    if (text === 'wide') {
+      return 70;
+    }
     const size: number = CircuitSimulationMapper.parseInt(raw, ctx + ' size');
     if (size !== 30 && size !== 50 && size !== 70) {
       throw new Error(ctx + ': gate size must be 30, 50 or 70, found "' + raw + '"');
@@ -4943,6 +4996,13 @@ export class CircuitSimulationMapper {
   private static readNotSize(component: CircComponent, ctx: string): number {
     const raw: string | undefined = CircuitSimulationMapper.readAttr(component, 'size');
     if (raw === undefined) {
+      return 30;
+    }
+    const text: string = raw.trim().toLowerCase();
+    if (text === 'narrow') {
+      return 20;
+    }
+    if (text === 'wide') {
       return 30;
     }
     const size: number = CircuitSimulationMapper.parseInt(raw, ctx + ' size');
@@ -4957,6 +5017,13 @@ export class CircuitSimulationMapper {
     const raw: string | undefined = CircuitSimulationMapper.readAttr(component, 'size');
     if (raw === undefined) {
       return defaultValue;
+    }
+    const text: string = raw.trim().toLowerCase();
+    if (text === 'narrow') {
+      return 20;
+    }
+    if (text === 'wide') {
+      return 40;
     }
     const size: number = CircuitSimulationMapper.parseInt(raw, ctx + ' size');
     if (size !== 20 && size !== 40) {

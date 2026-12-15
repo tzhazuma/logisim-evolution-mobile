@@ -92,6 +92,27 @@ export class CircGifExporter {
   }
 
   /**
+   * Encodes pre-captured RGBA_8888 frames as an animated GIF and writes the
+   * bytes through the system save picker. Resolves to the written URI, or null
+   * when the user cancelled the picker.
+   */
+  static async saveFrames(context: common.Context, width: number, height: number,
+    frames: Uint8Array[], suggestedName: string,
+    delayCentis: number = GIF_DEFAULT_DELAY_CENTIS,
+    loopCount: number = GIF_DEFAULT_LOOP_COUNT): Promise<string | null> {
+    const bytes: Uint8Array = CircGifExporter.encodeFrames(width, height, frames,
+      delayCentis, loopCount);
+    return CircGifExporter.saveEncoded(context, bytes, suggestedName);
+  }
+
+  /** Writes already encoded GIF bytes through the system save picker. */
+  static async saveEncoded(context: common.Context, bytes: Uint8Array,
+    suggestedName: string): Promise<string | null> {
+    return CircBinaryExporter.saveBytes(context, bytes, suggestedName, GIF_SUFFIX,
+      DEFAULT_GIF_NAME, GIF_SUFFIX_CHOICES);
+  }
+
+  /**
    * Encodes the offscreen canvas as GIF, asks the user where to save it and
    * writes the bytes there. Resolves to the written URI, or null when the user
    * cancelled the picker.
@@ -102,7 +123,6 @@ export class CircGifExporter {
     loopCount: number = GIF_DEFAULT_LOOP_COUNT): Promise<string | null> {
     const bytes: Uint8Array = await CircGifExporter.encodeCanvas(ctx, width, height,
       delayCentis, loopCount);
-    return CircBinaryExporter.saveBytes(context, bytes, suggestedName, GIF_SUFFIX,
-      DEFAULT_GIF_NAME, GIF_SUFFIX_CHOICES);
+    return CircGifExporter.saveEncoded(context, bytes, suggestedName);
   }
 }

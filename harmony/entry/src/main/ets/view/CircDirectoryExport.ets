@@ -69,6 +69,32 @@ export class CircDirectoryExporter {
     return { directory: directory, fileCount: paths.length, fileNames: paths };
   }
 
+  /** Packs directory export items into a ZIP saved through the system picker. */
+  static async saveZip(context: common.Context, items: CircBatchItem[],
+    baseName: string): Promise<string | null> {
+    if (items === null || items === undefined || items.length === 0) {
+      throw new Error('没有可导出的电路');
+    }
+    const safeBase: string = CircDirectoryExporter.sanitizeName(baseName, 'circuits');
+    return CircBatchExporter.saveZip(context, items, safeBase + '_dir');
+  }
+
+  /** Builds a compact file-list summary (base names) for status messages. */
+  static summary(result: DirectoryExportResult): string {
+    if (result === null || result === undefined || result.fileNames.length === 0) {
+      return '（无文件）';
+    }
+    const names: string[] = [];
+    const limit: number = Math.min(result.fileNames.length, 8);
+    for (let i: number = 0; i < limit; i++) {
+      const path: string = result.fileNames[i];
+      const slash: number = path.lastIndexOf('/');
+      names.push(slash >= 0 ? path.substring(slash + 1) : path);
+    }
+    const suffix: string = result.fileNames.length > limit ? ' 等' : '';
+    return names.join('、') + suffix;
+  }
+
   /** Sanitizes a file/directory name for per-file exports. */
   static sanitizeName(name: string, fallback: string): string {
     const source: string = name === null || name === undefined ? '' : name.trim();

@@ -430,25 +430,46 @@ final class CircExportHelper {
         return files;
     }
 
+    /** Outcome of writing per-file batch exports into a SAF document tree. */
+    static final class DirectoryWriteResult {
+        final int count;
+        final List<String> fileNames;
+        final String directoryName;
+        final String directoryUri;
+
+        DirectoryWriteResult(int count, List<String> fileNames,
+                String directoryName, String directoryUri) {
+            this.count = count;
+            this.fileNames = fileNames;
+            this.directoryName = directoryName;
+            this.directoryUri = directoryUri;
+        }
+    }
+
     /**
      * Writes each named file individually into a SAF document tree chosen with
-     * ACTION_OPEN_DOCUMENT_TREE. Returns the number of files written.
+     * ACTION_OPEN_DOCUMENT_TREE, avoiding collisions with existing child names.
      */
-    static int writeDirectoryToTree(Context context, Uri treeUri, Map<String, byte[]> files)
-            throws IOException {
+    static DirectoryWriteResult writeDirectoryToTree(Context context, Uri treeUri,
+            Map<String, byte[]> files) throws IOException {
         if (context == null || treeUri == null) {
             throw new IOException("No export directory selected");
         }
         final ContentResolver resolver = context.getContentResolver();
         final Uri parent;
+        final String treeDocumentId;
         try {
-            parent = DocumentsContract.buildDocumentUriUsingTree(treeUri,
-                    DocumentsContract.getTreeDocumentId(treeUri));
+            treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri);
+            parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId);
         } catch (RuntimeException error) {
             throw new IOException("Invalid export directory", error);
         }
+        final String directoryName = queryDisplayName(resolver, parent, treeUri);
         final Map<String, Integer> used = new LinkedHashMap<>();
-        int written = 0;
+        for (String existing : listChildNames(resolver, treeUri, treeDocumentId)) {
+            used.put(existing, 1);
+        }
+        final List<String> writtenNames = new java.util.ArrayList<>();
         for (Map.Entry<String, byte[]> entry : files.entrySet()) {
             final byte[] data = entry.getValue();
             if (data == null || data.length == 0) {
@@ -472,6 +493,7 @@ final class CircExportHelper {
             if (document == null) {
                 throw new IOException("Cannot create " + name);
             }
+            final String createdName = queryDisplayName(resolver, document, null);
             try (OutputStream out = resolver.openOutputStream(document, "w")) {
                 if (out == null) {
                     throw new IOException("Cannot open output stream for " + name);
@@ -482,9 +504,64 @@ final class CircExportHelper {
                 throw error instanceof IOException ? (IOException) error
                         : new IOException("Cannot write " + name, error);
             }
-            written++;
+            writtenNames.add(createdName == null || createdName.isEmpty()
+                    ? attemptName : createdName);
         }
-        return written;
+        return new DirectoryWriteResult(writtenNames.size(), writtenNames,
+                directoryName, treeUri.toString());
+    }
+
+    /** Queries a SAF document's display name, falling back to a URI label. */
+    static String queryDisplayName(ContentResolver resolver, Uri documentUri, Uri fallbackUri) {
+        if (resolver != null && documentUri != null) {
+            try (android.database.Cursor cursor = resolver.query(documentUri,
+                    new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    final String name = cursor.getString(0);
+                    if (name != null && !name.isEmpty()) {
+                        return name;
+                    }
+                }
+            } catch (RuntimeException error) {
+                // Fall through to the URI-derived label.
+            }
+        }
+        final Uri source = fallbackUri == null ? documentUri : fallbackUri;
+        if (source == null) {
+            return "";
+        }
+        final String last = source.getLastPathSegment();
+        if (last == null || last.isEmpty()) {
+            return source.toString();
+        }
+        final int colon = last.lastIndexOf(':');
+        return colon >= 0 && colon + 1 < last.length() ? last.substring(colon + 1) : last;
+    }
+
+    /** Lists existing child document display names in a picked SAF tree. */
+    private static List<String> listChildNames(ContentResolver resolver, Uri treeUri,
+            String treeDocumentId) {
+        final List<String> names = new java.util.ArrayList<>();
+        try {
+            final Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri,
+                    treeDocumentId);
+            try (android.database.Cursor cursor = resolver.query(children,
+                    new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        final String name = cursor.getString(0);
+                        if (name != null && !name.isEmpty()) {
+                            names.add(name);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException error) {
+            // Providers without child queries fall back to create-time deduplication.
+        }
+        return names;
     }
 
     /** Renders a white-background page preview of a print-ready PDF page. */

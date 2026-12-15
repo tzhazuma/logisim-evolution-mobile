@@ -259,6 +259,16 @@ interface ExportCanvas {
   height: number;
 }
 
+interface GifAnimationResult {
+  bytes: Uint8Array;
+  frameCount: number;
+}
+
+interface BatchDirectoryPayload {
+  items: CircBatchItem[];
+  baseName: string;
+}
+
 @Component
 struct CircActionButton {
   label: string = '';
@@ -433,6 +443,11 @@ export struct CircDocumentPanel {
   @State exportOptionsOpen: boolean = false;
   @State exportScale: number = 1;
   @State gifDelayCentis: number = 50;
+  @State gifAnimated: boolean = false;
+  @State gifFrameCount: number = 12;
+  @State gifUseHalfSteps: boolean = true;
+  @State gifStepsPerFrame: number = 1;
+  @State gifLoopForever: boolean = true;
   @State isWide: boolean = false;
   private wideSub: WideLayoutSubscription | null = null;
 
@@ -4174,6 +4189,85 @@ export struct CircDocumentPanel {
     return { offscreen: offscreen, ctx: ctx, width: pxW, height: pxH };
   }
 
+  /**
+   * Renders one offscreen frame using a cloned mapping and simulation snapshot
+   * without disturbing the live canvas mapping, simulation or wire colors.
+   */
+  private buildExportCanvasWithSimulation(circuit: CircCircuit, scaleMultiplier: number,
+    frameMapping: CircuitMappingResult, frameSimulation: SimulationResult): ExportCanvas {
+    const savedMapping: CircuitMappingResult | null = this.mapping;
+    const savedSimulation: SimulationResult | null = this.simulation;
+    const savedCircuit: CircCircuit | null = this.circuit;
+    const savedWireNetIds: number[] = this.wireNetIds;
+    const savedWireColorSim: SimulationResult | null = this.wireColorSim;
+    this.mapping = frameMapping;
+    this.simulation = frameSimulation;
+    this.circuit = circuit;
+    this.wireColorCache.clear();
+    this.wireColorSim = frameSimulation;
+    this.computeWireNets();
+    try {
+      return this.buildExportCanvas(circuit, scaleMultiplier);
+    } finally {
+      this.mapping = savedMapping;
+      this.simulation = savedSimulation;
+      this.circuit = savedCircuit;
+      this.wireNetIds = savedWireNetIds;
+      this.wireColorCache.clear();
+      this.wireColorSim = savedWireColorSim;
+    }
+  }
+
+  /**
+   * Captures an animated GIF of the current circuit from a fresh expanded
+   * mapping and TimedSimulation seeded with the current input Pin states, so
+   * the user's running/paused simulation and simulation time are untouched.
+   */
+  private async captureAnimatedGif(project: CircProject, circuit: CircCircuit)
+    : Promise<GifAnimationResult> {
+    const name: string = circuit.name.length > 0 ? circuit.name : 'circuit';
+    const frameCount: number = Math.max(4, Math.min(30, Math.trunc(this.gifFrameCount)));
+    const steps: number = Math.max(1, Math.min(20, Math.trunc(this.gifStepsPerFrame)));
+    const savedPins: SavedPinState[] = this.mapping !== null ?
+      captureInputPinStates(this.mapping) : [];
+    const frameMapping: CircuitMappingResult = mapExpandedProject(project, name);
+    if (savedPins.length > 0) {
+      restoreInputPinStates(frameMapping, savedPins);
+    }
+    const simOptions: SimulationOptionsConfig = readCircuitSimulationOptions(project, name);
+    const timed: TimedSimulation = new TimedSimulation(frameMapping, simOptions);
+    const halfStep: number = Math.max(1, CircDocumentPanel.clockHalfStepTicks(frameMapping));
+    const frames: Uint8Array[] = [];
+    let width: number = 0;
+    let height: number = 0;
+    for (let i: number = 0; i < frameCount; i++) {
+      this.status = '正在捕获动画 GIF 帧 ' + String(i + 1) + '/' + String(frameCount) + '…';
+      let snapshot: TimedSnapshot;
+      if (i === 0) {
+        snapshot = timed.resetTime();
+      } else {
+        const delta: number = this.gifUseHalfSteps ? halfStep * steps : steps;
+        snapshot = timed.advanceTime(delta, delta);
+      }
+      const canvas: ExportCanvas = this.buildExportCanvasWithSimulation(circuit,
+        this.exportScale, frameMapping, snapshot.result);
+      if (i === 0) {
+        width = canvas.width;
+        height = canvas.height;
+      }
+      const rgba: Uint8Array = await CircGifExporter.captureFrame(canvas.ctx, canvas.width,
+        canvas.height);
+      frames.push(rgba);
+    }
+    if (frames.length === 0 || width <= 0 || height <= 0) {
+      throw new Error('没有可导出的动画帧');
+    }
+    const loopCount: number = this.gifLoopForever ? 0 : 1;
+    const bytes: Uint8Array = CircGifExporter.encodeFrames(width, height, frames,
+      this.gifDelayCentis, loopCount);
+    return { bytes: bytes, frameCount: frames.length };
+  }
+
   private static exportName(circuit: CircCircuit): string {
     return circuit.name.length > 0 ? circuit.name : 'circuit';
   }
@@ -4493,6 +4587,49 @@ export struct CircDocumentPanel {
     }
   }
 
+  /** Builds encoded batch items and base name for directory/ZIP batch export. */
+  private async buildBatchDirectoryPayload(project: CircProject, kind: string)
+    : Promise<BatchDirectoryPayload> {
+    let baseName: string = project.mainName;
+    if (baseName.length === 0) {
+      const currentCircuit: CircCircuit | null = this.circuit;
+      baseName = currentCircuit !== null ? currentCircuit.name : project.circuits[0].name;
+    }
+    if (baseName.length === 0) {
+      baseName = 'circuits';
+    }
+    let items: CircBatchItem[] = [];
+    if (kind === 'svg') {
+      items = CircDirectoryExporter.buildSvgItems(project, this.mapping,
+        this.currentCircuitName());
+    } else {
+      const frames: CircBatchFrame[] = [];
+      for (let i: number = 0; i < project.circuits.length; i++) {
+        const itemCircuit: CircCircuit = project.circuits[i];
+        if (itemCircuit.components.length === 0 && itemCircuit.wires.length === 0) {
+          continue;
+        }
+        const name: string = itemCircuit.name.length > 0 ? itemCircuit.name : 'circuit';
+        this.status = '正在渲染批量导出 ' + String(i + 1) + '/' +
+          String(project.circuits.length) + '：' + name;
+        const canvas: ExportCanvas = this.buildExportCanvas(itemCircuit, this.exportScale);
+        const rgba: Uint8Array = await CircGifExporter.captureFrame(canvas.ctx,
+          canvas.width, canvas.height);
+        frames.push(new CircBatchFrame(name, canvas.width, canvas.height, rgba));
+      }
+      if (frames.length === 0) {
+        throw new Error('工程中没有可导出的电路');
+      }
+      const format: CircBatchFormat = kind === 'gif' ?
+        CircBatchFormat.GIF : CircBatchFormat.JPEG;
+      items = await CircBatchExporter.encodeFrames(frames, format, 90, this.gifDelayCentis);
+    }
+    if (items.length === 0) {
+      throw new Error('工程中没有可导出的电路');
+    }
+    return { items: items, baseName: baseName };
+  }
+
   /** Exports every non-empty project circuit as individual files into the app sandbox. */
   async exportBatchDirectory(kind: string): Promise<void> {
     this.stopAuto();
@@ -4521,50 +4658,62 @@ export struct CircDocumentPanel {
     this.exportingBatch = true;
     this.status = '正在批量导出到目录…';
     try {
-      let baseName: string = project.mainName;
-      if (baseName.length === 0) {
-        const currentCircuit: CircCircuit | null = this.circuit;
-        baseName = currentCircuit !== null ? currentCircuit.name : project.circuits[0].name;
-      }
-      if (baseName.length === 0) {
-        baseName = 'circuits';
-      }
-      let items: CircBatchItem[] = [];
-      if (kind === 'svg') {
-        items = CircDirectoryExporter.buildSvgItems(project, this.mapping,
-          this.currentCircuitName());
-      } else {
-        const frames: CircBatchFrame[] = [];
-        for (let i: number = 0; i < project.circuits.length; i++) {
-          const itemCircuit: CircCircuit = project.circuits[i];
-          if (itemCircuit.components.length === 0 && itemCircuit.wires.length === 0) {
-            continue;
-          }
-          const name: string = itemCircuit.name.length > 0 ? itemCircuit.name : 'circuit';
-          const canvas: ExportCanvas = this.buildExportCanvas(itemCircuit, this.exportScale);
-          const rgba: Uint8Array = await CircGifExporter.captureFrame(canvas.ctx,
-            canvas.width, canvas.height);
-          frames.push(new CircBatchFrame(name, canvas.width, canvas.height, rgba));
-        }
-        if (frames.length === 0) {
-          this.status = '工程中没有可导出的电路';
-          return;
-        }
-        const format: CircBatchFormat = kind === 'gif' ?
-          CircBatchFormat.GIF : CircBatchFormat.JPEG;
-        items = await CircBatchExporter.encodeFrames(frames, format, 90, this.gifDelayCentis);
-      }
-      if (items.length === 0) {
-        this.status = '工程中没有可导出的电路';
-        return;
-      }
+      const payload: BatchDirectoryPayload = await this.buildBatchDirectoryPayload(project, kind);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const result: DirectoryExportResult = await CircDirectoryExporter.writeItems(context,
-        items, baseName);
-      this.status = '已批量导出 ' + String(result.fileCount) + ' 个电路到目录：' +
-        result.directory;
+        payload.items, payload.baseName);
+      const summary: string = CircDirectoryExporter.summary(result);
+      this.status = '已批量导出 ' + String(result.fileCount) + ' 个文件。目录：' +
+        result.directory + '；文件：' + summary;
     } catch (err) {
       this.status = '批量目录导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingBatch = false;
+    }
+  }
+
+  /**
+   * Packs every non-empty project circuit into a ZIP archive and saves it
+   * through the system document picker (works where folder pickers are absent).
+   */
+  async exportBatchDirectoryZip(kind: string): Promise<void> {
+    this.stopAuto();
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    if (this.exportingBatch) {
+      this.status = '正在批量导出，请稍候';
+      return;
+    }
+    if (this.exportingImage || this.exportingPdf || this.exportingSvg || this.exportingTikz ||
+      this.exportingJpeg || this.exportingGif || this.sharingPng) {
+      this.status = '正在导出或分享，请稍候';
+      return;
+    }
+    if (project.circuits.length === 0) {
+      this.status = '工程中没有可导出的电路';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingBatch = true;
+    this.status = '正在打包 ZIP（系统保存选择器）…';
+    try {
+      const payload: BatchDirectoryPayload = await this.buildBatchDirectoryPayload(project, kind);
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircDirectoryExporter.saveZip(context, payload.items,
+        payload.baseName);
+      if (uri === null) {
+        this.status = '已取消 ZIP 导出';
+        return;
+      }
+      this.status = '已导出 ' + String(payload.items.length) + ' 个文件到 ZIP：' + uri;
+    } catch (err) {
+      this.status = '批量 ZIP 导出失败：' + CircDocumentPanel.describe(err);
     } finally {
       this.exportingBatch = false;
     }
@@ -4726,10 +4875,23 @@ export struct CircDocumentPanel {
       return;
     }
     this.exportingGif = true;
-    this.status = '正在导出 GIF…';
+    this.status = this.gifAnimated ? '正在捕获动画 GIF…' : '正在导出 GIF…';
     try {
-      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      if (this.gifAnimated) {
+        const result: GifAnimationResult = await this.captureAnimatedGif(project, circuit);
+        this.status = '正在编码并保存动画 GIF…';
+        const uri: string | null = await CircGifExporter.saveEncoded(context, result.bytes,
+          CircDocumentPanel.exportName(circuit));
+        if (uri === null) {
+          this.status = '已取消导出 GIF';
+          return;
+        }
+        this.status = '已导出动画 GIF ' + CircGifExporter.fileName(circuit.name) +
+          '（' + String(result.frameCount) + ' 帧）';
+        return;
+      }
+      const canvas: ExportCanvas = this.buildExportCanvas(circuit, this.exportScale);
       const uri: string | null = await CircGifExporter.saveCanvas(context, canvas.ctx,
         canvas.width, canvas.height, CircDocumentPanel.exportName(circuit),
         this.gifDelayCentis);
@@ -7244,7 +7406,29 @@ export struct CircDocumentPanel {
             }
             .width('100%')
 
-            Text('GIF 帧延迟（静态单帧）')
+            Text('GIF 模式')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '静态单帧',
+                highlighted: !this.gifAnimated,
+                onTap: (): void => {
+                  this.gifAnimated = false;
+                }
+              })
+              CircActionButton({
+                label: '动画 GIF',
+                highlighted: this.gifAnimated,
+                onTap: (): void => {
+                  this.gifAnimated = true;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('GIF 帧延迟')
               .fontSize(12)
               .fontColor(this.mutedColor())
               .width('100%')
@@ -7287,7 +7471,130 @@ export struct CircDocumentPanel {
             }
             .width('100%')
 
-            Text('批量目录导出（逐个文件）')
+            Text('动画帧数（4–30）')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '4 帧',
+                highlighted: this.gifFrameCount === 4,
+                onTap: (): void => {
+                  this.gifFrameCount = 4;
+                }
+              })
+              CircActionButton({
+                label: '8 帧',
+                highlighted: this.gifFrameCount === 8,
+                onTap: (): void => {
+                  this.gifFrameCount = 8;
+                }
+              })
+              CircActionButton({
+                label: '12 帧',
+                highlighted: this.gifFrameCount === 12,
+                onTap: (): void => {
+                  this.gifFrameCount = 12;
+                }
+              })
+              CircActionButton({
+                label: '20 帧',
+                highlighted: this.gifFrameCount === 20,
+                onTap: (): void => {
+                  this.gifFrameCount = 20;
+                }
+              })
+              CircActionButton({
+                label: '30 帧',
+                highlighted: this.gifFrameCount === 30,
+                onTap: (): void => {
+                  this.gifFrameCount = 30;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('帧间隔步进方式')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '时钟半周期',
+                highlighted: this.gifUseHalfSteps,
+                onTap: (): void => {
+                  this.gifUseHalfSteps = true;
+                }
+              })
+              CircActionButton({
+                label: 'tick（时间戳）',
+                highlighted: !this.gifUseHalfSteps,
+                onTap: (): void => {
+                  this.gifUseHalfSteps = false;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('每帧前进步数（1–20）')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '1',
+                highlighted: this.gifStepsPerFrame === 1,
+                onTap: (): void => {
+                  this.gifStepsPerFrame = 1;
+                }
+              })
+              CircActionButton({
+                label: '2',
+                highlighted: this.gifStepsPerFrame === 2,
+                onTap: (): void => {
+                  this.gifStepsPerFrame = 2;
+                }
+              })
+              CircActionButton({
+                label: '4',
+                highlighted: this.gifStepsPerFrame === 4,
+                onTap: (): void => {
+                  this.gifStepsPerFrame = 4;
+                }
+              })
+              CircActionButton({
+                label: '8',
+                highlighted: this.gifStepsPerFrame === 8,
+                onTap: (): void => {
+                  this.gifStepsPerFrame = 8;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('循环方式')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: '无限循环',
+                highlighted: this.gifLoopForever,
+                onTap: (): void => {
+                  this.gifLoopForever = true;
+                }
+              })
+              CircActionButton({
+                label: '播放一次',
+                highlighted: !this.gifLoopForever,
+                onTap: (): void => {
+                  this.gifLoopForever = false;
+                }
+              })
+            }
+            .width('100%')
+
+            Text('批量目录导出（逐个文件，写入应用沙箱）')
               .fontSize(12)
               .fontColor(this.mutedColor())
               .width('100%')
@@ -7313,8 +7620,45 @@ export struct CircDocumentPanel {
             }
             .width('100%')
 
+            Text('批量导出为 ZIP（系统保存选择器，可存到公共目录）')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              CircActionButton({
+                label: 'JPEG ZIP',
+                onTap: (): void => {
+                  this.exportBatchDirectoryZip('jpeg');
+                }
+              })
+              CircActionButton({
+                label: 'GIF ZIP',
+                onTap: (): void => {
+                  this.exportBatchDirectoryZip('gif');
+                }
+              })
+              CircActionButton({
+                label: 'SVG ZIP',
+                onTap: (): void => {
+                  this.exportBatchDirectoryZip('svg');
+                }
+              })
+            }
+            .width('100%')
+
+            Text('打开导出目录说明')
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .width('100%')
+            Text('目录导出会把每个电路写成单独文件到应用沙箱 filesDir/circuit-exports/<名称>-<时间戳>/，状态栏会显示完整目录路径与文件列表。当前 SDK 的 DocumentViewPicker 不提供文件夹选择器，因此无法直接选择任意系统文件夹；需要存到公共目录时请使用上方「批量导出为 ZIP」，它会通过系统保存选择器写入你选择的位置，之后可在文件管理器中解压查看。')
+              .fontSize(11)
+              .fontColor(this.mutedColor())
+              .width('100%')
+
             Text('当前缩放 ' + String(this.exportScale) + 'x · GIF 延迟 ' +
-              String(this.gifDelayCentis) + ' 厘秒。GIF 导出为静态单帧；多帧动画编码 API 已在核心中支持。目录导出写入应用沙箱 filesDir/exports/... 并显示路径（当前 SDK 文档选择器不提供文件夹选择）。')
+              String(this.gifDelayCentis) + ' 厘秒 · ' +
+              (this.gifAnimated ? '动画 ' + String(this.gifFrameCount) + ' 帧' : '静态单帧') +
+              '。动画 GIF 使用克隆映射与独立 TimedSimulation 从重置时刻逐帧捕获，不改变当前仿真的运行状态与时间。')
               .fontSize(11)
               .fontColor(this.mutedColor())
               .width('100%')

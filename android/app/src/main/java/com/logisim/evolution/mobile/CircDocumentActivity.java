@@ -66,6 +66,7 @@ import com.logisim.evolution.mobile.core.SimulationOptions;
 import com.logisim.evolution.mobile.core.Simulator;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TimedSimulation;
+import com.logisim.evolution.mobile.core.Value;
 import com.logisim.evolution.mobile.core.WireEdit;
 import com.logisim.evolution.mobile.core.helpers.BatchCircuitExporter;
 import com.logisim.evolution.mobile.core.helpers.GifCircuitExporter;
@@ -241,6 +242,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private boolean batchZipGif;
     private float exportScale = 1f;
     private int gifDelayCentis = GifCircuitExporter.DEFAULT_DELAY_CENTIS;
+    private boolean gifAnimated;
+    private int gifFrameCount = 12;
+    private boolean gifUseHalfSteps = true;
+    private int gifStepsPerFrame = 1;
+    private boolean gifLoopForever = true;
     private CircExportHelper.BatchOutputFormat batchDirectoryFormat =
             CircExportHelper.BatchOutputFormat.JPEG;
     private File pendingPrintPdfFile;
@@ -3999,13 +4005,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void showExportOptionsDialog() {
         CircExportUi.showExportOptionsDialog(this, exportScale, gifDelayCentis,
-                (scale, delay) -> {
+                gifAnimated, gifFrameCount, gifUseHalfSteps, gifStepsPerFrame,
+                gifLoopForever, (scale, delay, animated, frames, halfSteps, steps, loop) -> {
                     exportScale = scale;
                     gifDelayCentis = delay;
+                    gifAnimated = animated;
+                    gifFrameCount = frames;
+                    gifUseHalfSteps = halfSteps;
+                    gifStepsPerFrame = steps;
+                    gifLoopForever = loop;
                     final String scaleText = scale == Math.round(scale)
                             ? String.valueOf((int) scale) : String.valueOf(scale);
-                    Toast.makeText(this, getString(R.string.circ_export_options_saved,
-                            scaleText + "x", delay), Toast.LENGTH_SHORT).show();
+                    final int message = animated
+                            ? R.string.circ_anim_options_saved
+                            : R.string.circ_export_options_saved;
+                    Toast.makeText(this, animated
+                            ? getString(message, scaleText + "x", delay, frames)
+                            : getString(message, scaleText + "x", delay),
+                            Toast.LENGTH_SHORT).show();
                 });
     }
 
@@ -4347,6 +4364,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!hasExportableCircuit(project)) {
+            Toast.makeText(this, R.string.circ_batch_empty_project,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.circ_batch_title)
                 .setItems(new CharSequence[] {
@@ -4378,6 +4400,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!hasExportableCircuit(project)) {
+            Toast.makeText(this, R.string.circ_batch_empty_project,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         batchZipGif = gif;
         final String mainName = project.mainCircuitName();
         final String base = mainName == null || mainName.isEmpty()
@@ -4392,6 +4419,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void startBatchDirectoryExport(CircExportHelper.BatchOutputFormat format) {
         if (project == null) {
             Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!hasExportableCircuit(project)) {
+            Toast.makeText(this, R.string.circ_batch_empty_project,
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         batchDirectoryFormat = format;
@@ -4519,6 +4551,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     }
 
     private void writeGif(Uri uri) {
+        if (gifAnimated) {
+            writeAnimatedGif(uri);
+            return;
+        }
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
         if (snapshot == null) {
             Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
@@ -4555,6 +4591,163 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 showExportError(R.string.circ_gif_error, error, true);
             }
         });
+    }
+
+    private void writeAnimatedGif(Uri uri) {
+        final CircProject exportProject = project;
+        final CircProject.Circuit exportCircuit = circuit;
+        if (exportProject == null || exportCircuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (exportCircuit.components().isEmpty() && exportCircuit.wires().isEmpty()) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<CircProjectEditor.PinSnapshot> pins = mapping == null
+                ? List.of() : CircProjectEditor.captureInputPins(exportCircuit, mapping);
+        final SimulationOptions.Config simOptions =
+                CircSimulationOptionsStore.optionsFor(exportProject, exportCircuit.name());
+        final boolean lightTheme = canvas.exportLightTheme();
+        final boolean showPinValues = canvas.exportShowPinValues();
+        final boolean showWireValues = canvas.exportShowWireValues();
+        final int frames = Math.max(4, Math.min(30, gifFrameCount));
+        final int steps = Math.max(1, Math.min(20, gifStepsPerFrame));
+        final boolean halfSteps = gifUseHalfSteps;
+        final int loopCount = gifLoopForever
+                ? GifCircuitExporter.DEFAULT_LOOP_COUNT : 1;
+        final float scale = exportScale;
+        final int delayCentis = gifDelayCentis;
+        final android.content.ContentResolver resolver = getContentResolver();
+        io.execute(() -> {
+            final List<Bitmap> rendered = new ArrayList<>();
+            try {
+                final CircSimulationMapper.MappingResult frameMapping =
+                        SubcircuitExpander.expand(exportProject, exportCircuit.name());
+                CircProjectEditor.restoreInputPins(exportCircuit, frameMapping, pins);
+                final TimedSimulation timed = new TimedSimulation(frameMapping, simOptions);
+                final long halfStepTicks = clockHalfStepTicks(frameMapping);
+                for (int i = 0; i < frames; i++) {
+                    final int frameIndex = i;
+                    runOnUiThread(() -> {
+                        if (isAlive()) {
+                            status.setText(getString(R.string.circ_gif_anim_progress,
+                                    frameIndex + 1, frames));
+                        }
+                    });
+                    final TimedSimulation.Snapshot snapshot;
+                    if (i == 0) {
+                        snapshot = timed.resetTime();
+                    } else {
+                        final long delta = halfSteps ? halfStepTicks * steps : steps;
+                        snapshot = timed.advanceTime(delta, delta);
+                    }
+                    final Map<Integer, Value> values = frameValues(exportCircuit,
+                            frameMapping, snapshot.result());
+                    final Bitmap bitmap = CircDocumentView.renderCircuitFrame(exportCircuit,
+                            values, lightTheme, showPinValues, showWireValues);
+                    if (bitmap == null) {
+                        throw new IOException("Circuit has no drawable content");
+                    }
+                    final Bitmap scaled = CircExportHelper.scaleForExport(bitmap, scale);
+                    if (scaled != bitmap) {
+                        bitmap.recycle();
+                    }
+                    rendered.add(scaled);
+                }
+                if (rendered.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (isAlive()) {
+                            Toast.makeText(this, R.string.circ_gif_anim_no_frames,
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return;
+                }
+                try (OutputStream out = resolver.openOutputStream(uri, "w")) {
+                    if (out == null) {
+                        throw new IOException("Cannot open output stream");
+                    }
+                    CircExportHelper.writeAnimatedGif(rendered, delayCentis, loopCount, out);
+                }
+                final int frameCount = rendered.size();
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this,
+                                getString(R.string.circ_gif_anim_exported, frameCount),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                showExportError(R.string.circ_gif_error, error, true);
+            } finally {
+                for (Bitmap frame : rendered) {
+                    if (frame != null && !frame.isRecycled()) {
+                        frame.recycle();
+                    }
+                }
+            }
+        });
+    }
+
+    private static Map<Integer, Value> frameValues(CircProject.Circuit frameCircuit,
+            CircSimulationMapper.MappingResult frameMapping, Simulator.Result result) {
+        final Map<Integer, Value> values = new LinkedHashMap<>();
+        for (int i = 0; i < frameCircuit.components().size(); i++) {
+            final String id = "c" + i;
+            final CircSimulationMapper.ComponentInfo info = frameMapping.info(id);
+            if (info == null) {
+                continue;
+            }
+            if (info.kind() == CircSimulationMapper.Kind.INPUT_PIN) {
+                values.put(i, frameMapping.pinValue(id));
+            } else if (info.kind() == CircSimulationMapper.Kind.OUTPUT_PIN) {
+                values.put(i, frameMapping.read(result, id));
+            }
+        }
+        return values;
+    }
+
+    private static long clockHalfStepTicks(CircSimulationMapper.MappingResult frameMapping) {
+        long best = 0;
+        for (String id : frameMapping.clockIds()) {
+            final var clock = frameMapping.clockState(id);
+            if (clock == null) {
+                continue;
+            }
+            final long half = Math.max(1, clock.cycle() / 2);
+            if (best == 0 || half < best) {
+                best = half;
+            }
+        }
+        return best > 0 ? best : 1;
+    }
+
+    private static boolean hasExportableCircuit(CircProject source) {
+        if (source == null) {
+            return false;
+        }
+        for (CircProject.Circuit item : source.circuits()) {
+            if (!item.components().isEmpty() || !item.wires().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String summarizeFileNames(List<String> names) {
+        final StringBuilder builder = new StringBuilder();
+        final int limit = Math.min(names.size(), 8);
+        for (int i = 0; i < limit; i++) {
+            if (builder.length() > 0) {
+                builder.append("、");
+            }
+            builder.append(names.get(i));
+        }
+        if (names.size() > limit) {
+            builder.append("…");
+        }
+        return builder.toString();
     }
 
     private void writeBatchZip(Uri uri) {
@@ -4620,18 +4813,24 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 if (files.isEmpty()) {
                     runOnUiThread(() -> {
                         if (isAlive()) {
-                            Toast.makeText(this, R.string.circ_no_content,
+                            Toast.makeText(this, R.string.circ_batch_empty_project,
                                     Toast.LENGTH_SHORT).show();
                         }
                     });
                     return;
                 }
-                final int count = CircExportHelper.writeDirectoryToTree(appContext, treeUri,
-                        files);
+                final CircExportHelper.DirectoryWriteResult result =
+                        CircExportHelper.writeDirectoryToTree(appContext, treeUri, files);
+                final String folderLabel = result.directoryName == null
+                        || result.directoryName.isEmpty()
+                        ? result.directoryUri : result.directoryName;
+                final String summary = summarizeFileNames(result.fileNames);
                 runOnUiThread(() -> {
                     if (isAlive()) {
                         Toast.makeText(this,
-                                getString(R.string.circ_batch_directory_exported, count),
+                                getString(R.string.circ_batch_directory_exported_named,
+                                        result.count, folderLabel, result.directoryUri,
+                                        summary),
                                 Toast.LENGTH_LONG).show();
                     }
                 });

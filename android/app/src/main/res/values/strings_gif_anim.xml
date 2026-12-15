@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="circ_gif_anim_delay_title">GIF 帧延迟</string>
+    <string name="circ_gif_anim_enable">动画 GIF（多帧捕获）</string>
+    <string name="circ_gif_anim_frames_title">动画帧数（4–30）</string>
+    <string name="circ_gif_anim_frames_hint">例如 12</string>
+    <string name="circ_gif_anim_step_mode_title">帧间隔步进方式</string>
+    <string name="circ_gif_anim_step_half">时钟半周期</string>
+    <string name="circ_gif_anim_step_tick">仿真 tick（1 tick = 1 ms）</string>
+    <string name="circ_gif_anim_steps_title">每帧前进步数（1–20）</string>
+    <string name="circ_gif_anim_steps_hint">例如 1</string>
+    <string name="circ_gif_anim_loop_forever">无限循环播放（取消勾选则只播放一次）</string>
+    <string name="circ_gif_anim_note">动画 GIF 使用独立克隆的映射与时间仿真从重置时刻起逐帧捕获，不会改变当前画布的运行/暂停状态、仿真时间或输入 Pin 状态；帧图按当前缩放与主题渲染。</string>
+    <string name="circ_gif_anim_exported">已导出动画 GIF（%1$d 帧）</string>
+    <string name="circ_gif_anim_progress">正在捕获动画 GIF 帧 %1$d/%2$d…</string>
+    <string name="circ_gif_anim_no_frames">没有可导出的动画帧</string>
+    <string name="circ_anim_options_saved">导出选项：缩放 %1$s，GIF 延迟 %2$d 厘秒，动画 %3$d 帧</string>
+    <string name="circ_batch_empty_project">工程中没有可导出的电路</string>
+    <string name="circ_batch_directory_exported_named">已导出 %1$d 个文件到「%2$s」（%3$s）：%4$s</string>
+</resources>

@@ -573,6 +573,53 @@ public final class CircDocumentView extends View {
         }
     }
 
+    /** True when the export renderer currently uses the light palette. */
+    public boolean exportLightTheme() {
+        return lightTheme;
+    }
+
+    /** True when exported frames show component/pin values. */
+    public boolean exportShowPinValues() {
+        return showPinValues;
+    }
+
+    /** True when exported frames show wire values. */
+    public boolean exportShowWireValues() {
+        return showWireValues;
+    }
+
+    /**
+     * Renders one offscreen export frame for an explicit circuit and value map using the
+     * supplied render preferences. Used for deterministic animated GIF capture without
+     * mutating the live canvas or simulation session.
+     */
+    public static Bitmap renderCircuitFrame(CircProject.Circuit targetCircuit,
+            Map<Integer, Value> values, boolean light, boolean showPin,
+            boolean showWire) {
+        if (targetCircuit == null) {
+            return null;
+        }
+        RectF bounds = contentBounds(targetCircuit, EXPORT_PADDING);
+        if (bounds == null) {
+            return null;
+        }
+        float worldWidth = bounds.width();
+        float worldHeight = bounds.height();
+        float scale = MAX_EXPORT_SIDE / Math.max(worldWidth, worldHeight);
+        int pixelWidth = Math.max(1, Math.round(worldWidth * scale));
+        int pixelHeight = Math.max(1, Math.round(worldHeight * scale));
+        long pixels = (long) pixelWidth * pixelHeight;
+        if (pixels > MAX_EXPORT_PIXELS) {
+            float factor = (float) Math.sqrt((double) MAX_EXPORT_PIXELS / pixels);
+            pixelWidth = Math.max(1, Math.round(pixelWidth * factor));
+            pixelHeight = Math.max(1, Math.round(pixelHeight * factor));
+        }
+        ExportSnapshot snapshot = new ExportSnapshot(targetCircuit,
+                values == null ? new HashMap<>() : new HashMap<>(values), bounds,
+                pixelWidth, pixelHeight, light, showPin, showWire);
+        return snapshot.render();
+    }
+
     /** Captures an export sized from the full circuit content bounds, or null when empty. */
     public ExportSnapshot snapshotForExport() {
         return snapshotForExport(MAX_EXPORT_SIDE, MAX_EXPORT_PIXELS);

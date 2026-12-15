@@ -681,8 +681,10 @@ public final class MemoryComponents {
         }
         final var outputs = new ArrayList<String>();
         outputs.add("out");
-        for (var i = 0; i < parallelOutputs; i++) {
-            outputs.add("stageOut" + i);
+        if (parallel) {
+            for (var i = 0; i < parallelOutputs; i++) {
+                outputs.add("stageOut" + i);
+            }
         }
 
         final var stages = new Value[length];
@@ -768,8 +770,10 @@ public final class MemoryComponents {
 
             final Map<String, Value> result = new LinkedHashMap<>();
             result.put("out", stages[length - 1]);
-            for (var i = 0; i < parallelOutputs; i++) {
-                result.put("stageOut" + i, stages[i]);
+            if (parallel) {
+                for (var i = 0; i < parallelOutputs; i++) {
+                    result.put("stageOut" + i, stages[i]);
+                }
             }
             return result;
         });

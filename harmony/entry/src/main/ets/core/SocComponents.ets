@@ -4228,6 +4228,8 @@ export class SocJtagUartState extends SocState {
           }
         }
       }
+    } else {
+      this.lastClock = curClock;
     }
     const outputs: Value[] = new Array<Value>(6);
     outputs[this.irqOutputIndex] = this.outIrq ? Value.TRUE : Value.FALSE;

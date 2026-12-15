@@ -3,9 +3,12 @@ package com.logisim.evolution.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -17,7 +20,9 @@ import android.widget.TextView;
 final class CircExportUi {
 
     interface ExportOptionsListener {
-        void onExportOptions(float scale, int gifDelayCentis);
+        void onExportOptions(float scale, int gifDelayCentis, boolean animated,
+                int frameCount, boolean useHalfSteps, int stepsPerFrame,
+                boolean loopForever);
     }
 
     interface PrinterPreviewListener {
@@ -34,9 +39,11 @@ final class CircExportUi {
     private CircExportUi() {
     }
 
-    /** Shows the export scale and GIF delay dialog. */
+    /** Shows the export scale, GIF delay and animated GIF options dialog. */
     static void showExportOptionsDialog(Activity activity, float currentScale,
-            int currentDelayCentis, ExportOptionsListener listener) {
+            int currentDelayCentis, boolean currentAnimated, int currentFrameCount,
+            boolean currentUseHalfSteps, int currentStepsPerFrame,
+            boolean currentLoopForever, ExportOptionsListener listener) {
         final LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         final int padding = Math.round(20 * activity.getResources().getDisplayMetrics().density);
@@ -65,7 +72,7 @@ final class CircExportUi {
         scaleGroup.check(scaleGroup.getChildAt(checkedScale).getId());
         content.addView(scaleGroup);
 
-        addTitle(content, activity.getString(R.string.circ_export_gif_delay_title));
+        addTitle(content, activity.getString(R.string.circ_gif_anim_delay_title));
         final RadioGroup delayGroup = new RadioGroup(activity);
         delayGroup.setOrientation(RadioGroup.HORIZONTAL);
         final int[] delayLabelRes = {
@@ -89,8 +96,46 @@ final class CircExportUi {
         delayGroup.check(delayGroup.getChildAt(checkedDelay).getId());
         content.addView(delayGroup);
 
+        final CheckBox animatedBox = new CheckBox(activity);
+        animatedBox.setText(R.string.circ_gif_anim_enable);
+        animatedBox.setChecked(currentAnimated);
+        content.addView(animatedBox);
+
+        addTitle(content, activity.getString(R.string.circ_gif_anim_frames_title));
+        final EditText framesInput = new EditText(activity);
+        framesInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        framesInput.setHint(R.string.circ_gif_anim_frames_hint);
+        framesInput.setText(String.valueOf(clamp(currentFrameCount, 4, 30, 12)));
+        content.addView(framesInput);
+
+        addTitle(content, activity.getString(R.string.circ_gif_anim_step_mode_title));
+        final RadioGroup stepModeGroup = new RadioGroup(activity);
+        stepModeGroup.setOrientation(RadioGroup.HORIZONTAL);
+        final RadioButton halfStepButton = new RadioButton(activity);
+        halfStepButton.setId(android.view.View.generateViewId());
+        halfStepButton.setText(R.string.circ_gif_anim_step_half);
+        stepModeGroup.addView(halfStepButton);
+        final RadioButton tickButton = new RadioButton(activity);
+        tickButton.setId(android.view.View.generateViewId());
+        tickButton.setText(R.string.circ_gif_anim_step_tick);
+        stepModeGroup.addView(tickButton);
+        stepModeGroup.check(currentUseHalfSteps ? halfStepButton.getId() : tickButton.getId());
+        content.addView(stepModeGroup);
+
+        addTitle(content, activity.getString(R.string.circ_gif_anim_steps_title));
+        final EditText stepsInput = new EditText(activity);
+        stepsInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        stepsInput.setHint(R.string.circ_gif_anim_steps_hint);
+        stepsInput.setText(String.valueOf(clamp(currentStepsPerFrame, 1, 20, 1)));
+        content.addView(stepsInput);
+
+        final CheckBox loopBox = new CheckBox(activity);
+        loopBox.setText(R.string.circ_gif_anim_loop_forever);
+        loopBox.setChecked(currentLoopForever);
+        content.addView(loopBox);
+
         final TextView note = new TextView(activity);
-        note.setText(R.string.circ_export_gif_note);
+        note.setText(R.string.circ_gif_anim_note);
         note.setTextSize(12);
         content.addView(note);
 
@@ -108,8 +153,15 @@ final class CircExportUi {
                             ? 1f : (Float) scaleButton.getTag();
                     final int delay = delayButton == null || delayButton.getTag() == null
                             ? 50 : (Integer) delayButton.getTag();
+                    final int frameCount = clamp(parseIntOr(framesInput.getText().toString(), 12),
+                            4, 30, 12);
+                    final int steps = clamp(parseIntOr(stepsInput.getText().toString(), 1),
+                            1, 20, 1);
+                    final boolean halfSteps = stepModeGroup.getCheckedRadioButtonId()
+                            == halfStepButton.getId();
                     if (listener != null) {
-                        listener.onExportOptions(scale, delay);
+                        listener.onExportOptions(scale, delay, animatedBox.isChecked(),
+                                frameCount, halfSteps, steps, loopBox.isChecked());
                     }
                 })
                 .setNegativeButton(R.string.dialog_cancel, null)
@@ -192,6 +244,27 @@ final class CircExportUi {
             }
         });
         dialog.show();
+    }
+
+    private static int parseIntOr(String text, int fallback) {
+        if (text == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException error) {
+            return fallback;
+        }
+    }
+
+    private static int clamp(int value, int min, int max, int fallback) {
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
     }
 
     private static void addTitle(LinearLayout parent, String text) {

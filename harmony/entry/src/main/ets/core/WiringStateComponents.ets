@@ -322,10 +322,13 @@ function parseTransistorType(attributes: WiringAttributes): string {
     return 'p';
   }
   const type: string = raw.trim().toLowerCase();
-  if (type !== 'p' && type !== 'n') {
-    throw new Error('Transistor type must be "p" or "n": "' + raw + '"');
+  if (type === 'p' || type === 'pmos' || type === 'ptype') {
+    return 'p';
   }
-  return type;
+  if (type === 'n' || type === 'nmos' || type === 'ntype') {
+    return 'n';
+  }
+  throw new Error('Transistor type must be "p" or "n": "' + raw + '"');
 }
 
 function parsePorTransition(attributes: WiringAttributes): string {
