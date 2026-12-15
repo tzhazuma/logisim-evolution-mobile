@@ -148,11 +148,11 @@ export struct PlaEditorPanel {
         this.model = new PlaTable(2, 2, []);
       }
       this.ready = true;
-      this.refresh('已载入 PLA 表格（编辑会直接写回真实状态）');
+      this.refresh(this.t('已载入 PLA 表格（编辑会直接写回真实状态）', 'PLA table loaded (edits write back to live state)'));
     } catch (err) {
       this.ready = false;
       this.model = null;
-      this.setStatus('初始化失败：' + PlaEditorPanel.describe(err), true);
+      this.setStatus(this.t('初始化失败：', 'Initialization failed: ') + this.describe(err), true);
     }
   }
 
@@ -198,8 +198,9 @@ export struct PlaEditorPanel {
       rows.push(new PlaRowView(r, inputCells, outputCells));
     }
     this.rowsView = rows;
-    this.summary = 'PLA ' + inSize + ' 输入 × ' + terms.length + ' 项 × ' +
-      outSize + ' 输出' + (this.live !== null ? ' · 已绑定真实组件' : ' · 独立表格');
+    this.summary = 'PLA ' + inSize + this.t(' 输入 × ', ' inputs × ') + terms.length + this.t(' 项 × ', ' terms × ') +
+      outSize + this.t(' 输出', ' outputs') +
+      (this.live !== null ? this.t(' · 已绑定真实组件', ' · bound to live component') : this.t(' · 独立表格', ' · standalone table'));
     this.standardText = model.toStandardText();
     this.latexText = model.toLatex();
     this.status = message;
@@ -212,7 +213,7 @@ export struct PlaEditorPanel {
   }
 
   private fail(prefix: string, err: Object): void {
-    this.setStatus(prefix + PlaEditorPanel.describe(err), true);
+    this.setStatus(prefix + this.describe(err), true);
   }
 
   private sync(message: string): void {
@@ -226,7 +227,7 @@ export struct PlaEditorPanel {
       }
       this.onTableChanged(model);
     } catch (err) {
-      this.fail('写回失败：', err);
+      this.fail(this.t('写回失败：', 'Write-back failed: '), err);
       return;
     }
     this.refresh(message);
@@ -235,11 +236,11 @@ export struct PlaEditorPanel {
   private parseWidth(raw: string, label: string): number {
     const text: string = raw.trim();
     if (!/^\d+$/.test(text)) {
-      throw new Error(label + '必须是整数');
+      throw new Error(label + this.t('必须是整数', ' must be an integer'));
     }
     const value: number = Number(text);
     if (!Number.isSafeInteger(value) || value < 1 || value > 64) {
-      throw new Error(label + '必须在 1..64 之间');
+      throw new Error(label + this.t('必须在 1..64 之间', ' must be between 1 and 64'));
     }
     return value;
   }
@@ -250,12 +251,12 @@ export struct PlaEditorPanel {
       return;
     }
     try {
-      const inWidth: number = this.parseWidth(this.inWidthText, '输入数量');
-      const outWidth: number = this.parseWidth(this.outWidthText, '输出数量');
+      const inWidth: number = this.parseWidth(this.inWidthText, this.t('输入数量', 'Input count'));
+      const outWidth: number = this.parseWidth(this.outWidthText, this.t('输出数量', 'Output count'));
       model.resize(inWidth, outWidth);
-      this.sync('已调整大小为 ' + inWidth + ' 输入 / ' + outWidth + ' 输出');
+      this.sync(this.t('已调整大小为 ', 'Resized to ') + inWidth + this.t(' 输入 / ', ' inputs / ') + outWidth + this.t(' 输出', ' outputs'));
     } catch (err) {
-      this.fail('调整行列失败：', err);
+      this.fail(this.t('调整行列失败：', 'Resize failed: '), err);
     }
   }
 
@@ -266,9 +267,9 @@ export struct PlaEditorPanel {
     }
     try {
       model.addTerm();
-      this.sync('已新增产品项，共 ' + model.rowCount() + ' 项');
+      this.sync(this.t('已新增产品项，共 ', 'Product term added; total ') + model.rowCount() + this.t(' 项', ' terms'));
     } catch (err) {
-      this.fail('新增产品项失败：', err);
+      this.fail(this.t('新增产品项失败：', 'Add product term failed: '), err);
     }
   }
 
@@ -279,9 +280,9 @@ export struct PlaEditorPanel {
     }
     try {
       model.removeTerm(index);
-      this.sync('已删除第 ' + (index + 1) + ' 项，共 ' + model.rowCount() + ' 项');
+      this.sync(this.t('已删除第 ', 'Deleted term ') + (index + 1) + this.t(' 项，共 ', '; total ') + model.rowCount() + this.t(' 项', ' terms'));
     } catch (err) {
-      this.fail('删除产品项失败：', err);
+      this.fail(this.t('删除产品项失败：', 'Delete product term failed: '), err);
     }
   }
 
@@ -292,9 +293,9 @@ export struct PlaEditorPanel {
     }
     try {
       const bit: string = model.cycleInputBit(row, col);
-      this.sync('第 ' + (row + 1) + ' 项输入位 ' + col + ' = ' + bit);
+      this.sync(this.t('第 ', 'Term ') + (row + 1) + this.t(' 项输入位 ', ' input bit ') + col + ' = ' + bit);
     } catch (err) {
-      this.fail('修改输入位失败：', err);
+      this.fail(this.t('修改输入位失败：', 'Edit input bit failed: '), err);
     }
   }
 
@@ -305,9 +306,9 @@ export struct PlaEditorPanel {
     }
     try {
       const bit: string = model.cycleOutputBit(row, col);
-      this.sync('第 ' + (row + 1) + ' 项输出位 ' + col + ' = ' + bit);
+      this.sync(this.t('第 ', 'Term ') + (row + 1) + this.t(' 项输出位 ', ' output bit ') + col + ' = ' + bit);
     } catch (err) {
-      this.fail('修改输出位失败：', err);
+      this.fail(this.t('修改输出位失败：', 'Edit output bit failed: '), err);
     }
   }
 
@@ -318,9 +319,9 @@ export struct PlaEditorPanel {
     }
     try {
       const next: boolean = model.toggleInputNegated(col);
-      this.sync('输入列 ' + col + ' 取反：' + (next ? '开' : '关'));
+      this.sync(this.t('输入列 ', 'Input column ') + col + this.t(' 取反：', ' negation: ') + (next ? this.t('开', 'on') : this.t('关', 'off')));
     } catch (err) {
-      this.fail('切换输入取反失败：', err);
+      this.fail(this.t('切换输入取反失败：', 'Toggle input negation failed: '), err);
     }
   }
 
@@ -331,9 +332,9 @@ export struct PlaEditorPanel {
     }
     try {
       const next: boolean = model.toggleOutputNegated(col);
-      this.sync('输出列 ' + col + ' 取反：' + (next ? '开' : '关'));
+      this.sync(this.t('输出列 ', 'Output column ') + col + this.t(' 取反：', ' negation: ') + (next ? this.t('开', 'on') : this.t('关', 'off')));
     } catch (err) {
-      this.fail('切换输出取反失败：', err);
+      this.fail(this.t('切换输出取反失败：', 'Toggle output negation failed: '), err);
     }
   }
 
@@ -346,9 +347,9 @@ export struct PlaEditorPanel {
       const parsed: PlaTable = PlaTable.parse(this.standardText, model.inSize(),
         model.outSize());
       model.copyFrom(parsed);
-      this.sync('已解析标准文本，共 ' + model.rowCount() + ' 项');
+      this.sync(this.t('已解析标准文本，共 ', 'Standard text parsed; ') + model.rowCount() + this.t(' 项', ' terms'));
     } catch (err) {
-      this.fail('解析失败：', err);
+      this.fail(this.t('解析失败：', 'Parse failed: '), err);
     }
   }
 
@@ -360,9 +361,9 @@ export struct PlaEditorPanel {
     try {
       this.standardText = model.toStandardText();
       this.latexText = model.toLatex();
-      this.setStatus('已生成标准文本与 LaTeX', false);
+      this.setStatus(this.t('已生成标准文本与 LaTeX', 'Generated standard text and LaTeX'), false);
     } catch (err) {
-      this.fail('生成失败：', err);
+      this.fail(this.t('生成失败：', 'Generate failed: '), err);
     }
   }
 
@@ -381,41 +382,43 @@ export struct PlaEditorPanel {
   }
 
   private cellBackground(bit: string, output: boolean): string {
+    const light: boolean = this.palette().light;
     if (output) {
       if (bit === '1') {
-        return '#14532d';
+        return light ? '#dcfce7' : '#14532d';
       }
       if (bit === 'X') {
-        return '#1e3a5f';
+        return light ? '#dbeafe' : '#1e3a5f';
       }
-      return '#172033';
+      return light ? this.palette().controlBg : '#172033';
     }
     if (bit === '1') {
-      return '#14532d';
+      return light ? '#dcfce7' : '#14532d';
     }
     if (bit === '-') {
-      return '#3b2f12';
+      return light ? '#fef3c7' : '#3b2f12';
     }
-    return '#172033';
+    return light ? this.palette().controlBg : '#172033';
   }
 
   private cellColor(bit: string): string {
+    const light: boolean = this.palette().light;
     if (bit === '1') {
-      return '#86efac';
+      return light ? '#166534' : '#86efac';
     }
     if (bit === '0') {
-      return '#cbd5e1';
+      return light ? this.palette().text : '#cbd5e1';
     }
     if (bit === '-') {
-      return '#fbbf24';
+      return light ? '#b45309' : '#fbbf24';
     }
-    return '#93c5fd';
+    return light ? '#1d4ed8' : '#93c5fd';
   }
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     if (err instanceof Error) {
       const message: string = (err as Error).message;
-      return message !== undefined && message.length > 0 ? message : '未知错误';
+      return message !== undefined && message.length > 0 ? message : this.t('未知错误', 'Unknown error');
     }
     return String(err);
   }
@@ -523,7 +526,7 @@ export struct PlaEditorPanel {
         .padding({ left: 4, right: 4, top: 4 })
 
         if (this.rowsView.length === 0) {
-          Text('暂无产品项，点按“新增项”添加一行（输入 0/1/-，输出 0/1/X）')
+          Text(this.t('暂无产品项，点按“新增项”添加一行（输入 0/1/-，输出 0/1/X）', 'No product terms yet. Tap "Add term" to add a row (input 0/1/-, output 0/1/X)'))
             .fontSize(11)
             .fontColor(this.palette().muted)
             .padding({ top: 14, bottom: 14 })
@@ -638,14 +641,14 @@ export struct PlaEditorPanel {
           .onChange((value: string) => {
             this.outWidthText = value;
           })
-        this.actionButton('应用行列', true, 0)
+        this.actionButton(this.t('应用行列', 'Apply size'), true, 0)
         Text('')
           .layoutWeight(1)
-        this.actionButton('新增项', false, 1)
+        this.actionButton(this.t('新增项', 'Add term'), false, 1)
       }
       .width('100%')
 
-      Text('点按输入列/输出列表头切换取反（¬）；点按单元格循环输入 0→1→-→0、输出 0→1→X→0')
+      Text(this.t('点按输入列/输出列表头切换取反（¬）；点按单元格循环输入 0→1→-→0、输出 0→1→X→0', 'Tap input/output column headers to toggle negation (¬); tap cells to cycle input 0→1→-→0, output 0→1→X→0'))
         .fontSize(10)
         .fontColor('#7c8ba1')
         .width('100%')
@@ -656,11 +659,11 @@ export struct PlaEditorPanel {
 
       Scroll() {
         Column({ space: 6 }) {
-          Text('标准文本（PlatTable 紧凑/灵活格式，0/1/x 与 # 注释）')
+          Text(this.t('标准文本（PlatTable 紧凑/灵活格式，0/1/x 与 # 注释）', 'Standard text (PLA compact/flexible format, 0/1/x and # comments)'))
             .fontSize(11)
             .fontColor(this.palette().muted)
             .width('100%')
-          TextArea({ text: this.standardText, placeholder: '例如：00 00\n01 10' })
+          TextArea({ text: this.standardText, placeholder: this.t('例如：00 00\n01 10', 'e.g. 00 00\n01 10') })
             .fontSize(12)
             .fontColor(this.palette().text)
             .placeholderColor(this.palette().placeholder)
@@ -672,8 +675,8 @@ export struct PlaEditorPanel {
               this.standardText = value;
             })
           Row({ space: 6 }) {
-            this.actionButton('解析文本', false, 2)
-            this.actionButton('生成标准文本 / LaTeX', false, 3)
+            this.actionButton(this.t('解析文本', 'Parse text'), false, 2)
+            this.actionButton(this.t('生成标准文本 / LaTeX', 'Generate text / LaTeX'), false, 3)
           }
           .width('100%')
           if (this.latexText.length > 0) {

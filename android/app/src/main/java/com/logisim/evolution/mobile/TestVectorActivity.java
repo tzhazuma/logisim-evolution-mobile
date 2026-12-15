@@ -35,6 +35,10 @@ public final class TestVectorActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -184,7 +188,7 @@ public final class TestVectorActivity extends Activity {
         currentTask = executor.submit(() -> {
             try (InputStream input = getContentResolver().openInputStream(uri)) {
                 if (input == null) {
-                    throw new IllegalStateException("无法打开输入流");
+                    throw new IllegalStateException(tr("无法打开输入流", "Unable to open input stream"));
                 }
                 final var parsed = TestVector.read(input);
                 runOnUiThread(() -> {

@@ -73,7 +73,7 @@ export struct TclConsolePanel {
 
   @State scriptText: string = SAMPLE_SCRIPT;
   @State outputText: string = '';
-  @State statusText: string = '就绪 · 步数上限 ' + String(TclInterpreter.DEFAULT_MAX_COMMANDS);
+  @State statusText: string = 'Ready · step limit ' + String(TclInterpreter.DEFAULT_MAX_COMMANDS);
   @State statusError: boolean = false;
   @State outputError: boolean = false;
   @State saving: boolean = false;
@@ -82,10 +82,10 @@ export struct TclConsolePanel {
   private interpreter: TclInterpreter = new TclInterpreter(
     new TclOptions().setMaxCommands(TclInterpreter.DEFAULT_MAX_COMMANDS));
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     if (err instanceof Error) {
       const message: string = (err as Error).message;
-      return message !== undefined && message.length > 0 ? message : '未知错误';
+      return message !== undefined && message.length > 0 ? message : this.t('未知错误', 'Unknown error');
     }
     const biz: BusinessError = err as BusinessError;
     if (biz.message !== undefined && biz.message.length > 0) {
@@ -100,7 +100,7 @@ export struct TclConsolePanel {
   }
 
   private readyStatus(): string {
-    return '就绪 · 步数上限 ' + String(TclInterpreter.DEFAULT_MAX_COMMANDS);
+    return this.t('就绪 · 步数上限 ', 'Ready · step limit ') + String(TclInterpreter.DEFAULT_MAX_COMMANDS);
   }
 
   private runScript(): void {
@@ -108,33 +108,33 @@ export struct TclConsolePanel {
       const result: TclResult = this.interpreter.eval(this.scriptText);
       const lines: string[] = [];
       if (result.success) {
-        lines.push('结果：');
-        lines.push(result.result.length > 0 ? result.result : '（无返回值）');
+        lines.push(this.t('结果：', 'Result:'));
+        lines.push(result.result.length > 0 ? result.result : this.t('（无返回值）', '(no return value)'));
         lines.push('');
-        lines.push('puts 输出：');
-        lines.push(result.output.length > 0 ? result.output : '（无输出）');
+        lines.push(this.t('puts 输出：', 'puts output:'));
+        lines.push(result.output.length > 0 ? result.output : this.t('（无输出）', '(no output)'));
         this.outputText = lines.join('\n');
         this.outputError = false;
         this.hasResult = true;
-        this.setStatus('运行成功 · 执行 ' + String(result.commandsExecuted) +
-          ' 条命令 · 步数上限 ' + String(TclInterpreter.DEFAULT_MAX_COMMANDS), false);
+        this.setStatus(this.t('运行成功 · 执行 ', 'Run succeeded · executed ') + String(result.commandsExecuted) +
+          this.t(' 条命令 · 步数上限 ', ' commands · step limit ') + String(TclInterpreter.DEFAULT_MAX_COMMANDS), false);
       } else {
-        lines.push('错误：');
+        lines.push(this.t('错误：', 'Error:'));
         lines.push(result.error);
         if (result.output.length > 0) {
           lines.push('');
-          lines.push('puts 输出：');
+          lines.push(this.t('puts 输出：', 'puts output:'));
           lines.push(result.output);
         }
         this.outputText = lines.join('\n');
         this.outputError = true;
         this.hasResult = true;
-        this.setStatus('运行失败 · 执行 ' + String(result.commandsExecuted) +
-          ' 条命令 · ' + result.error, true);
+        this.setStatus(this.t('运行失败 · 执行 ', 'Run failed · executed ') + String(result.commandsExecuted) +
+          this.t(' 条命令 · ', ' commands · ') + result.error, true);
       }
     } catch (err) {
-      const message: string = TclConsolePanel.describe(err as Object);
-      this.outputText = '错误：\n' + message;
+      const message: string = this.describe(err as Object);
+      this.outputText = this.t('错误：', 'Error:') + '\n' + message;
       this.outputError = true;
       this.hasResult = true;
       this.setStatus(message, true);
@@ -163,23 +163,23 @@ export struct TclConsolePanel {
     }
     const text: string = script ? this.scriptText : this.outputText;
     if (text.trim().length === 0) {
-      this.setStatus(script ? '编辑器为空，没有可保存的脚本' : '输出为空，没有可保存的内容', true);
+      this.setStatus(script ? this.t('编辑器为空，没有可保存的脚本', 'Editor is empty; nothing to save') : this.t('输出为空，没有可保存的内容', 'Output is empty; nothing to save'), true);
       return;
     }
     this.saving = true;
-    this.setStatus('正在保存…', false);
+    this.setStatus(this.t('正在保存…', 'Saving…'), false);
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const uri: string | null = script ?
         await CircTextExporter.saveText(context, text, '', '.tcl', 'script.tcl', ['.tcl']) :
         await CircTextExporter.saveText(context, text, '', '.txt', 'tcl_output.txt', ['.txt']);
       if (uri === null) {
-        this.setStatus(script ? '已取消保存脚本' : '已取消保存输出', false);
+        this.setStatus(script ? this.t('已取消保存脚本', 'Cancelled saving script') : this.t('已取消保存输出', 'Cancelled saving output'), false);
       } else {
-        this.setStatus(script ? '已保存脚本：' + uri : '已保存输出：' + uri, false);
+        this.setStatus(script ? this.t('已保存脚本：', 'Script saved: ') + uri : this.t('已保存输出：', 'Output saved: ') + uri, false);
       }
     } catch (err) {
-      this.setStatus('保存失败：' + TclConsolePanel.describe(err as Object), true);
+      this.setStatus(this.t('保存失败：', 'Save failed: ') + this.describe(err as Object), true);
     } finally {
       this.saving = false;
     }
@@ -250,12 +250,12 @@ export struct TclConsolePanel {
 
       Scroll() {
         Row({ space: 6 }) {
-          this.actionButton('运行', true, 0)
-          this.actionButton('插入示例', true, 1)
-          this.actionButton('清空编辑器', true, 2)
-          this.actionButton('清空输出', this.outputText.length > 0, 3)
-          this.actionButton('保存脚本', !this.saving, 4)
-          this.actionButton('保存输出', !this.saving && this.outputText.length > 0, 5)
+          this.actionButton(this.t('运行', 'Run'), true, 0)
+          this.actionButton(this.t('插入示例', 'Insert sample'), true, 1)
+          this.actionButton(this.t('清空编辑器', 'Clear editor'), true, 2)
+          this.actionButton(this.t('清空输出', 'Clear output'), this.outputText.length > 0, 3)
+          this.actionButton(this.t('保存脚本', 'Save script'), !this.saving, 4)
+          this.actionButton(this.t('保存输出', 'Save output'), !this.saving && this.outputText.length > 0, 5)
         }
       }
       .scrollable(ScrollDirection.Horizontal)
@@ -267,7 +267,7 @@ export struct TclConsolePanel {
         .fontColor(this.palette().muted)
         .width('100%')
 
-      TextArea({ text: this.scriptText, placeholder: '在此输入 Tcl 脚本' })
+      TextArea({ text: this.scriptText, placeholder: this.t('在此输入 Tcl 脚本', 'Enter Tcl script here') })
         .fontSize(12)
         .fontFamily('monospace')
         .fontColor(this.palette().text)
@@ -287,7 +287,7 @@ export struct TclConsolePanel {
         .width('100%')
 
       Scroll() {
-        Text(this.hasResult ? this.outputText : '运行结果与 puts 输出显示在此处')
+        Text(this.hasResult ? this.outputText : this.t('运行结果与 puts 输出显示在此处', 'Run results and puts output appear here'))
           .fontSize(11)
           .fontFamily('monospace')
           .fontColor(this.hasResult ? (this.outputError ? ERROR_TEXT : this.palette().label) : this.palette().placeholder)

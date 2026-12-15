@@ -61,9 +61,20 @@ public final class CircDevicePainter {
             drawClockBody(canvas, paint, geo, corner, fillColor);
         } else if ("led".equals(family) || "sevenseg".equals(family)
                 || "hexdigit".equals(family) || "switch".equals(family)
-                || "io".equals(family)) {
+                || "io".equals(family) || "buzzer".equals(family)
+                || "slider".equals(family)) {
             drawIoBody(canvas, paint, text, geo, corner, fillColor, baseStrokeColor, bgColor,
                     valueText);
+        } else if ("ttl".equals(family)) {
+            drawTtlBody(canvas, paint, text, geo, corner, fillColor, baseStrokeColor,
+                    mutedColor);
+        } else if ("fp".equals(family)) {
+            drawFpBody(canvas, paint, text, geo, corner, fillColor, baseStrokeColor,
+                    mutedColor);
+        } else if ("soc".equals(family) || "hdl".equals(family) || "tcl".equals(family)
+                || "advio".equals(family) || "bfh".equals(family)) {
+            drawBlockBody(canvas, paint, text, geo, family, corner, fillColor,
+                    baseStrokeColor, mutedColor);
         } else if ("transistor".equals(family)) {
             drawTransistorBody(canvas, paint, geo, baseStrokeColor);
         } else {
@@ -76,11 +87,17 @@ public final class CircDevicePainter {
         paint.setColor(stroke);
 
         // Port stubs connect wires to the drawn body; labels and clock markers follow ports.
+        final double[] bodyCenter = CircDeviceGeometry.rotate(
+                (geo.bodyMinX + geo.bodyMaxX) / 2.0,
+                (geo.bodyMinY + geo.bodyMaxY) / 2.0, geo.facing);
+        final boolean extended = isExtendedFamily(family);
+        final float targetX = extended ? locX + (float) bodyCenter[0] : locX;
+        final float targetY = extended ? locY + (float) bodyCenter[1] : locY;
         for (final CircDeviceGeometry.Port port : geo.ports) {
             final float px = locX + (float) port.dx;
             final float py = locY + (float) port.dy;
-            final float vx = locX - px;
-            final float vy = locY - py;
+            final float vx = targetX - px;
+            final float vy = targetY - py;
             final float len = (float) Math.hypot(vx, vy);
             if (len > 2f) {
                 final float stub = Math.min(10f, len * 0.45f);
@@ -90,14 +107,14 @@ public final class CircDevicePainter {
             }
             if (port.clock && len > 6f) {
                 drawClockTriangle(canvas, paint, px + vx / len * 8f, py + vy / len * 8f,
-                        (float) port.dx, (float) port.dy, locX, locY, baseStrokeColor);
+                        vx / len, vy / len, baseStrokeColor);
             }
             if (shouldLabelPort(family, port) && !port.label.isEmpty()) {
                 text.setTextAlign(Paint.Align.CENTER);
                 text.setTextSize(8.5f);
                 text.setColor(mutedColor);
-                final float lx = px + (locX - px) * 0.22f;
-                final float ly = py + (locY - py) * 0.22f - 2f;
+                final float lx = px + (targetX - px) * 0.22f;
+                final float ly = py + (targetY - py) * 0.22f - 2f;
                 canvas.drawText(port.label, lx, ly, text);
             }
         }
@@ -114,8 +131,8 @@ public final class CircDevicePainter {
             text.setColor(baseStrokeColor);
             canvas.drawText(geo.valueText, cx, cy - 2f, text);
         } else if (geo.valueText.startsWith("??") || isGlyphFamily(family)) {
-            text.setTextSize(9f);
-            text.setColor(mutedColor);
+            text.setTextSize(isBlockFamily(family) ? 10f : 9f);
+            text.setColor(isBlockFamily(family) ? baseStrokeColor : mutedColor);
             canvas.drawText(geo.valueText, cx, cy + 3f, text);
         }
         if ("splitter".equals(family)) {
@@ -124,7 +141,7 @@ public final class CircDevicePainter {
         final String main = valueText != null && !valueText.isEmpty() && showValue
                 ? valueText : "";
         if (!main.isEmpty() && !"gate:not".equals(family) && !"pin".equals(family)
-                && !"probe".equals(family)) {
+                && !"probe".equals(family) && !extended) {
             text.setTextSize(family.startsWith("gate:") ? 12f : 10f);
             text.setColor(baseStrokeColor);
             final float ty = "arith".equals(family) ? cy + 12f : cy + 4f;
@@ -161,7 +178,17 @@ public final class CircDevicePainter {
     private static boolean isGlyphFamily(String family) {
         return "ff".equals(family) || "register".equals(family) || "counter".equals(family)
                 || "shiftreg".equals(family) || "memory".equals(family)
-                || "plexer:ext".equals(family) || "box".equals(family);
+                || "plexer:ext".equals(family) || "box".equals(family)
+                || isBlockFamily(family);
+    }
+
+    private static boolean isBlockFamily(String family) {
+        return "soc".equals(family) || "hdl".equals(family) || "tcl".equals(family)
+                || "advio".equals(family) || "bfh".equals(family);
+    }
+
+    private static boolean isExtendedFamily(String family) {
+        return "ttl".equals(family) || "fp".equals(family) || isBlockFamily(family);
     }
 
     private static boolean shouldLabelPort(String family, CircDeviceGeometry.Port port) {
@@ -173,6 +200,12 @@ public final class CircDevicePainter {
         }
         // Avoid clutter for generic input/output numbering at high counts.
         final String l = port.label;
+        if ("ttl".equals(family)) {
+            return l.length() <= 6;
+        }
+        if (isExtendedFamily(family)) {
+            return l.length() <= 12;
+        }
         return l.length() <= 5;
     }
 
@@ -183,6 +216,136 @@ public final class CircDevicePainter {
             case "south" -> 90f;
             default -> 0f;
         };
+    }
+
+    private static void drawTtlBody(Canvas canvas, Paint paint, Paint text,
+            CircDeviceGeometry.Geometry geo, float corner, int fillColor, int strokeColor,
+            int mutedColor) {
+        drawBox(canvas, paint, geo.bodyMinX, geo.bodyMaxX, geo.bodyMinY, geo.bodyMaxY,
+                corner, fillColor);
+        // DIP notch on the left edge and inner outline, like the upstream TTL package.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(mutedColor);
+        final float cyRow = (float) ((geo.bodyMinY + geo.bodyMaxY) / 2.0);
+        canvas.drawCircle((float) geo.bodyMinX, cyRow, 5f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(strokeColor);
+        paint.setStrokeWidth(1f);
+        final RectF inner = new RectF((float) geo.bodyMinX + 7f,
+                (float) geo.bodyMinY + 6f, (float) geo.bodyMaxX - 6f,
+                (float) geo.bodyMaxY - 6f);
+        canvas.drawRoundRect(inner, 3f, 3f, paint);
+        if (!geo.valueText.isEmpty()) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(13f);
+            text.setColor(strokeColor);
+            text.setFakeBoldText(true);
+            canvas.drawText(geo.valueText,
+                    (float) ((geo.bodyMinX + geo.bodyMaxX) / 2.0), cyRow - 2f, text);
+            text.setFakeBoldText(false);
+        }
+    }
+
+    private static void drawFpBody(Canvas canvas, Paint paint, Paint text,
+            CircDeviceGeometry.Geometry geo, float corner, int fillColor, int strokeColor,
+            int mutedColor) {
+        drawBox(canvas, paint, geo.bodyMinX, geo.bodyMaxX, geo.bodyMinY, geo.bodyMaxY,
+                corner, fillColor);
+        final float cx = (float) ((geo.bodyMinX + geo.bodyMaxX) / 2.0);
+        final float cy = (float) ((geo.bodyMinY + geo.bodyMaxY) / 2.0);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1f);
+        paint.setColor(mutedColor);
+        canvas.drawLine((float) geo.bodyMinX + 4f, (float) geo.bodyMinY + 14f,
+                (float) geo.bodyMaxX - 4f, (float) geo.bodyMinY + 14f, paint);
+        if (!geo.valueText.isEmpty()) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(geo.valueText.length() > 5 ? 9f : 15f);
+            text.setColor(strokeColor);
+            text.setFakeBoldText(true);
+            canvas.drawText(geo.valueText, cx, cy + 2f, text);
+            text.setFakeBoldText(false);
+        }
+    }
+
+    private static void drawBlockBody(Canvas canvas, Paint paint, Paint text,
+            CircDeviceGeometry.Geometry geo, String family, float corner, int fillColor,
+            int strokeColor, int mutedColor) {
+        drawBox(canvas, paint, geo.bodyMinX, geo.bodyMaxX, geo.bodyMinY, geo.bodyMaxY,
+                corner, fillColor);
+        final float x0 = (float) geo.bodyMinX;
+        final float x1 = (float) geo.bodyMaxX;
+        final float y0 = (float) geo.bodyMinY;
+        final float y1 = (float) geo.bodyMaxY;
+        final float w = x1 - x0;
+        final float h = y1 - y0;
+        final String glyph = geo.valueText;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1f);
+        paint.setColor(mutedColor);
+        if ("hdl".equals(family) || "tcl".equals(family)) {
+            // Document/terminal header bars.
+            canvas.drawLine(x0 + 4f, y0 + 12f, x1 - 4f, y0 + 12f, paint);
+            if ("tcl".equals(family)) {
+                for (int i = 0; i < 3 && y0 + 22f + i * 8f < y1 - 4f; i++) {
+                    canvas.drawLine(x0 + 8f, y0 + 22f + i * 8f,
+                            x0 + Math.min(w - 12f, 30f + i * 10f), y0 + 22f + i * 8f, paint);
+                }
+            } else {
+                for (int i = 0; i < 3 && y0 + 22f + i * 8f < y1 - 4f; i++) {
+                    canvas.drawLine(x0 + 8f, y0 + 22f + i * 8f, x1 - 12f - i * 8f,
+                            y0 + 22f + i * 8f, paint);
+                }
+            }
+        } else if ("pla".equalsIgnoreCase(glyph) || "PLA".equals(glyph)) {
+            // Programmable logic array grid.
+            for (int i = 1; i < 4; i++) {
+                final float gx = x0 + w * i / 4f;
+                canvas.drawLine(gx, y0 + 6f, gx, y1 - 6f, paint);
+                final float gy = y0 + h * i / 4f;
+                canvas.drawLine(x0 + 6f, gy, x1 - 6f, gy, paint);
+            }
+        } else if ("SCOPE".equals(glyph)) {
+            // Oscilloscope waveform.
+            final float mid = (y0 + y1) / 2f;
+            final Path wave = new Path();
+            wave.moveTo(x0 + 6f, mid);
+            wave.lineTo(x0 + w * 0.22f, mid);
+            wave.lineTo(x0 + w * 0.30f, y0 + 8f);
+            wave.lineTo(x0 + w * 0.42f, y1 - 8f);
+            wave.lineTo(x0 + w * 0.52f, mid);
+            wave.lineTo(x0 + w * 0.66f, y0 + 10f);
+            wave.lineTo(x0 + w * 0.78f, y1 - 10f);
+            wave.lineTo(x0 + w * 0.86f, mid);
+            wave.lineTo(x1 - 6f, mid);
+            canvas.drawPath(wave, paint);
+        } else if ("NE555".equals(glyph)) {
+            // 8-pin DIP notch.
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(x0, (y0 + y1) / 2f, 4f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+        } else if ("BCD>7SEG".equals(glyph)) {
+            // Seven-segment outline.
+            final float sx = x0 + w / 2f;
+            final float sy = y0 + h / 2f;
+            final float sw = Math.min(w * 0.35f, 16f);
+            final float sh = Math.min(h * 0.35f, 20f);
+            canvas.drawRect(sx - sw, sy - sh, sx + sw, sy + sh, paint);
+        } else if ("BIN>BCD".equals(glyph) || "LED MATRIX".equals(glyph)
+                || "KEYPAD".equals(glyph)) {
+            // Small grid motif.
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 3; c++) {
+                    final float px = x0 + w * (c + 1) / 4f;
+                    final float py = y0 + h * (r + 1) / 4f;
+                    canvas.drawCircle(px, py, 2f, paint);
+                }
+            }
+        }
+        // Title strip drawn by main label pass; keep header separator for SoC.
+        if ("soc".equals(family)) {
+            canvas.drawLine(x0 + 4f, y0 + 14f, x1 - 4f, y0 + 14f, paint);
+        }
     }
 
     private static void drawBox(Canvas canvas, Paint paint, double x0, double x1, double y0,
@@ -550,6 +713,18 @@ public final class CircDevicePainter {
                     (float) geo.bodyMaxX - 8f, -6f, paint);
             paint.setStyle(Paint.Style.FILL);
             canvas.drawCircle((float) geo.bodyMaxX - 8f, -6f, 3f, paint);
+        } else if ("buzzer".equals(f)) {
+            paint.setStyle(Paint.Style.STROKE);
+            canvas.drawArc(new RectF(-9f, -9f, 9f, 9f), -70f, 140f, false, paint);
+            canvas.drawLine(9f, -7f, 14f, -11f, paint);
+            canvas.drawLine(11f, 0f, 17f, 0f, paint);
+            canvas.drawLine(9f, 7f, 14f, 11f, paint);
+        } else if ("slider".equals(f)) {
+            final float cy = 0f;
+            canvas.drawLine((float) geo.bodyMinX + 6f, cy,
+                    (float) geo.bodyMaxX - 6f, cy, paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(0f, cy, 5f, paint);
         } else {
             text.setTextAlign(Paint.Align.CENTER);
             text.setTextSize(9f);
@@ -567,15 +742,7 @@ public final class CircDevicePainter {
     }
 
     private static void drawClockTriangle(Canvas canvas, Paint paint, float x, float y,
-            float portDx, float portDy, float locX, float locY, int color) {
-        final float dx = locX - (locX + portDx);
-        final float dy = locY - (locY + portDy);
-        final float len = (float) Math.hypot(dx, dy);
-        if (len < 1f) {
-            return;
-        }
-        final float ux = dx / len;
-        final float uy = dy / len;
+            float ux, float uy, int color) {
         final float px = -uy;
         final float py = ux;
         final Path p = new Path();

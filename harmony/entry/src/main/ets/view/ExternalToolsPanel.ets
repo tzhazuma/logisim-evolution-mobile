@@ -86,9 +86,9 @@ export struct ExternalToolsPanel {
   @State fpgaState: number = 0;
   @State sourceText: string = SAMPLE_VERILOG;
   @State topName: string = 'top';
-  @State previewText: string = '点击“生成”查看脚本内容、命令预览与约束占位文件';
+  @State previewText: string = 'Tap "Generate" to view script content, command preview and constraint placeholders';
   @State hasPreview: boolean = false;
-  @State headerStatus: string = '就绪 · 移动端仅生成脚本';
+  @State headerStatus: string = 'Ready · mobile only generates scripts';
   @State headerError: boolean = false;
   @State saving: boolean = false;
 
@@ -117,7 +117,7 @@ export struct ExternalToolsPanel {
     this.applyStatus(0, ExternalToolService.validatePath(this.vhdlPath));
     this.applyStatus(1, ExternalToolService.validatePath(this.yosysPath));
     this.applyStatus(2, ExternalToolService.validatePath(this.fpgaPath));
-    this.setHeader('就绪 · 移动端仅生成脚本', false);
+    this.setHeader(this.t('就绪 · 移动端仅生成脚本', 'Ready · mobile only generates scripts'), false);
   }
 
   private applyStatus(fieldId: number, status: PathStatus): void {
@@ -153,7 +153,7 @@ export struct ExternalToolsPanel {
 
   private savePaths(): void {
     if (this.service === null) {
-      this.setHeader('本机存储不可用', true);
+      this.setHeader(this.t('本机存储不可用', 'Local storage unavailable'), true);
       return;
     }
     this.service.updateVhdlSimulatorPath(this.vhdlPath);
@@ -163,7 +163,7 @@ export struct ExternalToolsPanel {
     this.yosysPath = this.store.getYosysPath();
     this.fpgaPath = this.store.getFpgaToolsPath();
     this.refreshSavedStatuses();
-    this.setHeader('路径已保存', false);
+    this.setHeader(this.t('路径已保存', 'Paths saved'), false);
   }
 
   private effectiveTop(): string {
@@ -188,18 +188,18 @@ export struct ExternalToolsPanel {
   private formatPreview(descriptor: ScriptDescriptor): string {
     const lines: string[] = [];
     lines.push(descriptor.title + ' (' + descriptor.fileName + ')');
-    lines.push('命令预览: ' + descriptor.commandPreview);
+    lines.push(this.t('命令预览: ', 'Command preview: ') + descriptor.commandPreview);
     lines.push('----------------------------------------');
     lines.push(descriptor.content);
     for (let i: number = 0; i < descriptor.companionFiles.length; i++) {
       const companion: GeneratedFile = descriptor.companionFiles[i];
       lines.push('----------------------------------------');
-      lines.push('约束/伴随文件：' + companion.fileName + ' · ' + companion.description);
+      lines.push(this.t('约束/伴随文件：', 'Constraint/companion file: ') + companion.fileName + ' · ' + companion.description);
       lines.push(companion.content);
     }
     if (descriptor.notes.length > 0) {
       lines.push('----------------------------------------');
-      lines.push('说明：' + descriptor.notes.join(' '));
+      lines.push(this.t('说明：', 'Notes: ') + descriptor.notes.join(' '));
     }
     return lines.join('\n');
   }
@@ -217,7 +217,7 @@ export struct ExternalToolsPanel {
   private showDescriptor(kind: number): void {
     const descriptor: ScriptDescriptor | null = this.buildDescriptor(kind);
     if (descriptor === null) {
-      this.setHeader('本机存储不可用', true);
+      this.setHeader(this.t('本机存储不可用', 'Local storage unavailable'), true);
       return;
     }
     this.previewText = this.formatPreview(descriptor);
@@ -228,7 +228,7 @@ export struct ExternalToolsPanel {
   private copyDescriptor(kind: number): void {
     const descriptor: ScriptDescriptor | null = this.buildDescriptor(kind);
     if (descriptor === null) {
-      this.setHeader('本机存储不可用', true);
+      this.setHeader(this.t('本机存储不可用', 'Local storage unavailable'), true);
       return;
     }
     this.previewText = this.formatPreview(descriptor);
@@ -237,9 +237,9 @@ export struct ExternalToolsPanel {
       const data: pasteboard.PasteData =
         pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.copyTextForDescriptor(descriptor));
       pasteboard.getSystemPasteboard().setDataSync(data);
-      this.setHeader('已复制脚本：' + descriptor.fileName, false);
+      this.setHeader(this.t('已复制脚本：', 'Script copied: ') + descriptor.fileName, false);
     } catch (err) {
-      this.setHeader('复制失败：' + ExternalToolsPanel.describe(err as Object), true);
+      this.setHeader(this.t('复制失败：', 'Copy failed: ') + this.describe(err as Object), true);
     }
   }
 
@@ -254,13 +254,13 @@ export struct ExternalToolsPanel {
     }
     const descriptor: ScriptDescriptor | null = this.buildDescriptor(kind);
     if (descriptor === null) {
-      this.setHeader('本机存储不可用', true);
+      this.setHeader(this.t('本机存储不可用', 'Local storage unavailable'), true);
       return;
     }
     this.previewText = this.formatPreview(descriptor);
     this.hasPreview = true;
     this.saving = true;
-    this.setHeader('正在保存…', false);
+    this.setHeader(this.t('正在保存…', 'Saving…'), false);
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const suffix: string = this.suffixOf(descriptor.fileName);
@@ -269,12 +269,12 @@ export struct ExternalToolsPanel {
       const uri: string | null = await CircTextExporter.saveText(
         context, text, descriptor.fileName, suffix, descriptor.fileName, choices);
       if (uri === null) {
-        this.setHeader('已取消保存', false);
+        this.setHeader(this.t('已取消保存', 'Save cancelled'), false);
       } else {
-        this.setHeader('已保存：' + uri, false);
+        this.setHeader(this.t('已保存：', 'Saved: ') + uri, false);
       }
     } catch (err) {
-      this.setHeader('保存失败：' + ExternalToolsPanel.describe(err as Object), true);
+      this.setHeader(this.t('保存失败：', 'Save failed: ') + this.describe(err as Object), true);
     } finally {
       this.saving = false;
     }
@@ -302,10 +302,10 @@ export struct ExternalToolsPanel {
     }
   }
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     if (err instanceof Error) {
       const message: string = (err as Error).message;
-      return message !== undefined && message.length > 0 ? message : '未知错误';
+      return message !== undefined && message.length > 0 ? message : this.t('未知错误', 'Unknown error');
     }
     const biz: BusinessError = err as BusinessError;
     if (biz !== null && biz !== undefined && biz.message !== undefined &&
@@ -409,24 +409,25 @@ export struct ExternalToolsPanel {
       Scroll() {
         Column() {
           Column() {
-            this.sectionTitle('工具路径（保存到偏好设置）')
+            this.sectionTitle(this.t('工具路径（保存到偏好设置）', 'Tool paths (saved to preferences)'))
             Text(this.t('路径仅保存并校验可用性；移动端不会启动外部可执行程序。', 'Paths are only stored and validated; no external executable is launched on mobile.'))
               .fontSize(11)
               .fontColor(this.palette().muted)
               .width('100%')
-            this.pathField('VHDL 仿真器路径（ModelSim/Questa vsim）',
-              '例如 /opt/questa/bin/vsim', this.vhdlPath, this.vhdlStatus, this.vhdlState, 0)
-            this.pathField('Yosys 路径', '例如 /usr/local/bin/yosys',
+            this.pathField(this.t('VHDL 仿真器路径（ModelSim/Questa vsim）', 'VHDL simulator path (ModelSim/Questa vsim)'),
+              this.t('例如 /opt/questa/bin/vsim', 'e.g. /opt/questa/bin/vsim'), this.vhdlPath, this.vhdlStatus, this.vhdlState, 0)
+            this.pathField(this.t('Yosys 路径', 'Yosys path'), this.t('例如 /usr/local/bin/yosys', 'e.g. /usr/local/bin/yosys'),
               this.yosysPath, this.yosysStatus, this.yosysState, 1)
-            this.pathField('FPGA 工具路径（Vivado/Quartus）', '例如 /opt/Xilinx/Vivado/bin',
+            this.pathField(this.t('FPGA 工具路径（Vivado/Quartus）', 'FPGA tools path (Vivado/Quartus)'),
+              this.t('例如 /opt/Xilinx/Vivado/bin', 'e.g. /opt/Xilinx/Vivado/bin'),
               this.fpgaPath, this.fpgaStatus, this.fpgaState, 2)
             Row({ space: 6 }) {
               Text(this.t('保存路径', 'Save paths'))
                 .fontSize(12)
-                .fontColor('#04121f')
+                .fontColor(this.palette().onAccent)
                 .fontWeight(600)
                 .textAlign(TextAlign.Center)
-                .backgroundColor('#38bdf8')
+                .backgroundColor(this.palette().accent)
                 .borderRadius(9)
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                 .onClick(() => {
@@ -456,12 +457,12 @@ export struct ExternalToolsPanel {
           .margin({ bottom: 10 })
 
           Column() {
-            this.sectionTitle('源与顶层')
+            this.sectionTitle(this.t('源与顶层', 'Source and top'))
             Text(this.t('Verilog 源（用于提取顶层并生成 Yosys 脚本）', 'Verilog source (used to extract top and generate Yosys script)'))
               .fontSize(11)
               .fontColor(this.palette().muted)
               .width('100%')
-            TextArea({ text: this.sourceText, placeholder: '在此输入 Verilog 源' })
+            TextArea({ text: this.sourceText, placeholder: this.t('在此输入 Verilog 源', 'Enter Verilog source here') })
               .fontSize(12)
               .fontFamily('monospace')
               .fontColor(this.palette().text)
@@ -480,7 +481,7 @@ export struct ExternalToolsPanel {
               .fontColor(this.palette().muted)
               .width('100%')
               .margin({ top: 8, bottom: 4 })
-            TextInput({ text: this.topName, placeholder: '例如 top' })
+            TextInput({ text: this.topName, placeholder: this.t('例如 top', 'e.g. top') })
               .fontSize(12)
               .fontColor(this.palette().text)
               .placeholderColor(this.palette().placeholder)
@@ -503,15 +504,15 @@ export struct ExternalToolsPanel {
 
           Scroll() {
             Row({ space: 6 }) {
-              this.actionButton('生成 Yosys', 0)
-              this.actionButton('复制 Yosys', 1)
-              this.actionButton('保存 Yosys', 2)
-              this.actionButton('生成 Vivado', 3)
-              this.actionButton('复制 Vivado', 4)
-              this.actionButton('保存 Vivado', 5)
-              this.actionButton('生成 Questa', 6)
-              this.actionButton('复制 Questa', 7)
-              this.actionButton('保存 Questa', 8)
+              this.actionButton(this.t('生成 Yosys', 'Generate Yosys'), 0)
+              this.actionButton(this.t('复制 Yosys', 'Copy Yosys'), 1)
+              this.actionButton(this.t('保存 Yosys', 'Save Yosys'), 2)
+              this.actionButton(this.t('生成 Vivado', 'Generate Vivado'), 3)
+              this.actionButton(this.t('复制 Vivado', 'Copy Vivado'), 4)
+              this.actionButton(this.t('保存 Vivado', 'Save Vivado'), 5)
+              this.actionButton(this.t('生成 Questa', 'Generate Questa'), 6)
+              this.actionButton(this.t('复制 Questa', 'Copy Questa'), 7)
+              this.actionButton(this.t('保存 Questa', 'Save Questa'), 8)
             }
           }
           .scrollable(ScrollDirection.Horizontal)
@@ -520,7 +521,7 @@ export struct ExternalToolsPanel {
           .margin({ bottom: 10 })
 
           Column() {
-            this.sectionTitle('脚本预览')
+            this.sectionTitle(this.t('脚本预览', 'Script preview'))
             Text(this.previewText)
               .fontSize(11)
               .fontFamily('monospace')
@@ -535,11 +536,15 @@ export struct ExternalToolsPanel {
           .borderRadius(10)
           .margin({ bottom: 10 })
 
-          Text('沙箱与限制说明：\n' +
+          Text(this.t('沙箱与限制说明：\n' +
             '1. 移动应用不能直接启动任意外部可执行程序或加载外部 JAR；本界面只校验路径并生成确定性脚本' +
             '（.ys/.tcl 及约束占位文件）。\n' +
             '2. 生成的脚本与路径用于导出到桌面端工具链，或未来受控执行服务。\n' +
-            '3. 自定义库仅作为数据通过 JSON 清单与扩展名白名单校验，默认禁止 JAR/可执行/二进制条目。')
+            '3. 自定义库仅作为数据通过 JSON 清单与扩展名白名单校验，默认禁止 JAR/可执行/二进制条目。',
+            'Sandbox and limitations:\n' +
+            '1. Mobile apps cannot launch arbitrary external executables or load external JARs; this screen only validates paths and generates deterministic scripts (.ys/.tcl and constraint placeholders).\n' +
+            '2. Generated scripts and paths are meant for export to desktop toolchains or future controlled execution services.\n' +
+            '3. Custom libraries are treated as data validated through JSON manifests and extension allowlists; JAR/executable/binary entries are disallowed by default.'))
             .fontSize(11)
             .fontColor(this.palette().muted)
             .width('100%')

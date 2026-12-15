@@ -113,7 +113,7 @@ export struct VerilogWorkbenchPanel {
     this.sourceText = provided.length > 0 ? this.initialText : SAMPLE_VERILOG;
     const name: string = this.circuitName.trim();
     if (name.length > 0) {
-      this.statusText = 'Verilog 工作台 · ' + name;
+      this.statusText = this.t('Verilog 工作台 · ', 'Verilog Workbench · ') + name;
     }
   }
 
@@ -127,10 +127,10 @@ export struct VerilogWorkbenchPanel {
     this.resultError = error;
   }
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     if (err instanceof Error) {
       const message: string = (err as Error).message;
-      return message !== undefined && message.length > 0 ? message : '未知错误';
+      return message !== undefined && message.length > 0 ? message : this.t('未知错误', 'Unknown error');
     }
     return String(err);
   }
@@ -160,11 +160,11 @@ export struct VerilogWorkbenchPanel {
     return errors;
   }
 
-  private static formatDiagnostics(diagnostics: Diagnostic[]): string {
+  private formatDiagnostics(diagnostics: Diagnostic[]): string {
     const lines: string[] = [];
     for (let i: number = 0; i < diagnostics.length; i++) {
       const d: Diagnostic = diagnostics[i];
-      const kind: string = d.error ? '错误' : '警告';
+      const kind: string = d.error ? this.t('错误', 'Error') : this.t('警告', 'Warning');
       lines.push(kind + ' ' + d.line + ':' + d.column + ' · ' + d.message);
     }
     return lines.join('\n');
@@ -192,20 +192,20 @@ export struct VerilogWorkbenchPanel {
       const checked: VerilogChecked = this.checkSource();
       if (checked.errors === 0) {
         const modules: number = checked.parsed.model.modules.length;
-        const summary: string = '校验通过：' + modules + ' 个模块，' +
-          checked.warnings + ' 个警告';
-        const details: string = VerilogWorkbenchPanel.formatDiagnostics(checked.diagnostics);
+        const summary: string = this.t('校验通过：', 'Validation passed: ') + modules + this.t(' 个模块，', ' modules, ') +
+          checked.warnings + this.t(' 个警告', ' warnings');
+        const details: string = this.formatDiagnostics(checked.diagnostics);
         this.setStatus(summary, false);
         this.showResult(details.length > 0 ? summary + '\n' + details : summary, false);
       } else {
-        const summary: string = '校验失败：' + checked.errors + ' 个错误，' +
-          checked.warnings + ' 个警告';
-        const details: string = VerilogWorkbenchPanel.formatDiagnostics(checked.diagnostics);
+        const summary: string = this.t('校验失败：', 'Validation failed: ') + checked.errors + this.t(' 个错误，', ' errors, ') +
+          checked.warnings + this.t(' 个警告', ' warnings');
+        const details: string = this.formatDiagnostics(checked.diagnostics);
         this.setStatus(summary, true);
         this.showResult(details.length > 0 ? summary + '\n' + details : summary, true);
       }
     } catch (err) {
-      const message: string = '校验失败：' + VerilogWorkbenchPanel.describe(err);
+      const message: string = this.t('校验失败：', 'Validation failed: ') + this.describe(err);
       this.setStatus(message, true);
       this.showResult(message, true);
     }
@@ -215,18 +215,18 @@ export struct VerilogWorkbenchPanel {
     try {
       const checked: VerilogChecked = this.checkSource();
       if (checked.errors > 0) {
-        const summary: string = '校验失败：' + checked.errors + ' 个错误';
+        const summary: string = this.t('校验失败：', 'Validation failed: ') + checked.errors + this.t(' 个错误', ' errors');
         this.setStatus(summary, true);
         this.showResult(summary + '\n' +
-          VerilogWorkbenchPanel.formatDiagnostics(checked.diagnostics), true);
+          this.formatDiagnostics(checked.diagnostics), true);
         return;
       }
       const pretty: string = checked.parsed.model.toVerilog();
       this.sourceText = pretty;
-      this.setStatus('已生成规范 Verilog', false);
+      this.setStatus(this.t('已生成规范 Verilog', 'Normalized Verilog generated'), false);
       this.showResult(pretty, false);
     } catch (err) {
-      const message: string = '生成失败：' + VerilogWorkbenchPanel.describe(err);
+      const message: string = this.t('生成失败：', 'Generation failed: ') + this.describe(err);
       this.setStatus(message, true);
       this.showResult(message, true);
     }
@@ -235,7 +235,7 @@ export struct VerilogWorkbenchPanel {
   private clearSource(): void {
     this.sourceText = '';
     this.stimulusText = '';
-    this.setStatus('已清空', false);
+    this.setStatus(this.t('已清空', 'Cleared'), false);
     this.showResult('', false);
   }
 
@@ -265,14 +265,14 @@ export struct VerilogWorkbenchPanel {
    * base prefix ("0b1010", "0xAF", "0o17"), or Verilog style literals
    * ("4'b1010", "8'hA5", "'d9"). Single-letter x/z/u/- yields unknown bits.
    */
-  private static parseStimulusValue(port: Port, raw: string): Value {
+  private parseStimulusValue(port: Port, raw: string): Value {
     const width: number = port.width();
     let text: string = raw.trim();
     if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
       text = text.substring(1, text.length - 1).trim();
     }
     if (text.length === 0) {
-      throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+      throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
     }
     const lower: string = text.toLowerCase();
     if (lower === 'x' || lower === 'z' || lower === 'u' || lower === '-' || lower === '?') {
@@ -297,11 +297,11 @@ export struct VerilogWorkbenchPanel {
       const sizePart: string = lower.substring(0, quote);
       if (sizePart.length > 0) {
         if (!/^[0-9]+$/.test(sizePart) || Number(sizePart) !== width) {
-          throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+          throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
         }
       }
       if (quote + 2 > lower.length) {
-        throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+        throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
       }
       const conv: string = lower.charAt(quote + 1);
       digits = lower.substring(quote + 2);
@@ -314,7 +314,7 @@ export struct VerilogWorkbenchPanel {
       } else if (conv === 'd') {
         base = 10;
       } else {
-        throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+        throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
       }
     } else if (/^[0-9]+$/.test(lower)) {
       base = 10;
@@ -323,15 +323,15 @@ export struct VerilogWorkbenchPanel {
       base = 16;
       digits = lower;
     } else {
-      throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+      throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
     }
     digits = digits.replace(/_/g, '');
     if (digits.length === 0) {
-      throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+      throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
     }
     if (base === 10) {
       if (!/^[0-9]+$/.test(digits)) {
-        throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+        throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
       }
       const bitList: number[] = [];
       let dec: string = digits.replace(/^0+/, '');
@@ -348,7 +348,7 @@ export struct VerilogWorkbenchPanel {
         }
         bitList.push(rem);
         if (bitList.length > width) {
-          throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+          throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
         }
         dec = next;
       }
@@ -376,13 +376,13 @@ export struct VerilogWorkbenchPanel {
       }
       const digit: number = VerilogWorkbenchPanel.digitValue(ch, base);
       if (digit < 0) {
-        throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+        throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
       }
       for (let b: number = 0; b < bitsPerDigit; b++) {
         const one: boolean = ((digit >> b) & 1) !== 0;
         if (bitPos + b >= width) {
           if (one) {
-            throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+            throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
           }
           continue;
         }
@@ -405,15 +405,15 @@ export struct VerilogWorkbenchPanel {
     try {
       const checked: VerilogChecked = this.checkSource();
       if (checked.errors > 0) {
-        const summary: string = '校验失败：' + checked.errors + ' 个错误';
+        const summary: string = this.t('校验失败：', 'Validation failed: ') + checked.errors + this.t(' 个错误', ' errors');
         this.setStatus(summary, true);
         this.showResult(summary + '\n' +
-          VerilogWorkbenchPanel.formatDiagnostics(checked.diagnostics), true);
+          this.formatDiagnostics(checked.diagnostics), true);
         return;
       }
       const model: VerilogModel = checked.parsed.model;
       if (model.modules.length === 0) {
-        this.setStatus('没有可仿真的模块', true);
+        this.setStatus(this.t('没有可仿真的模块', 'No module available to simulate'), true);
         return;
       }
       const simulator: VerilogSimulator = new VerilogSimulator(model);
@@ -436,17 +436,17 @@ export struct VerilogWorkbenchPanel {
           }
           const eq: number = token.indexOf('=');
           if (eq <= 0 || eq === token.length - 1) {
-            this.setStatus('激励格式无效：' + token + '（应为 name=value）', true);
+            this.setStatus(this.t('激励格式无效：', 'Invalid stimulus format: ') + token + this.t('（应为 name=value）', ' (expected name=value)'), true);
             return;
           }
           const name: string = token.substring(0, eq).trim().toLowerCase();
           const valueText: string = token.substring(eq + 1).trim();
           const port: Port | undefined = inputByLower.get(name);
           if (port === undefined) {
-            this.setStatus('未知输入端口：' + name, true);
+            this.setStatus(this.t('未知输入端口：', 'Unknown input port: ') + name, true);
             return;
           }
-          stimulus.set(port.name, VerilogWorkbenchPanel.parseStimulusValue(port, valueText));
+          stimulus.set(port.name, this.parseStimulusValue(port, valueText));
         }
       }
       for (let i: number = 0; i < module.ports.length; i++) {
@@ -472,22 +472,22 @@ export struct VerilogWorkbenchPanel {
         }
       }
       if (outLines.length === 0) {
-        outLines.push('（没有输出端口）');
+        outLines.push(this.t('（没有输出端口）', '(no output ports)'));
       }
-      const mode: string = this.clockOn ? '时钟上升沿' : '组合逻辑';
+      const mode: string = this.clockOn ? this.t('时钟上升沿', 'rising clock edge') : this.t('组合逻辑', 'combinational logic');
       let head: string = mode;
       if (inParts.length > 0) {
         head += ' · ' + inParts.join(', ');
       }
-      head += simulator.isSequential() ? ' · 时序' : ' · 组合';
+      head += simulator.isSequential() ? this.t(' · 时序', ' · sequential') : this.t(' · 组合', ' · combinational');
       const lastError: string = simulator.lastErrorMessage();
       if (lastError !== undefined && lastError.length > 0) {
         head += ' · ' + lastError;
       }
-      this.setStatus('仿真完成', false);
-      this.showResult('仿真结果（' + head + '）\n' + outLines.join('\n'), false);
+      this.setStatus(this.t('仿真完成', 'Simulation complete'), false);
+      this.showResult(this.t('仿真结果（', 'Simulation result (') + head + this.t('）', ')') + '\n' + outLines.join('\n'), false);
     } catch (err) {
-      const message: string = '仿真失败：' + VerilogWorkbenchPanel.describe(err);
+      const message: string = this.t('仿真失败：', 'Simulation failed: ') + this.describe(err);
       this.setStatus(message, true);
       this.showResult(message, true);
     }
@@ -498,7 +498,7 @@ export struct VerilogWorkbenchPanel {
       return;
     }
     if (this.sourceText.trim().length === 0) {
-      this.setStatus('没有可导出的 Verilog 源码', true);
+      this.setStatus(this.t('没有可导出的 Verilog 源码', 'No Verilog source to export'), true);
       return;
     }
     this.exporting = true;
@@ -523,12 +523,12 @@ export struct VerilogWorkbenchPanel {
       const uri: string | null = await CircTextExporter.saveText(context, this.sourceText,
         base, '.v', 'circuit.v', choices);
       if (uri === null) {
-        this.setStatus('已取消导出', false);
+        this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
         return;
       }
-      this.setStatus('已导出：' + CircTextExporter.fileName(base, '.v', 'circuit.v'), false);
+      this.setStatus(this.t('已导出：', 'Exported: ') + CircTextExporter.fileName(base, '.v', 'circuit.v'), false);
     } catch (err) {
-      this.setStatus('保存失败：' + VerilogWorkbenchPanel.describe(err), true);
+      this.setStatus(this.t('保存失败：', 'Save failed: ') + this.describe(err), true);
     } finally {
       this.exporting = false;
     }
@@ -590,18 +590,18 @@ export struct VerilogWorkbenchPanel {
 
       Scroll() {
         Row({ space: 6 }) {
-          this.actionButton('解析/校验', true, 0)
-          this.actionButton('规范化输出', false, 1)
-          this.actionButton('仿真', false, 2)
-          this.actionButton('清空', false, 3)
-          this.actionButton('导出 Verilog', false, 4)
+          this.actionButton(this.t('解析/校验', 'Parse/Validate'), true, 0)
+          this.actionButton(this.t('规范化输出', 'Normalize output'), false, 1)
+          this.actionButton(this.t('仿真', 'Simulate'), false, 2)
+          this.actionButton(this.t('清空', 'Clear'), false, 3)
+          this.actionButton(this.t('导出 Verilog', 'Export Verilog'), false, 4)
         }
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Auto)
       .width('100%')
 
-      TextArea({ text: this.sourceText, placeholder: '在此输入 Verilog 源码（module / endmodule）' })
+      TextArea({ text: this.sourceText, placeholder: this.t('在此输入 Verilog 源码（module / endmodule）', 'Enter Verilog source here (module / endmodule)') })
         .fontSize(12)
         .fontFamily('monospace')
         .fontColor(this.palette().text)
@@ -619,7 +619,7 @@ export struct VerilogWorkbenchPanel {
         Text(this.t('激励', 'Stimulus'))
           .fontSize(11)
           .fontColor(this.palette().muted)
-        TextInput({ text: this.stimulusText, placeholder: 'a=3,b=1,clk=1（逗号分隔）' })
+        TextInput({ text: this.stimulusText, placeholder: this.t('a=3,b=1,clk=1（逗号分隔）', 'a=3,b=1,clk=1 (comma-separated)') })
           .fontSize(12)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -631,7 +631,7 @@ export struct VerilogWorkbenchPanel {
           .onChange((value: string) => {
             this.stimulusText = value;
           })
-        Text(this.clockOn ? '时钟上升沿：开' : '时钟上升沿：关')
+        Text(this.clockOn ? this.t('时钟上升沿：开', 'Rising clock edge: on') : this.t('时钟上升沿：关', 'Rising clock edge: off'))
           .fontSize(11)
           .fontColor(this.clockOn ? this.palette().onAccent : this.palette().label)
           .backgroundColor(this.clockOn ? ACCENT : this.palette().controlBg)

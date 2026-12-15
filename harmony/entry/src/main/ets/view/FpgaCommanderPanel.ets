@@ -86,16 +86,28 @@ struct FpgaActionChip {
   label: string = '';
   highlighted: boolean = false;
   disabled: boolean = false;
+  @State lightMode: boolean = false;
   onTap: () => void = () => {};
+
+  aboutToAppear(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    const store: PreferencesStore = new PreferencesStore();
+    store.open(context);
+    this.lightMode = resolveLightMode(store, context);
+  }
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
 
   build() {
     Text(this.label)
       .fontSize(12)
       .fontWeight(this.highlighted ? 700 : 400)
-      .fontColor(this.disabled ? '#4b5b73' : (this.highlighted ? '#0b1220' : '#cbd5e1'))
-      .backgroundColor(this.highlighted ? '#7dd3fc' : CARD_BG)
+      .fontColor(this.disabled ? this.palette().placeholder : (this.highlighted ? this.palette().onAccent : this.palette().label))
+      .backgroundColor(this.highlighted ? this.palette().accent : this.palette().card)
       .borderRadius(9)
-      .border({ width: 1, color: BORDER })
+      .border({ width: 1, color: this.palette().border })
       .padding({ left: 11, right: 11, top: 8, bottom: 8 })
       .margin({ right: 6, bottom: 6 })
       .onClick(() => {
@@ -1210,7 +1222,7 @@ export struct FpgaCommanderPanel {
                     }
                     .width('100%')
                     .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                    .backgroundColor(this.selectedBoardId === entry.id ? '#16263d' : this.palette().panel)
+                    .backgroundColor(this.selectedBoardId === entry.id ? (this.palette().light ? '#e0f2fe' : '#16263d') : this.palette().panel)
                     .borderRadius(8)
                     .margin({ bottom: 4 })
                     .onClick(() => {
@@ -1366,7 +1378,7 @@ export struct FpgaCommanderPanel {
                     Text(this.t('清除', 'Clear'))
                       .fontSize(11)
                       .fontColor('#fca5a5')
-                      .backgroundColor('#2a1518')
+                      .backgroundColor(this.palette().light ? '#fee2e2' : '#2a1518')
                       .borderRadius(8)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                       .onClick(() => {
@@ -1488,7 +1500,7 @@ export struct FpgaCommanderPanel {
                   Text(this.t('取消', 'Cancel'))
                     .fontSize(11)
                     .fontColor('#fca5a5')
-                    .backgroundColor('#2a1518')
+                    .backgroundColor(this.palette().light ? '#fee2e2' : '#2a1518')
                     .borderRadius(8)
                     .padding({ left: 9, right: 9, top: 5, bottom: 5 })
                     .onClick(() => {

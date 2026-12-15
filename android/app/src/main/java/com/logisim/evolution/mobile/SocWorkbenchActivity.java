@@ -40,6 +40,28 @@ public final class SocWorkbenchActivity extends Activity {
         PreferenceApplier.localize(this, R.id.btn_soc_run, preferences, R.string.soc_btn_run, "Run");
         PreferenceApplier.localize(this, R.id.btn_soc_step, preferences, R.string.soc_btn_step, "Step");
         PreferenceApplier.localize(this, R.id.btn_soc_reset, preferences, R.string.soc_btn_reset, "Reset");
+        PreferenceApplier.localize(this, R.id.btn_soc_listing, preferences, R.string.soc_btn_listing, "Listing");
+        PreferenceApplier.localize(this, R.id.btn_soc_export_hex, preferences, R.string.soc_btn_export_hex, "Export HEX");
+        PreferenceApplier.localize(this, R.id.btn_soc_export_listing, preferences, R.string.soc_btn_export_listing, "Export Listing");
+        localizeText(R.id.btn_soc_run_bp, "运行到断点", "Run to breakpoint");
+        localizeText(R.id.btn_soc_download, "下载到内存", "Load to memory");
+        localizeText(R.id.btn_soc_export_bin, "导出 BIN", "Export BIN");
+        localizeText(R.id.btn_soc_clear_trace, "清空轨迹", "Clear trace");
+        localizeText(R.id.btn_soc_bp_set, "设断点", "Set BP");
+        localizeText(R.id.btn_soc_bp_clear, "清断点", "Clear BPs");
+        localizeText(R.id.btn_soc_bp_toggle_pc, "PC断点", "PC BP");
+        localizeText(R.id.btn_soc_inject, "内存注入", "Inject");
+    }
+
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
+    private void localizeText(int viewId, String zh, String en) {
+        View view = findViewById(viewId);
+        if (view instanceof TextView) {
+            ((TextView) view).setText(tr(zh, en));
+        }
     }
 
     private static final int REQUEST_EXPORT = 71;
@@ -143,7 +165,7 @@ public final class SocWorkbenchActivity extends Activity {
         memAddrInput.setTypeface(Typeface.MONOSPACE);
         memValueInput.setTypeface(Typeface.MONOSPACE);
         traceView.setTypeface(Typeface.MONOSPACE);
-        traceView.setText("调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。");
+        traceView.setText(tr("调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。", "Trace is empty. Set a breakpoint, run/step, or inject memory to see entries here."));
 
         assembleButton.setOnClickListener(view -> assembleAndReport());
         disassembleButton.setOnClickListener(view -> showDisassembly());
@@ -162,8 +184,8 @@ public final class SocWorkbenchActivity extends Activity {
         bpTogglePcButton.setOnClickListener(view -> togglePcBreakpoint());
         injectButton.setOnClickListener(view -> injectMemory());
 
-        outputView.setText("就绪。点击「汇编」生成机器码，点击「运行」参考执行。");
-        setStatus("SoC 汇编工作台 · RV32IM");
+        outputView.setText(tr("就绪。点击「汇编」生成机器码，点击「运行」参考执行。", "Ready. Tap \"Assemble\" to generate machine code, and \"Run\" to execute on the reference CPU."));
+        setStatus(tr("SoC 汇编工作台 · RV32IM", "SoC Assembly Workbench · RV32IM"));
     }
 
     private void setStatus(String text) {
@@ -194,14 +216,14 @@ public final class SocWorkbenchActivity extends Activity {
         }
         if (!lastResult.ok()) {
             StringBuilder builder = new StringBuilder();
-            builder.append("汇编失败（").append(lastResult.errors().size())
-                    .append(" 个错误）：\n");
+            builder.append(tr("汇编失败（", "Assembly failed (")).append(lastResult.errors().size())
+                    .append(tr(" 个错误）：", " errors):")).append('\n');
             for (SocAssembler.SocDiagnostic diagnostic : lastResult.errors()) {
-                builder.append(String.format(Locale.ROOT, "  第 %d 行，第 %d 列: %s\n",
+                builder.append(String.format(Locale.ROOT, tr("  第 %d 行，第 %d 列: %s\n", "  line %d, column %d: %s\n"),
                         diagnostic.line, diagnostic.column, diagnostic.message));
             }
             outputView.setText(builder.toString());
-            setStatus("汇编失败：" + lastResult.errors().size() + " 个错误");
+            setStatus(tr("汇编失败：", "Assembly failed: ") + lastResult.errors().size() + tr(" 个错误", " errors"));
             return false;
         }
         return true;
@@ -213,13 +235,14 @@ public final class SocWorkbenchActivity extends Activity {
         }
         int words = lastResult.wordCount();
         String summary = String.format(Locale.ROOT,
-                "汇编成功\n起始地址: 0x%08X\n指令数: %d\n字节数: %d\nCRC32: 0x%08X\n符号数: %d\n\n",
+                tr("汇编成功\n起始地址: 0x%08X\n指令数: %d\n字节数: %d\nCRC32: 0x%08X\n符号数: %d\n\n",
+                        "Assembly succeeded\nOrigin: 0x%08X\nInstructions: %d\nBytes: %d\nCRC32: 0x%08X\nSymbols: %d\n\n"),
                 lastResult.origin(), words, words * 4, lastResult.crc32(),
                 lastResult.labels().size());
         StringBuilder builder = new StringBuilder(summary);
-        builder.append("符号表:\n");
+        builder.append(tr("符号表:\n", "Symbol table:\n"));
         if (lastResult.labels().isEmpty()) {
-            builder.append("  (无)\n");
+            builder.append(tr("  (无)\n", "  (none)\n"));
         } else {
             for (java.util.Map.Entry<String, Integer> entry : lastResult.labels().entrySet()) {
                 builder.append(String.format(Locale.ROOT, "  %-16s 0x%08X\n",
@@ -229,7 +252,7 @@ public final class SocWorkbenchActivity extends Activity {
         builder.append("\nHEX:\n");
         appendHex(builder);
         outputView.setText(builder.toString());
-        setStatus("汇编成功：" + words + " 条指令，起始地址 0x"
+        setStatus(tr("汇编成功：", "Assembly succeeded: ") + words + tr(" 条指令，起始地址 0x", " instructions, origin 0x")
                 + String.format(Locale.ROOT, "%08X", lastResult.origin()));
     }
 
@@ -240,7 +263,7 @@ public final class SocWorkbenchActivity extends Activity {
         int[] words = lastResult.words();
         int origin = lastResult.origin();
         if (words.length == 0) {
-            builder.append("  (空镜像)\n");
+            builder.append(tr("  (空镜像)\n", "  (empty image)\n"));
             return;
         }
         builder.append(String.format(Locale.ROOT, "@%08X\n", origin));
@@ -255,7 +278,7 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         outputView.setText(SocDisassembler.formatListing(lastResult));
-        setStatus("反汇编 Listing（" + lastResult.wordCount() + " 条指令）");
+        setStatus(tr("反汇编 Listing（", "Disassembly listing (") + lastResult.wordCount() + tr(" 条指令）", " instructions)"));
     }
 
     private void showListing() {
@@ -263,7 +286,7 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         outputView.setText(SocDisassembler.formatListingWithSource(lastResult));
-        setStatus("带源码行号的 Listing");
+        setStatus(tr("带源码行号的 Listing", "Listing with source line numbers"));
     }
 
     private SocReferenceCpu ensureCpu() {
@@ -293,7 +316,7 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         if (debugSession == null) {
-            traceView.setText("调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。");
+            traceView.setText(tr("调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。", "Trace is empty. Set a breakpoint, run/step, or inject memory to see entries here."));
             return;
         }
         traceView.setText(debugSession.formatTrace());
@@ -329,7 +352,7 @@ public final class SocWorkbenchActivity extends Activity {
     private void addBreakpointFromInput() {
         String raw = bpInput.getText() == null ? "" : bpInput.getText().toString().trim();
         if (raw.isEmpty()) {
-            toast("请输入断点：源码行号、标签或 0x 地址");
+            toast(tr("请输入断点：源码行号、标签或 0x 地址", "Enter a breakpoint: source line, label, or 0x address"));
             return;
         }
         if (!ensureAssembled()) {
@@ -340,7 +363,7 @@ public final class SocWorkbenchActivity extends Activity {
         if (lower.startsWith("0x") || raw.matches("[0-9]+")) {
             Long parsed = parseNumber(raw);
             if (parsed == null) {
-                toast("无法解析断点：" + raw);
+                toast(tr("无法解析断点：", "Cannot parse breakpoint: ") + raw);
                 return;
             }
             if (raw.matches("[0-9]+")) {
@@ -354,7 +377,7 @@ public final class SocWorkbenchActivity extends Activity {
                     }
                 }
                 if (!found) {
-                    toast("第 " + line + " 行未生成任何指令");
+                    toast(tr("第 ", "Line ") + line + tr(" 行未生成任何指令", " generated no instructions"));
                     return;
                 }
             } else {
@@ -365,7 +388,7 @@ public final class SocWorkbenchActivity extends Activity {
         } else {
             Long parsed = parseNumber(raw);
             if (parsed == null) {
-                toast("无法解析断点：" + raw);
+                toast(tr("无法解析断点：", "Cannot parse breakpoint: ") + raw);
                 return;
             }
             address = (int) parsed.longValue();
@@ -376,7 +399,7 @@ public final class SocWorkbenchActivity extends Activity {
         }
         session.addBreakpoint(address);
         refreshTrace();
-        setStatus(String.format(Locale.ROOT, "已设置断点 @ 0x%08X", address));
+        setStatus(String.format(Locale.ROOT, tr("已设置断点 @ 0x%08X", "Breakpoint set @ 0x%08X"), address));
     }
 
     private void clearBreakpoints() {
@@ -386,7 +409,7 @@ public final class SocWorkbenchActivity extends Activity {
         }
         session.clearBreakpoints();
         refreshTrace();
-        setStatus("已清除全部断点");
+        setStatus(tr("已清除全部断点", "All breakpoints cleared"));
     }
 
     private void togglePcBreakpoint() {
@@ -397,8 +420,8 @@ public final class SocWorkbenchActivity extends Activity {
         int pc = session.cpu().pc();
         boolean added = session.toggleBreakpoint(pc);
         refreshTrace();
-        setStatus(String.format(Locale.ROOT, "%s断点 @ PC=0x%08X",
-                added ? "已设置" : "已移除", pc));
+        setStatus(String.format(Locale.ROOT, tr("%s断点 @ PC=0x%08X", "%s breakpoint @ PC=0x%08X"),
+                added ? tr("已设置", "Set") : tr("已移除", "Removed"), pc));
     }
 
     private void runToBreakpoint() {
@@ -407,21 +430,21 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         if (session.breakpointCount() == 0) {
-            toast("请先设置断点");
-            setStatus("运行到断点：尚未设置断点");
+            toast(tr("请先设置断点", "Set a breakpoint first"));
+            setStatus(tr("运行到断点：尚未设置断点", "Run to breakpoint: no breakpoints set"));
             return;
         }
         SocDebugSession.RunResult result = session.run(MAX_STEPS, true);
         String header;
         if (result.hitBreakpoint) {
-            header = String.format(Locale.ROOT, "断点命中 @ 0x%08X（步 %d）",
+            header = String.format(Locale.ROOT, tr("断点命中 @ 0x%08X（步 %d）", "Breakpoint hit @ 0x%08X (step %d)"),
                     result.breakpointAddress, session.lastHitStep());
         } else if (result.halted) {
-            header = "运行结束（未命中后续断点）：执行 " + result.executed + " 条指令";
+            header = tr("运行结束（未命中后续断点）：执行 ", "Run finished (no later breakpoint hit): executed ") + result.executed + tr(" 条指令", " instructions");
         } else if (result.reachedStepLimit) {
-            header = "到达步数上限 " + MAX_STEPS + "，执行 " + result.executed + " 条指令";
+            header = tr("到达步数上限 ", "Reached step limit ") + MAX_STEPS + tr("，执行 ", ", executed ") + result.executed + tr(" 条指令", " instructions");
         } else {
-            header = "运行结束：执行 " + result.executed + " 条指令";
+            header = tr("运行结束：执行 ", "Run finished: executed ") + result.executed + tr(" 条指令", " instructions");
         }
         renderCpuState(session.cpu(), header);
     }
@@ -432,7 +455,7 @@ public final class SocWorkbenchActivity extends Activity {
         Long value = parseNumber(memValueInput.getText() == null
                 ? "" : memValueInput.getText().toString());
         if (address == null || value == null) {
-            toast("请输入有效的地址和值（如 0x00001000 / 0x1234）");
+            toast(tr("请输入有效的地址和值（如 0x00001000 / 0x1234）", "Enter a valid address and value (e.g. 0x00001000 / 0x1234)"));
             return;
         }
         SocDebugSession session = ensureSession();
@@ -443,11 +466,11 @@ public final class SocWorkbenchActivity extends Activity {
         boolean asByte = memByteCheck != null && memByteCheck.isChecked();
         if (asByte) {
             session.injectByte(addr, (int) value.longValue());
-            setStatus(String.format(Locale.ROOT, "已注入字节 0x%02X -> 0x%08X",
+            setStatus(String.format(Locale.ROOT, tr("已注入字节 0x%02X -> 0x%08X", "Injected byte 0x%02X -> 0x%08X"),
                     value.intValue() & 0xFF, addr));
         } else {
             session.injectWord(addr, value.intValue());
-            setStatus(String.format(Locale.ROOT, "已注入字 0x%08X -> 0x%08X",
+            setStatus(String.format(Locale.ROOT, tr("已注入字 0x%08X -> 0x%08X", "Injected word 0x%08X -> 0x%08X"),
                     value.intValue(), addr));
         }
         refreshTrace();
@@ -467,14 +490,11 @@ public final class SocWorkbenchActivity extends Activity {
         cpu.reset(origin);
         refreshTrace();
         String report = String.format(Locale.ROOT,
-                "已下载映像到参考 CPU 内存\n加载地址: 0x%08X\n指令数: %d\n字节数: %d\n"
-                        + "复位后 PC: 0x%08X\n\n"
-                        + "说明：仅加载到内置 RV32IM 参考模拟器内存（供运行/单步/断点调试使用），"
-                        + "并非硬件烧录。当前未接入实体 SoC 硬件适配器，无法将映像写入真实硬件；"
-                        + "可导出 HEX/BIN 供外部工具加载。\n",
+                tr("已下载映像到参考 CPU 内存\n加载地址: 0x%08X\n指令数: %d\n字节数: %d\n复位后 PC: 0x%08X\n\n说明：仅加载到内置 RV32IM 参考模拟器内存（供运行/单步/断点调试使用），并非硬件烧录。当前未接入实体 SoC 硬件适配器，无法将映像写入真实硬件；可导出 HEX/BIN 供外部工具加载。\n",
+                        "Image downloaded to reference CPU memory\nLoad address: 0x%08X\nInstructions: %d\nBytes: %d\nPC after reset: 0x%08X\n\nNote: this only loads into the built-in RV32IM reference simulator memory (for run/step/breakpoint debugging), not hardware flashing. No physical SoC adapter is connected, so the image cannot be written to real hardware; export HEX/BIN for external tools.\n"),
                 origin, words.length, words.length * 4, cpu.pc());
         outputView.setText(report);
-        setStatus(String.format(Locale.ROOT, "已下载 %d 字到参考 CPU 内存 @ 0x%08X（非硬件烧录）",
+        setStatus(String.format(Locale.ROOT, tr("已下载 %d 字到参考 CPU 内存 @ 0x%08X（非硬件烧录）", "Loaded %d words into reference CPU memory @ 0x%08X (not hardware flashing)"),
                 words.length, origin));
     }
 
@@ -483,7 +503,7 @@ public final class SocWorkbenchActivity extends Activity {
             debugSession.clearTrace();
         }
         refreshTrace();
-        setStatus("已清空调试轨迹");
+        setStatus(tr("已清空调试轨迹", "Debug trace cleared"));
     }
 
     private void runProgram() {
@@ -497,8 +517,8 @@ public final class SocWorkbenchActivity extends Activity {
         }
         SocDebugSession.RunResult result = session.run(MAX_STEPS, false);
         String header = result.reachedStepLimit
-                ? "到达步数上限 " + MAX_STEPS + "，执行 " + result.executed + " 条指令"
-                : "运行结束：执行 " + result.executed + " 条指令";
+                ? tr("到达步数上限 ", "Reached step limit ") + MAX_STEPS + tr("，执行 ", ", executed ") + result.executed + tr(" 条指令", " instructions")
+                : tr("运行结束：执行 ", "Run finished: executed ") + result.executed + tr(" 条指令", " instructions");
         renderCpuState(target, header);
     }
 
@@ -508,7 +528,7 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         if (target.halted()) {
-            renderCpuState(target, "CPU 已停机，请先重置");
+            renderCpuState(target, tr("CPU 已停机，请先重置", "CPU is halted; reset first"));
             return;
         }
         SocDebugSession session = ensureSession();
@@ -516,11 +536,11 @@ public final class SocWorkbenchActivity extends Activity {
             return;
         }
         boolean executed = session.stepTraced();
-        String header = !executed ? "单步执行失败"
+        String header = !executed ? tr("单步执行失败", "Single step failed")
                 : (session.breakpointHit()
-                        ? String.format(Locale.ROOT, "单步命中断点 @ 0x%08X",
+                        ? String.format(Locale.ROOT, tr("单步命中断点 @ 0x%08X", "Step hit breakpoint @ 0x%08X"),
                                 session.hitAddress())
-                        : "单步执行完成");
+                        : tr("单步执行完成", "Single step completed"));
         renderCpuState(target, header);
     }
 
@@ -528,22 +548,22 @@ public final class SocWorkbenchActivity extends Activity {
         cpu = null;
         debugSession = null;
         refreshTrace();
-        outputView.setText("已重置 CPU 状态。");
-        setStatus("已重置");
+        outputView.setText(tr("已重置 CPU 状态。", "CPU state reset."));
+        setStatus(tr("已重置", "Reset"));
     }
 
     private void renderCpuState(SocReferenceCpu target, String header) {
         StringBuilder builder = new StringBuilder();
         builder.append(header).append('\n');
         builder.append(String.format(Locale.ROOT, "PC: 0x%08X\n", target.pc()));
-        builder.append("步数: ").append(target.stepCount()).append('\n');
-        builder.append("停机: ").append(target.halted() ? "是" : "否").append('\n');
+        builder.append(tr("步数: ", "Steps: ")).append(target.stepCount()).append('\n');
+        builder.append(tr("停机: ", "Halted: ")).append(target.halted() ? tr("是", "yes") : tr("否", "no")).append('\n');
         String reason = target.exitReason();
-        builder.append("结束原因: ").append(reason == null || reason.isEmpty() ? "-" : reason)
+        builder.append(tr("结束原因: ", "Exit reason: ")).append(reason == null || reason.isEmpty() ? "-" : reason)
                 .append('\n');
         String error = target.lastError();
         if (error != null && !error.isEmpty()) {
-            builder.append("错误: ").append(error).append('\n');
+            builder.append(tr("错误: ", "Error: ")).append(error).append('\n');
         }
         builder.append('\n');
         int[] regs = target.registers();
@@ -601,7 +621,7 @@ public final class SocWorkbenchActivity extends Activity {
             startActivityForResult(intent, REQUEST_EXPORT);
         } catch (ActivityNotFoundException error) {
             pendingExportBytes = null;
-            toast("当前设备不支持文件保存对话框");
+            toast(tr("当前设备不支持文件保存对话框", "File save dialog is not supported on this device"));
         }
     }
 
@@ -617,7 +637,7 @@ public final class SocWorkbenchActivity extends Activity {
             startActivityForResult(intent, REQUEST_EXPORT);
         } catch (ActivityNotFoundException error) {
             pendingExportContent = null;
-            toast("当前设备不支持文件保存对话框");
+            toast(tr("当前设备不支持文件保存对话框", "File save dialog is not supported on this device"));
         }
     }
 
@@ -637,7 +657,7 @@ public final class SocWorkbenchActivity extends Activity {
         boolean binary = bytes != null;
         try (OutputStream output = getContentResolver().openOutputStream(uri, binary ? "wb" : "wt")) {
             if (output == null) {
-                toast("无法打开目标文件");
+                toast(tr("无法打开目标文件", "Unable to open target file"));
                 return;
             }
             if (binary) {
@@ -646,9 +666,9 @@ public final class SocWorkbenchActivity extends Activity {
                 output.write(content.getBytes(StandardCharsets.UTF_8));
             }
             output.flush();
-            toast("已导出 " + pendingExportName);
+            toast(tr("已导出 ", "Exported ") + pendingExportName);
         } catch (Exception error) {
-            toast("导出失败: " + error.getMessage());
+            toast(tr("导出失败: ", "Export failed: ") + error.getMessage());
         } finally {
             pendingExportContent = null;
             pendingExportBytes = null;

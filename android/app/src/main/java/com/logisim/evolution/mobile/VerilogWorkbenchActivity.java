@@ -36,6 +36,10 @@ public final class VerilogWorkbenchActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -573,7 +577,7 @@ public final class VerilogWorkbenchActivity extends Activity {
         io.submit(() -> {
             try (OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
                 if (output == null) {
-                    throw new IOException("无法打开输出流");
+                    throw new IOException(tr("无法打开输出流", "Unable to open output stream"));
                 }
                 output.write(bytes);
                 output.flush();

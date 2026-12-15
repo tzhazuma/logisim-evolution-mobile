@@ -112,7 +112,7 @@ export struct HexEditorPanel {
     this.editValue = '';
     this.rows = [];
     if (this.memory === null) {
-      this.setStatus('没有可编辑的内存组件', true);
+      this.setStatus(this.t('没有可编辑的内存组件', 'No editable memory component'), true);
       return;
     }
     try {
@@ -121,14 +121,14 @@ export struct HexEditorPanel {
       this.isRom = this.memory.componentName === 'ROM';
       if (this.memory.componentName !== 'RAM' && this.memory.componentName !== 'ROM' &&
         this.memory.componentName !== 'Dual Port RAM') {
-        this.setStatus('不支持的组件类型：' + this.memory.componentName, true);
+        this.setStatus(this.t('不支持的组件类型：', 'Unsupported component type: ') + this.memory.componentName, true);
         return;
       }
-      this.setStatus(this.memory.componentName + ' · ' + doc.addrWidth + ' 位地址 / ' +
-        doc.dataWidth + ' 位数据 · ' + doc.depth + ' 字', false);
+      this.setStatus(this.memory.componentName + ' · ' + doc.addrWidth + this.t(' 位地址 / ', '-bit address / ') +
+        doc.dataWidth + this.t(' 位数据 · ', '-bit data · ') + doc.depth + this.t(' 字', ' words'), false);
     } catch (err) {
       this.document = null;
-      this.setStatus('初始化失败：' + HexEditorPanel.describe(err), true);
+      this.setStatus(this.t('初始化失败：', 'Initialization failed: ') + this.describe(err), true);
     }
   }
 
@@ -146,7 +146,7 @@ export struct HexEditorPanel {
     this.rows = items;
     this.dirty = doc.isDirty();
     const source: string = doc.sourceName();
-    this.sourceLabel = source.length > 0 ? source : (doc.memory.componentName + ' 当前内容');
+    this.sourceLabel = source.length > 0 ? source : (doc.memory.componentName + this.t(' 当前内容', ' current contents'));
     this.pageText = doc.formatAddress(this.pageStart) + ' – ' +
       doc.formatAddress(Math.max(this.pageStart, end - 1));
     this.canPrev = this.pageStart > 0;
@@ -203,9 +203,9 @@ export struct HexEditorPanel {
       this.editAddress = doc.formatAddress(address);
       this.editValue = doc.wordText(address);
       this.refresh();
-      this.setStatus('已跳转到地址 ' + doc.formatAddress(address), false);
+      this.setStatus(this.t('已跳转到地址 ', 'Jumped to address ') + doc.formatAddress(address), false);
     } catch (err) {
-      this.setStatus('地址跳转失败：' + HexEditorPanel.describe(err), true);
+      this.setStatus(this.t('地址跳转失败：', 'Address jump failed: ') + this.describe(err), true);
     }
   }
 
@@ -222,10 +222,10 @@ export struct HexEditorPanel {
       this.editAddress = doc.formatAddress(address);
       this.editValue = doc.formatWord(value);
       this.refresh();
-      this.setStatus('已写入地址 ' + doc.formatAddress(address) + ' = ' +
+      this.setStatus(this.t('已写入地址 ', 'Wrote address ') + doc.formatAddress(address) + ' = ' +
         doc.formatWord(value), false);
     } catch (err) {
-      this.setStatus('写入失败：' + HexEditorPanel.describe(err), true);
+      this.setStatus(this.t('写入失败：', 'Write failed: ') + this.describe(err), true);
     }
   }
 
@@ -238,9 +238,9 @@ export struct HexEditorPanel {
       doc.clear();
       this.editValue = doc.wordText(doc.cursorAddress());
       this.refresh();
-      this.setStatus('已清空内存内容（未保存）', false);
+      this.setStatus(this.t('已清空内存内容（未保存）', 'Memory contents cleared (not saved)'), false);
     } catch (err) {
-      this.setStatus('清空失败：' + HexEditorPanel.describe(err), true);
+      this.setStatus(this.t('清空失败：', 'Clear failed: ') + this.describe(err), true);
     }
   }
 
@@ -260,14 +260,14 @@ export struct HexEditorPanel {
       try {
         const uris: string[] = await new picker.DocumentViewPicker(context).select(options);
         if (uris.length === 0) {
-          this.setStatus('已取消打开', false);
+          this.setStatus(this.t('已取消打开', 'Open cancelled'), false);
           return;
         }
         uri = uris[0];
       } catch (err) {
         const error: BusinessError = err as BusinessError;
         if (error.code === PICKER_CANCELLED_CODE) {
-          this.setStatus('已取消打开', false);
+          this.setStatus(this.t('已取消打开', 'Open cancelled'), false);
           return;
         }
         throw err as Error;
@@ -281,9 +281,9 @@ export struct HexEditorPanel {
       this.editAddress = doc.formatAddress(0);
       this.editValue = doc.wordText(0);
       this.refresh();
-      this.setStatus('已加载 ' + name + ' · ' + count + ' 个字', false);
+      this.setStatus(this.t('已加载 ', 'Loaded ') + name + ' · ' + count + this.t(' 个字', ' words'), false);
     } catch (err) {
-      this.setStatus('打开失败：' + HexEditorPanel.describe(err), true);
+      this.setStatus(this.t('打开失败：', 'Open failed: ') + this.describe(err), true);
     } finally {
       this.busy = false;
     }
@@ -305,14 +305,14 @@ export struct HexEditorPanel {
       try {
         const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
         if (uris.length === 0) {
-          this.setStatus('已取消保存', false);
+          this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
           return;
         }
         uri = uris[0];
       } catch (err) {
         const error: BusinessError = err as BusinessError;
         if (error.code === PICKER_CANCELLED_CODE) {
-          this.setStatus('已取消保存', false);
+          this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
           return;
         }
         throw err as Error;
@@ -323,9 +323,9 @@ export struct HexEditorPanel {
       const name: string = HexEditorPanel.fileNameFromUri(uri);
       doc.markSaved(name);
       this.refresh();
-      this.setStatus('已保存 ' + name + '（' + doc.depth + ' 个字，v2.0 raw）', false);
+      this.setStatus(this.t('已保存 ', 'Saved ') + name + this.t('（', ' (') + doc.depth + this.t(' 个字，v2.0 raw）', ' words, v2.0 raw)'), false);
     } catch (err) {
-      this.setStatus('保存失败：' + HexEditorPanel.describe(err), true);
+      this.setStatus(this.t('保存失败：', 'Save failed: ') + this.describe(err), true);
     } finally {
       this.busy = false;
     }
@@ -359,10 +359,10 @@ export struct HexEditorPanel {
     return name.length > 0 ? name : 'memory.hex';
   }
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     if (err instanceof Error) {
       const message: string = (err as Error).message;
-      return message !== undefined && message.length > 0 ? message : '未知错误';
+      return message !== undefined && message.length > 0 ? message : this.t('未知错误', 'Unknown error');
     }
     return String(err);
   }
@@ -407,7 +407,7 @@ export struct HexEditorPanel {
           .fontSize(15)
           .fontWeight(700)
           .fontColor(this.palette().text)
-        Text(this.sourceLabel + (this.dirty ? ' · 未保存' : ''))
+        Text(this.sourceLabel + (this.dirty ? this.t(' · 未保存', ' · unsaved') : ''))
           .fontSize(11)
           .fontColor(this.dirty ? '#fbbf24' : this.palette().muted)
           .layoutWeight(1)
@@ -425,7 +425,7 @@ export struct HexEditorPanel {
       .width('100%')
 
       Row({ space: 6 }) {
-        TextInput({ text: this.jumpText, placeholder: '地址（十六进制，如 0010）' })
+        TextInput({ text: this.jumpText, placeholder: this.t('地址（十六进制，如 0010）', 'Address (hex, e.g. 0010)') })
           .fontSize(12)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -437,26 +437,26 @@ export struct HexEditorPanel {
           .onChange((value: string) => {
             this.jumpText = value;
           })
-        this.actionButton('跳转', 0)
+        this.actionButton(this.t('跳转', 'Jump'), 0)
       }
       .width('100%')
 
       Row({ space: 6 }) {
-        this.actionButton('打开 HEX', 1)
-        this.actionButton('保存 HEX', 2)
-        this.actionButton('清空', 3)
-        this.actionButton('刷新', 4)
+        this.actionButton(this.t('打开 HEX', 'Open HEX'), 1)
+        this.actionButton(this.t('保存 HEX', 'Save HEX'), 2)
+        this.actionButton(this.t('清空', 'Clear'), 3)
+        this.actionButton(this.t('刷新', 'Refresh'), 4)
       }
       .width('100%')
 
       Row({ space: 6 }) {
-        this.actionButton('上一页', 5)
+        this.actionButton(this.t('上一页', 'Prev'), 5)
         Text(this.pageText)
           .fontSize(11)
           .fontColor(this.palette().muted)
           .textAlign(TextAlign.Center)
           .layoutWeight(1)
-        this.actionButton('下一页', 6)
+        this.actionButton(this.t('下一页', 'Next'), 6)
       }
       .width('100%')
 
@@ -488,7 +488,8 @@ export struct HexEditorPanel {
             }
             .width('100%')
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .backgroundColor(row.address === this.selectedAddress ? '#1e3a5f' :
+            .backgroundColor(row.address === this.selectedAddress ?
+              (this.palette().light ? '#dbeafe' : '#1e3a5f') :
               (index % 2 === 0 ? this.palette().card : this.palette().panel))
             .border({ width: { bottom: 1 }, color: this.palette().border })
             .onClick(() => {
@@ -506,7 +507,7 @@ export struct HexEditorPanel {
       .width('100%')
 
       Row({ space: 6 }) {
-        TextInput({ text: this.editAddress, placeholder: '地址' })
+        TextInput({ text: this.editAddress, placeholder: this.t('地址', 'Address') })
           .fontSize(12)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -518,7 +519,7 @@ export struct HexEditorPanel {
           .onChange((value: string) => {
             this.editAddress = value;
           })
-        TextInput({ text: this.editValue, placeholder: '字值（十六进制）' })
+        TextInput({ text: this.editValue, placeholder: this.t('字值（十六进制）', 'Word value (hex)') })
           .fontSize(12)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -530,7 +531,7 @@ export struct HexEditorPanel {
           .onChange((value: string) => {
             this.editValue = value;
           })
-        this.actionButton('写入', 7)
+        this.actionButton(this.t('写入', 'Write'), 7)
       }
       .width('100%')
 

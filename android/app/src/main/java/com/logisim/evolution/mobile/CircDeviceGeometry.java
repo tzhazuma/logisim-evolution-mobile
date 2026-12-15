@@ -1,9 +1,15 @@
 package com.logisim.evolution.mobile;
 
+import com.logisim.evolution.mobile.core.AdvancedIoComponents;
 import com.logisim.evolution.mobile.core.ArithmeticComponents;
+import com.logisim.evolution.mobile.core.FloatingPointComponents;
+import com.logisim.evolution.mobile.core.HdlTclComponents;
 import com.logisim.evolution.mobile.core.IoComponents;
 import com.logisim.evolution.mobile.core.MemoryComponents;
 import com.logisim.evolution.mobile.core.PlexerComponents;
+import com.logisim.evolution.mobile.core.SocComponents;
+import com.logisim.evolution.mobile.core.TtlCombinationalComponents;
+import com.logisim.evolution.mobile.core.TtlSequentialComponents;
 import com.logisim.evolution.mobile.core.WiringStateComponents;
 
 import java.util.ArrayList;
@@ -267,8 +273,10 @@ public final class CircDeviceGeometry {
             case "slider":
             case "twowayswitch":
                 return buildIo(name, attrs);
-            default:
-                return buildFallback(facing, attrs);
+            default: {
+                final Geometry extended = buildExtended(name, key, facing, attrs);
+                return extended != null ? extended : buildFallback(facing, attrs);
+            }
         }
     }
 
@@ -304,13 +312,26 @@ public final class CircDeviceGeometry {
         };
     }
 
-    private static String attr(Map<String, String> attrs, String name, String fallback) {
+    private static String rawAttr(Map<String, String> attrs, String name) {
         final String direct = attrs.get(name);
+        if (direct != null) {
+            return direct;
+        }
+        for (final Map.Entry<String, String> entry : attrs.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static String attr(Map<String, String> attrs, String name, String fallback) {
+        final String direct = rawAttr(attrs, name);
         return direct == null ? fallback : direct;
     }
 
     private static int intAttr(Map<String, String> attrs, String name, int fallback) {
-        final String raw = attrs.get(name);
+        final String raw = rawAttr(attrs, name);
         if (raw == null) {
             return fallback;
         }
@@ -322,7 +343,7 @@ public final class CircDeviceGeometry {
     }
 
     private static boolean boolAttr(Map<String, String> attrs, String name, boolean fallback) {
-        final String raw = attrs.get(name);
+        final String raw = rawAttr(attrs, name);
         if (raw == null) {
             return fallback;
         }
@@ -1112,6 +1133,10 @@ public final class CircDeviceGeometry {
                 family = "hexdigit";
             } else if (k.contains("led")) {
                 family = "led";
+            } else if (k.contains("buzzer")) {
+                family = "buzzer";
+            } else if (k.contains("slider")) {
+                family = "slider";
             } else if (k.contains("button") || k.contains("switch")) {
                 family = "switch";
             } else {
@@ -1122,6 +1147,8 @@ public final class CircDeviceGeometry {
                 case "hexdigit" -> new double[] {70, 90};
                 case "led" -> new double[] {24, 30};
                 case "switch" -> new double[] {40, 50};
+                case "buzzer" -> new double[] {36, 36};
+                case "slider" -> new double[] {60, 24};
                 default -> bodyFromPorts(ports, 40, 40);
             };
             return new Geometry(family, attr(attrs, "facing", "east"),
@@ -1134,6 +1161,330 @@ public final class CircDeviceGeometry {
 
     private static String shortName(String raw) {
         return raw == null ? "" : raw.replace(" Gate", "").replace("Display", "");
+    }
+
+    // ----- TTL / FP arithmetic / SoC / HDL-TCL / advanced I/O / BFH ---------------------------
+
+    private static final java.util.Set<String> SOC_KEYS = java.util.Set.of(
+            "riscvims", "riscvimsimulator", "rv32im", "rv32imsimulator", "rv32imriscv", "riscvim",
+            "nios2s", "nios2ssimulator", "nios2", "nios2simulator", "socbussimulator",
+            "socbus", "memorysimulator", "socmemory", "socmem",
+            "parallelinputoutputexpander", "parallelinputoutput", "parallelioexpander",
+            "socpio", "pio", "vgascreen", "socvga", "vga", "dmaengine", "socdma", "dma",
+            "jtag", "jtaguart", "socjtag", "socjtaguart");
+
+    private static final java.util.Set<String> HDL_KEYS = java.util.Set.of(
+            "vhdlentity", "vhdlentitycomponent", "vhdentity", "vhdl",
+            "blif", "blifcomponent", "blifcircuit", "blifcircuitcomponent",
+            "tclconsolereds", "tclredsconsole", "tclreds", "redsconsole",
+            "tclgeneric", "tclgenericcomponent");
+
+    private static final java.util.Set<String> ADVANCED_IO_KEYS = java.util.Set.of(
+            "binarytobcd", "bintobcd", "binarytobcdconverter", "binarytobcdconversion",
+            "bcdtosevensegment", "bcdtosevensegmentdisplay", "bcdto7segmentdecoder",
+            "bcdto7segment", "bcdtosevenseg", "ledmatrix", "dotmatrix", "tty", "terminal",
+            "portio", "porti/o", "reptarlocalbus", "reptarlb", "localbus", "telnet",
+            "realtimeclock", "rtc", "matrixkeypad", "keypad", "rgbvideo", "video",
+            "pla", "plarom", "plaroman", "digitaloscilloscope", "oscilloscope",
+            "digitalscope", "ne555", "555");
+
+    private static final java.util.Set<String> BFH_KEYS = java.util.Set.of(
+            "binarytobcd", "bintobcd", "binarytobcdconverter", "binarytobcdconversion",
+            "bcdtosevensegment", "bcdtosevensegmentdisplay", "bcdto7segmentdecoder",
+            "bcdto7segment", "bcdtosevenseg");
+
+    private static Geometry buildExtended(String name, String key, String facing,
+            Map<String, String> attrs) {
+        if (isTtlKey(key)) {
+            return buildTtl(name, facing, attrs);
+        }
+        if (isFloatingPointKey(key)) {
+            return buildFloatingPoint(name, facing, attrs);
+        }
+        if (SOC_KEYS.contains(key)) {
+            return buildSoc(name, facing, attrs);
+        }
+        if (HDL_KEYS.contains(key)) {
+            return buildHdlTcl(name, key, facing, attrs);
+        }
+        if (ADVANCED_IO_KEYS.contains(key)) {
+            return buildAdvancedIo(name, key, facing, attrs);
+        }
+        return null;
+    }
+
+    private static boolean isTtlKey(String key) {
+        return key.startsWith("74") || key.startsWith("ttl");
+    }
+
+    private static boolean isFloatingPointKey(String key) {
+        return key.startsWith("floatingpoint") || "integertofloatingpoint".equals(key)
+                || "floatingpointtointeger".equals(key);
+    }
+
+    private static String ttlDisplayName(String name) {
+        String text = name == null ? "" : name.trim();
+        if (text.length() > 3 && text.regionMatches(true, 0, "ttl", 0, 3)) {
+            text = text.substring(3).trim();
+        }
+        if (text.toLowerCase(Locale.ROOT).startsWith("74ls")) {
+            text = "74" + text.substring(4);
+        }
+        return text;
+    }
+
+    private static Geometry buildTtl(String name, String facing, Map<String, String> attrs) {
+        try {
+            final List<Port> ports = new ArrayList<>();
+            TtlCombinationalComponents.Definition comb = null;
+            try {
+                comb = TtlCombinationalComponents.create(name, "g",
+                        new LinkedHashMap<String, Object>(attrs));
+            } catch (RuntimeException ignored) {
+                comb = null;
+            }
+            if (comb != null) {
+                for (final TtlCombinationalComponents.Port p : comb.ports()) {
+                    ports.add(new Port(p.dx(), p.dy(), p.width(), p.output(), false, p.name()));
+                }
+            } else {
+                final TtlSequentialComponents.Definition seq =
+                        TtlSequentialComponents.create(name, "g",
+                                new LinkedHashMap<String, Object>(attrs));
+                for (final TtlSequentialComponents.PortDef p : seq.ports()) {
+                    ports.add(new Port(p.dx(), p.dy(), p.width(), p.output(), false, p.name()));
+                }
+            }
+            double maxX = 0;
+            double minY = -30;
+            double maxY = 30;
+            for (final Port p : ports) {
+                maxX = Math.max(maxX, p.dx);
+                minY = Math.min(minY, p.dy);
+                maxY = Math.max(maxY, p.dy);
+            }
+            final double width = Math.max(60, maxX + 10);
+            return new Geometry("ttl", facing, 0, width, minY, maxY, ports,
+                    attr(attrs, "label", ""), ttlDisplayName(name), 0, 0, false, false, false);
+        } catch (RuntimeException ignored) {
+            return buildFallback(facing, attrs);
+        }
+    }
+
+    private static Geometry buildFloatingPoint(String name, String facing,
+            Map<String, String> attrs) {
+        try {
+            final FloatingPointComponents.Definition def =
+                    FloatingPointComponents.create(name, "g", new LinkedHashMap<>(attrs));
+            final List<Port> ports = new ArrayList<>();
+            for (final FloatingPointComponents.PortDef p : def.ports()) {
+                ports.add(new Port(p.dx(), p.dy(), p.width(), p.output(), false, p.name()));
+            }
+            final double[] b = bodyBounds(ports, 50, 50);
+            return new Geometry("fp", facing, b[0], b[1], b[2], b[3], ports,
+                    attr(attrs, "label", ""), fpSymbol(name), 0, 0, false, false, false);
+        } catch (RuntimeException ignored) {
+            return buildFallback(facing, attrs);
+        }
+    }
+
+    private static String fpSymbol(String name) {
+        final String key = alnumLower(name);
+        return switch (key) {
+            case "floatingpointconstant" -> "FC";
+            case "floatingpointadder" -> "FADD";
+            case "floatingpointsubtractor" -> "FSUB";
+            case "floatingpointmultiplier" -> "FMUL";
+            case "floatingpointdivider" -> "FDIV";
+            case "floatingpointnegator" -> "FNEG";
+            case "floatingpointexponentiator" -> "FEXP";
+            case "floatingpointlogarithm" -> "FLOG";
+            case "floatingpointsquareroot" -> "FSQRT";
+            case "floatingpointabsolute" -> "FABS";
+            case "floatingpointcomparator" -> "FCMP";
+            case "floatingpointminimumandmaximum" -> "FMNMX";
+            case "floatingpointround" -> "FROUND";
+            case "floatingpointtrigonometry" -> "FTRIG";
+            case "floatingpointclassificator" -> "FCLASS";
+            case "floatingpointconverter" -> "FCONV";
+            case "floatingpointtointeger" -> "FP>INT";
+            case "integertofloatingpoint" -> "INT>FP";
+            default -> "FP";
+        };
+    }
+
+    private static Geometry buildSoc(String name, String facing, Map<String, String> attrs) {
+        try {
+            final SocComponents.Definition def =
+                    SocComponents.create(name, "g", new LinkedHashMap<String, Object>(attrs));
+            final List<Port> ports = new ArrayList<>();
+            for (final SocComponents.PortDef p : def.ports()) {
+                final String lower = p.name().toLowerCase(Locale.ROOT);
+                final boolean clock = lower.contains("clock") || lower.contains("clk");
+                ports.add(new Port(p.dx(), p.dy(), p.width(), !p.input(), clock, p.name()));
+            }
+            final double[] b = bodyBounds(ports, 80, 60);
+            return new Geometry("soc", facing, b[0], b[1], b[2], b[3], ports,
+                    attr(attrs, "label", ""), socSymbol(name), 0, 0, false, false, false);
+        } catch (RuntimeException ignored) {
+            return buildFallback(facing, attrs);
+        }
+    }
+
+    private static String socSymbol(String name) {
+        final String key = alnumLower(name);
+        if (key.contains("rv32") || key.contains("riscv") || key.contains("risc")) {
+            return "RV32IM";
+        }
+        if (key.contains("nios")) {
+            return "NIOS2";
+        }
+        if (key.contains("bus")) {
+            return "SOC BUS";
+        }
+        if (key.contains("memory") || key.contains("mem")) {
+            return "SOC MEM";
+        }
+        if (key.contains("pio") || key.contains("parallel")) {
+            return "SOC PIO";
+        }
+        if (key.contains("vga")) {
+            return "SOC VGA";
+        }
+        if (key.contains("dma")) {
+            return "SOC DMA";
+        }
+        if (key.contains("jtag")) {
+            return "JTAG UART";
+        }
+        return "SOC";
+    }
+
+    private static Geometry buildHdlTcl(String name, String key, String facing,
+            Map<String, String> attrs) {
+        try {
+            final HdlTclComponents.Definition def =
+                    HdlTclComponents.create(name, "g", new LinkedHashMap<>(attrs));
+            final List<Port> ports = new ArrayList<>();
+            for (final HdlTclComponents.PortDef p : def.ports()) {
+                final String lower = p.name().toLowerCase(Locale.ROOT);
+                final boolean clock = lower.contains("clock") || lower.contains("clk")
+                        || lower.contains("horloge");
+                ports.add(new Port(p.dx(), p.dy(), p.width(), !p.input(), clock, p.name()));
+            }
+            double maxX = 140;
+            double maxY = 40;
+            for (final Port p : ports) {
+                maxX = Math.max(maxX, p.dx);
+                maxY = Math.max(maxY, p.dy);
+            }
+            final boolean tcl = key.contains("tcl");
+            final String glyph;
+            if (tcl) {
+                glyph = key.contains("generic") ? "TCL GEN" : "TCL REDS";
+            } else if (key.contains("blif")) {
+                glyph = "BLIF";
+            } else {
+                glyph = "VHDL";
+            }
+            return new Geometry(tcl ? "tcl" : "hdl", facing, 0, maxX, 0, maxY, ports,
+                    attr(attrs, "label", ""), glyph, 0, 0, false, false, false);
+        } catch (RuntimeException ignored) {
+            return buildFallback(facing, attrs);
+        }
+    }
+
+    private static String canonicalAdvancedIoKey(String key) {
+        return switch (key) {
+            case "binarytobcd", "bintobcd", "binarytobcdconverter",
+                    "binarytobcdconversion" -> "binarytobcd";
+            case "bcdtosevensegment", "bcdtosevensegmentdisplay", "bcdto7segmentdecoder",
+                    "bcdto7segment", "bcdtosevenseg" -> "bcdtosevensegment";
+            case "ledmatrix", "dotmatrix" -> "ledmatrix";
+            case "tty", "terminal" -> "tty";
+            case "portio", "porti/o" -> "portio";
+            case "reptarlocalbus", "reptarlb", "localbus" -> "reptarlocalbus";
+            case "telnet" -> "telnet";
+            case "realtimeclock", "rtc" -> "realtimeclock";
+            case "matrixkeypad", "keypad" -> "matrixkeypad";
+            case "rgbvideo", "video" -> "rgbvideo";
+            case "pla", "plarom", "plaroman" -> "pla";
+            case "digitaloscilloscope", "oscilloscope", "digitalscope" ->
+                    "digitaloscilloscope";
+            case "ne555", "555" -> "ne555";
+            default -> key;
+        };
+    }
+
+    private static Geometry buildAdvancedIo(String name, String key, String facing,
+            Map<String, String> attrs) {
+        try {
+            final AdvancedIoComponents.Definition def =
+                    AdvancedIoComponents.create(name, "g", new LinkedHashMap<>(attrs));
+            final List<Port> ports = new ArrayList<>();
+            for (final AdvancedIoComponents.PortDef p : def.ports()) {
+                final String lower = p.name().toLowerCase(Locale.ROOT);
+                final boolean clock = lower.contains("clock") || lower.contains("clk");
+                ports.add(new Port(p.dx(), p.dy(), p.width(), !p.input(), clock, p.name()));
+            }
+            final String canon = canonicalAdvancedIoKey(key);
+            final boolean bfh = BFH_KEYS.contains(key);
+            final double[] b = bodyBounds(ports, bfh ? 80 : 50, bfh ? 80 : 40);
+            return new Geometry(bfh ? "bfh" : "advio", facing, b[0], b[1], b[2], b[3], ports,
+                    attr(attrs, "label", ""), advancedIoLabel(canon), 0, 0, false, false, false);
+        } catch (RuntimeException ignored) {
+            return buildFallback(facing, attrs);
+        }
+    }
+
+    private static String advancedIoLabel(String canon) {
+        return switch (canon) {
+            case "binarytobcd" -> "BIN>BCD";
+            case "bcdtosevensegment" -> "BCD>7SEG";
+            case "ledmatrix" -> "LED MATRIX";
+            case "tty" -> "TTY";
+            case "portio" -> "PORT I/O";
+            case "reptarlocalbus" -> "LOCAL BUS";
+            case "telnet" -> "TELNET";
+            case "realtimeclock" -> "RTC";
+            case "matrixkeypad" -> "KEYPAD";
+            case "rgbvideo" -> "RGB VIDEO";
+            case "pla" -> "PLA";
+            case "digitaloscilloscope" -> "SCOPE";
+            case "ne555" -> "NE555";
+            default -> "I/O";
+        };
+    }
+
+    private static double[] bodyBounds(List<Port> ports, double minW, double minH) {
+        if (ports.isEmpty()) {
+            return new double[] {-minW / 2.0, minW / 2.0, -minH / 2.0, minH / 2.0};
+        }
+        double minX = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (final Port p : ports) {
+            minX = Math.min(minX, p.dx);
+            maxX = Math.max(maxX, p.dx);
+            minY = Math.min(minY, p.dy);
+            maxY = Math.max(maxY, p.dy);
+        }
+        minX -= 10;
+        maxX += 10;
+        minY -= 10;
+        maxY += 10;
+        if (maxX - minX < minW) {
+            final double mid = (minX + maxX) / 2.0;
+            minX = mid - minW / 2.0;
+            maxX = mid + minW / 2.0;
+        }
+        if (maxY - minY < minH) {
+            final double mid = (minY + maxY) / 2.0;
+            minY = mid - minH / 2.0;
+            maxY = mid + minH / 2.0;
+        }
+        return new double[] {minX, maxX, minY, maxY};
     }
 
     private static Geometry buildFallback(String facing, Map<String, String> attrs) {

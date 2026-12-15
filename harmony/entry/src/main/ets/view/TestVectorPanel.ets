@@ -41,18 +41,23 @@ struct TestVectorButton {
   label: string = '';
   active: boolean = true;
   highlighted: boolean = false;
+  disabledColor: string = '#4b5b73';
+  textColor: string = '#cbd5e1';
+  highlightBg: string = '#7dd3fc';
+  highlightText: string = '#0b1220';
+  buttonBg: string = PANEL_COLOR;
   onTap: () => void = () => {};
 
   build() {
     Text(this.label)
       .fontSize(13)
       .fontWeight(this.highlighted ? 700 : 400)
-      .fontColor(!this.active ? '#4b5b73' : (this.highlighted ? '#0b1220' : '#cbd5e1'))
+      .fontColor(!this.active ? this.disabledColor : (this.highlighted ? this.highlightText : this.textColor))
       .textAlign(TextAlign.Center)
       .maxLines(1)
       .width('100%')
       .padding({ top: 9, bottom: 9 })
-      .backgroundColor(this.highlighted && this.active ? '#7dd3fc' : PANEL_COLOR)
+      .backgroundColor(this.highlighted && this.active ? this.highlightBg : this.buttonBg)
       .borderRadius(9)
       .onClick(() => {
         if (this.active) {
@@ -88,7 +93,7 @@ export struct TestVectorPanel {
   circuitName: string = '';
   onBack: () => void = () => {};
 
-  @State status: string = '尚未加载测试向量文件';
+  @State status: string = 'Test vector file not loaded yet';
   @State loaded: boolean = false;
   @State fileName: string = '';
   @State running: boolean = false;
@@ -116,8 +121,8 @@ export struct TestVectorPanel {
     try {
       context = getContext(this) as common.UIAbilityContext;
     } catch (err) {
-      this.errorMessage = '无法获取应用上下文';
-      this.status = '加载失败';
+      this.errorMessage = this.t('无法获取应用上下文', 'Unable to obtain app context');
+      this.status = this.t('加载失败', 'Load failed');
       return;
     }
 
@@ -125,12 +130,12 @@ export struct TestVectorPanel {
     try {
       picked = await pickTestVectorFile(context);
     } catch (err) {
-      this.errorMessage = TestVectorPanel.describe(err);
-      this.status = '加载失败';
+      this.errorMessage = this.describe(err);
+      this.status = this.t('加载失败', 'Load failed');
       return;
     }
     if (picked === null) {
-      this.status = '已取消选择测试向量文件';
+      this.status = this.t('已取消选择测试向量文件', 'Test vector file selection cancelled');
       return;
     }
 
@@ -138,22 +143,22 @@ export struct TestVectorPanel {
     try {
       const vector: TestVector = parseTestVector(picked.text);
       if (this.project === null) {
-        throw new Error('没有可用于测试的电路工程');
+        throw new Error(this.t('没有可用于测试的电路工程', 'No circuit project available for testing'));
       }
       const runner: TestVectorRunner =
         new TestVectorRunner(this.project, this.circuitName, vector);
       this.runner = runner;
       this.reports = runner.getReports();
       this.loaded = true;
-      this.summaryText = '共 ' + vector.rows.length + ' 行 · ' +
-        vector.columns.length + ' 列';
-      this.status = '已加载 ' + this.fileName + '，点击“运行”开始';
+      this.summaryText = this.t('共 ', '') + vector.rows.length + this.t(' 行 · ', ' rows · ') +
+        vector.columns.length + this.t(' 列', ' columns');
+      this.status = this.t('已加载 ', 'Loaded ') + this.fileName + this.t('，点击“运行”开始', '; tap "Run" to start');
     } catch (err) {
       this.loaded = false;
       this.runner = null;
       this.reports = [];
-      this.errorMessage = TestVectorPanel.describe(err);
-      this.status = '测试向量无效';
+      this.errorMessage = this.describe(err);
+      this.status = this.t('测试向量无效', 'Invalid test vector');
     }
   }
 
@@ -161,7 +166,7 @@ export struct TestVectorPanel {
   startRun(): void {
     const runner: TestVectorRunner | null = this.runner;
     if (runner === null || !this.loaded) {
-      this.status = '请先加载测试向量文件';
+      this.status = this.t('请先加载测试向量文件', 'Load a test vector file first');
       return;
     }
     this.runGeneration += 1;
@@ -170,8 +175,8 @@ export struct TestVectorPanel {
     this.reports = runner.getReports();
     this.errorMessage = '';
     this.running = true;
-    this.status = '运行中…';
-    this.summaryText = TestVectorPanel.summaryText(runner.summary());
+    this.status = this.t('运行中…', 'Running…');
+    this.summaryText = this.formatSummary(runner.summary());
     setTimeout((): void => {
       this.runChunk(generation);
     }, 0);
@@ -192,22 +197,22 @@ export struct TestVectorPanel {
     }
     const summary: TestVectorSummary = runner.summary();
     this.reports = runner.getReports();
-    this.summaryText = TestVectorPanel.summaryText(summary);
+    this.summaryText = this.formatSummary(summary);
 
     if (runner.isDone()) {
       this.running = false;
       if (summary.fail === 0 && summary.error === 0) {
-        this.status = '全部通过 (' + summary.pass + '/' + summary.total + ')';
+        this.status = this.t('全部通过 (', 'All passed (') + summary.pass + '/' + summary.total + ')';
       } else {
-        this.status = '完成：通过 ' + summary.pass + '，失败 ' + summary.fail +
-          '，错误 ' + summary.error;
+        this.status = this.t('完成：通过 ', 'Done: passed ') + summary.pass + this.t('，失败 ', ', failed ') + summary.fail +
+          this.t('，错误 ', ', errors ') + summary.error;
       }
       return;
     }
     if (runner.isStopped()) {
       this.running = false;
-      this.status = '已停止：已完成 ' + (summary.total - summary.pending) +
-        '/' + summary.total + ' 行';
+      this.status = this.t('已停止：已完成 ', 'Stopped: completed ') + (summary.total - summary.pending) +
+        '/' + summary.total + this.t(' 行', ' rows');
       return;
     }
     setTimeout((): void => {
@@ -226,7 +231,7 @@ export struct TestVectorPanel {
     this.running = false;
     const summary: TestVectorSummary = runner.summary();
     this.reports = runner.getReports();
-    this.summaryText = TestVectorPanel.summaryText(summary);
+    this.summaryText = this.formatSummary(summary);
     this.status = '已停止：已完成 ' + (summary.total - summary.pending) +
       '/' + summary.total + ' 行';
   }
@@ -241,8 +246,8 @@ export struct TestVectorPanel {
     this.running = false;
     runner.reset();
     this.reports = runner.getReports();
-    this.summaryText = TestVectorPanel.summaryText(runner.summary());
-    this.status = '已重置，点击“运行”重新开始';
+    this.summaryText = this.formatSummary(runner.summary());
+    this.status = this.t('已重置，点击“运行”重新开始', 'Reset; tap "Run" to start again');
   }
 
   private cancelRun(): void {
@@ -253,10 +258,10 @@ export struct TestVectorPanel {
     }
   }
 
-  private static summaryText(summary: TestVectorSummary): string {
-    return '共 ' + summary.total + ' 行 · 通过 ' + summary.pass +
-      ' · 失败 ' + summary.fail + ' · 错误 ' + summary.error +
-      ' · 待运行 ' + summary.pending;
+  private formatSummary(summary: TestVectorSummary): string {
+    return this.t('共 ', '') + summary.total + this.t(' 行 · 通过 ', ' rows · pass ') + summary.pass +
+      this.t(' · 失败 ', ' · fail ') + summary.fail + this.t(' · 错误 ', ' · error ') + summary.error +
+      this.t(' · 待运行 ', ' · pending ') + summary.pending;
   }
 
   private static fileNameOf(uri: string): string {
@@ -265,7 +270,7 @@ export struct TestVectorPanel {
     return raw.length > 0 ? raw : 'test-vector.txt';
   }
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     const error: Error = err as Error;
     if (error !== null && error !== undefined && error.message !== undefined &&
       error.message.length > 0) {
@@ -274,20 +279,20 @@ export struct TestVectorPanel {
     return String(err);
   }
 
-  private static statusLabel(status: TestVectorRowStatus): string {
+  private rowStatusLabel(status: TestVectorRowStatus): string {
     if (status === TestVectorRowStatus.Pass) {
-      return '通过';
+      return this.t('通过', 'Pass');
     }
     if (status === TestVectorRowStatus.Fail) {
-      return '失败';
+      return this.t('失败', 'Fail');
     }
     if (status === TestVectorRowStatus.Error) {
-      return '错误';
+      return this.t('错误', 'Error');
     }
-    return '待运行';
+    return this.t('待运行', 'Pending');
   }
 
-  private static statusColor(status: TestVectorRowStatus): string {
+  private statusColor(status: TestVectorRowStatus): string {
     if (status === TestVectorRowStatus.Pass) {
       return '#4ade80';
     }
@@ -300,20 +305,21 @@ export struct TestVectorPanel {
     return '#7c8ba1';
   }
 
-  private static statusBackground(status: TestVectorRowStatus): string {
+  private statusBackground(status: TestVectorRowStatus): string {
+    const light: boolean = this.palette().light;
     if (status === TestVectorRowStatus.Pass) {
-      return '#12301f';
+      return light ? '#dcfce7' : '#12301f';
     }
     if (status === TestVectorRowStatus.Fail) {
-      return '#3a1c20';
+      return light ? '#fee2e2' : '#3a1c20';
     }
     if (status === TestVectorRowStatus.Error) {
-      return '#3a2f14';
+      return light ? '#fef3c7' : '#3a2f14';
     }
-    return '#16233a';
+    return this.palette().controlBg;
   }
 
-  private static cellColor(cell: TestVectorCellReport): string {
+  private cellColor(cell: TestVectorCellReport): string {
     if (cell.compared) {
       return cell.pass ? '#4ade80' : '#f87171';
     }
@@ -324,13 +330,13 @@ export struct TestVectorPanel {
   rowCard(report: TestVectorRowReport) {
     Column() {
       Row() {
-        Text('行 ' + report.lineNumber)
+        Text(this.t('行 ', 'Row ') + report.lineNumber)
           .fontSize(11)
-          .fontColor('#7c8ba1')
+          .fontColor(this.palette().muted)
         if (report.set > 0) {
           Text('<set> ' + report.set)
             .fontSize(10)
-            .fontColor('#94a3b8')
+            .fontColor(this.palette().muted)
             .backgroundColor(this.palette().controlBg)
             .borderRadius(5)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -339,7 +345,7 @@ export struct TestVectorPanel {
         if (report.seq > 0) {
           Text('<seq> ' + report.seq)
             .fontSize(10)
-            .fontColor('#94a3b8')
+            .fontColor(this.palette().muted)
             .backgroundColor(this.palette().controlBg)
             .borderRadius(5)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -347,11 +353,11 @@ export struct TestVectorPanel {
         }
         Text('')
           .layoutWeight(1)
-        Text(TestVectorPanel.statusLabel(report.status))
+        Text(this.rowStatusLabel(report.status))
           .fontSize(11)
           .fontWeight(600)
-          .fontColor(TestVectorPanel.statusColor(report.status))
-          .backgroundColor(TestVectorPanel.statusBackground(report.status))
+          .fontColor(this.statusColor(report.status))
+          .backgroundColor(this.statusBackground(report.status))
           .borderRadius(6)
           .padding({ left: 8, right: 8, top: 2, bottom: 2 })
       }
@@ -363,20 +369,20 @@ export struct TestVectorPanel {
             Column() {
               Text(cell.columnName)
                 .fontSize(10)
-                .fontColor('#7c8ba1')
+                .fontColor(this.palette().muted)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(cell.expected)
                 .fontSize(12)
                 .fontWeight(600)
-                .fontColor('#dbeafe')
+                .fontColor(this.palette().text)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .margin({ top: 2 })
               if (cell.compared) {
                 Text(cell.actual)
                   .fontSize(11)
-                  .fontColor(TestVectorPanel.cellColor(cell))
+                  .fontColor(this.cellColor(cell))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .margin({ top: 1 })
@@ -384,7 +390,7 @@ export struct TestVectorPanel {
                 cell.actual.length > 0) {
                 Text(cell.actual)
                   .fontSize(11)
-                  .fontColor('#64748b')
+                  .fontColor(this.palette().placeholder)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .margin({ top: 1 })
@@ -445,13 +451,13 @@ export struct TestVectorPanel {
       Row() {
         Column() {
           Text(this.circuitName.length > 0 ?
-            '测试向量 · ' + this.circuitName : '测试向量')
+            this.t('测试向量 · ', 'Test Vector · ') + this.circuitName : this.t('测试向量', 'Test Vector'))
             .fontSize(17)
             .fontWeight(700)
             .fontColor('#e2e8f0')
           Text(this.status)
             .fontSize(11)
-            .fontColor('#8fa2ba')
+            .fontColor(this.palette().muted)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .margin({ top: 3 })
@@ -477,11 +483,11 @@ export struct TestVectorPanel {
           Text(this.t('加载测试向量文本', 'Load test vector text'))
             .fontSize(16)
             .fontWeight(600)
-            .fontColor('#e2e8f0')
-          Text('首行为表头，例如 A B S C 或 A[4] B[4] Y[4]，可包含 <set> 和 <seq> 列；' +
-            '# 为注释。数据支持 0/1/X/Z、<DC>、<FLOAT> 以及 0x/0o/0b/十进制。')
+            .fontColor(this.palette().text)
+          Text(this.t('首行为表头，例如 A B S C 或 A[4] B[4] Y[4]，可包含 <set> 和 <seq> 列；# 为注释。数据支持 0/1/X/Z、<DC>、<FLOAT> 以及 0x/0o/0b/十进制。',
+            'First row is the header, e.g. A B S C or A[4] B[4] Y[4]; may include <set> and <seq> columns; # starts a comment. Data supports 0/1/X/Z, <DC>, <FLOAT>, and 0x/0o/0b/decimal.'))
             .fontSize(12)
-            .fontColor('#94a3b8')
+            .fontColor(this.palette().muted)
             .lineHeight(19)
             .textAlign(TextAlign.Center)
             .margin({ top: 8 })
@@ -500,9 +506,14 @@ export struct TestVectorPanel {
           }
           Column() {
             TestVectorButton({
-              label: '选择测试向量文件',
+              label: this.t('选择测试向量文件', 'Choose test vector file'),
               active: !this.running,
               highlighted: true,
+              disabledColor: this.palette().placeholder,
+              textColor: this.palette().label,
+              highlightBg: this.palette().accent,
+              highlightText: this.palette().onAccent,
+              buttonBg: this.palette().panel,
               onTap: (): void => {
                 this.loadFile();
               }
@@ -523,7 +534,7 @@ export struct TestVectorPanel {
         Column() {
           Text(this.fileName + ' · ' + this.summaryText)
             .fontSize(11)
-            .fontColor('#8fa2ba')
+            .fontColor(this.palette().muted)
             .width('100%')
             .padding({ left: 16, right: 16, bottom: 6 })
             .maxLines(2)
@@ -534,7 +545,7 @@ export struct TestVectorPanel {
               if (this.reports.length === 0) {
                 Text(this.t('文件没有数据行', 'File has no data rows'))
                   .fontSize(13)
-                  .fontColor('#94a3b8')
+                  .fontColor(this.palette().muted)
                   .margin({ top: 30 })
               }
               ForEach(this.reports, (report: TestVectorRowReport) => {
@@ -558,7 +569,12 @@ export struct TestVectorPanel {
       Row({ space: 8 }) {
         Column() {
           TestVectorButton({
-            label: '运行',
+            label: this.t('运行', 'Run'),
+            disabledColor: this.palette().placeholder,
+            textColor: this.palette().label,
+            highlightBg: this.palette().accent,
+            highlightText: this.palette().onAccent,
+            buttonBg: this.palette().panel,
             active: this.loaded && !this.running,
             highlighted: true,
             onTap: (): void => {
@@ -570,7 +586,12 @@ export struct TestVectorPanel {
 
         Column() {
           TestVectorButton({
-            label: '停止',
+            label: this.t('停止', 'Stop'),
+            disabledColor: this.palette().placeholder,
+            textColor: this.palette().label,
+            highlightBg: this.palette().accent,
+            highlightText: this.palette().onAccent,
+            buttonBg: this.palette().panel,
             active: this.loaded && this.running,
             highlighted: false,
             onTap: (): void => {
@@ -582,7 +603,12 @@ export struct TestVectorPanel {
 
         Column() {
           TestVectorButton({
-            label: '重置',
+            label: this.t('重置', 'Reset'),
+            disabledColor: this.palette().placeholder,
+            textColor: this.palette().label,
+            highlightBg: this.palette().accent,
+            highlightText: this.palette().onAccent,
+            buttonBg: this.palette().panel,
             active: this.loaded,
             highlighted: false,
             onTap: (): void => {
@@ -594,7 +620,12 @@ export struct TestVectorPanel {
 
         Column() {
           TestVectorButton({
-            label: '加载文件',
+            label: this.t('加载文件', 'Load file'),
+            disabledColor: this.palette().placeholder,
+            textColor: this.palette().label,
+            highlightBg: this.palette().accent,
+            highlightText: this.palette().onAccent,
+            buttonBg: this.palette().panel,
             active: !this.running,
             highlighted: false,
             onTap: (): void => {

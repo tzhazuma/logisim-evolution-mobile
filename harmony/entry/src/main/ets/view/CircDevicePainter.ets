@@ -129,8 +129,15 @@ export function paintDevice(ctx: CanvasRenderer, geo: DeviceGeometry, loc: CircP
     ctx.lineTo(x1, y + 5);
     ctx.stroke();
   } else if (family === 'led' || family === 'sevenseg' || family === 'hexdigit' ||
-    family === 'switch') {
+    family === 'switch' || family === 'buzzer' || family === 'slider') {
     paintIoBody(ctx, geo, options);
+  } else if (family === 'ttl') {
+    paintTtlBody(ctx, geo, options);
+  } else if (family === 'fp') {
+    paintFpBody(ctx, geo, options);
+  } else if (family === 'soc' || family === 'hdl' || family === 'tcl' ||
+    family === 'advio' || family === 'bfh') {
+    paintBlockBody(ctx, geo, options);
   } else if (family === 'transistor') {
     ctx.beginPath();
     ctx.arc(0, 0, 12, 0, Math.PI * 2);
@@ -147,12 +154,17 @@ export function paintDevice(ctx: CanvasRenderer, geo: DeviceGeometry, loc: CircP
 
   // Port stubs, clock markers and small port labels.
   ctx.lineWidth = 2;
+  const bodyCenter: number[] = rotatePoint((geo.bodyMinX + geo.bodyMaxX) / 2,
+    (geo.bodyMinY + geo.bodyMaxY) / 2, geo.facing);
+  const extended: boolean = isExtendedFamily(geo.family);
+  const targetX: number = extended ? loc.x + bodyCenter[0] : loc.x;
+  const targetY: number = extended ? loc.y + bodyCenter[1] : loc.y;
   for (let i: number = 0; i < geo.ports.length; i++) {
     const port: DevicePort = geo.ports[i];
     const px: number = loc.x + port.dx;
     const py: number = loc.y + port.dy;
-    const vx: number = loc.x - px;
-    const vy: number = loc.y - py;
+    const vx: number = targetX - px;
+    const vy: number = targetY - py;
     const len: number = Math.sqrt(vx * vx + vy * vy);
     if (len > 2) {
       const stub: number = Math.min(10, len * 0.45);
@@ -186,6 +198,10 @@ export function paintDevice(ctx: CanvasRenderer, geo: DeviceGeometry, loc: CircP
     ctx.font = '9px sans-serif';
     ctx.fillStyle = options.mutedColor;
     ctx.fillText(geo.valueText, cx, cy);
+  } else if (geo.valueText.length > 0 && isBlockFamily(geo.family)) {
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillStyle = options.baseStrokeColor;
+    ctx.fillText(geo.valueText, cx, cy + 3);
   }
   if (geo.family === 'splitter') {
     ctx.font = '8.5px sans-serif';
@@ -197,7 +213,7 @@ export function paintDevice(ctx: CanvasRenderer, geo: DeviceGeometry, loc: CircP
       }
     }
   }
-  if (options.showValue && options.valueText.length > 0) {
+  if (options.showValue && options.valueText.length > 0 && !extended) {
     ctx.font = 'bold 12px sans-serif';
     ctx.fillStyle = options.baseStrokeColor;
     ctx.fillText(options.valueText, cx, geo.family === 'arith' ? cy + 12 : cy + 4);
@@ -225,8 +241,17 @@ export function paintDevice(ctx: CanvasRenderer, geo: DeviceGeometry, loc: CircP
   ctx.textBaseline = 'middle';
 }
 
+function isBlockFamily(family: string): boolean {
+  return family === 'soc' || family === 'hdl' || family === 'tcl' ||
+    family === 'advio' || family === 'bfh';
+}
+
+function isExtendedFamily(family: string): boolean {
+  return family === 'ttl' || family === 'fp' || isBlockFamily(family);
+}
+
 function shouldLabelPort(family: string, port: DevicePort): boolean {
-  if (port.label.length === 0 || port.label.length > 5) {
+  if (port.label.length === 0) {
     return false;
   }
   if (family.indexOf('gate:') === 0 || family === 'splitter' || family === 'pin' ||
@@ -234,7 +259,138 @@ function shouldLabelPort(family: string, port: DevicePort): boolean {
     family === 'constant' || family === 'tunnel') {
     return false;
   }
-  return true;
+  if (family === 'ttl') {
+    return port.label.length <= 6;
+  }
+  if (isExtendedFamily(family)) {
+    return port.label.length <= 12;
+  }
+  return port.label.length <= 5;
+}
+
+function paintTtlBody(ctx: CanvasRenderer, geo: DeviceGeometry,
+  options: DevicePaintOptions): void {
+  paintBox(ctx, geo.bodyMinX, geo.bodyMaxX, geo.bodyMinY, geo.bodyMaxY,
+    options.evolution ? 6 : 2, options.fillColor);
+  const cyRow: number = (geo.bodyMinY + geo.bodyMaxY) / 2;
+  ctx.fillStyle = options.mutedColor;
+  ctx.beginPath();
+  ctx.arc(geo.bodyMinX, cyRow, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = options.baseStrokeColor;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(geo.bodyMinX + 7, geo.bodyMinY + 6,
+    geo.bodyMaxX - geo.bodyMinX - 13, geo.bodyMaxY - geo.bodyMinY - 12);
+  if (geo.valueText.length > 0) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillStyle = options.baseStrokeColor;
+    ctx.fillText(geo.valueText, (geo.bodyMinX + geo.bodyMaxX) / 2, cyRow - 2);
+  }
+}
+
+function paintFpBody(ctx: CanvasRenderer, geo: DeviceGeometry,
+  options: DevicePaintOptions): void {
+  paintBox(ctx, geo.bodyMinX, geo.bodyMaxX, geo.bodyMinY, geo.bodyMaxY,
+    options.evolution ? 6 : 2, options.fillColor);
+  ctx.strokeStyle = options.mutedColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(geo.bodyMinX + 4, geo.bodyMinY + 14);
+  ctx.lineTo(geo.bodyMaxX - 4, geo.bodyMinY + 14);
+  ctx.stroke();
+  if (geo.valueText.length > 0) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = geo.valueText.length > 5 ? '9px sans-serif' : 'bold 15px sans-serif';
+    ctx.fillStyle = options.baseStrokeColor;
+    ctx.fillText(geo.valueText, (geo.bodyMinX + geo.bodyMaxX) / 2,
+      (geo.bodyMinY + geo.bodyMaxY) / 2 + 2);
+  }
+}
+
+function paintBlockBody(ctx: CanvasRenderer, geo: DeviceGeometry,
+  options: DevicePaintOptions): void {
+  paintBox(ctx, geo.bodyMinX, geo.bodyMaxX, geo.bodyMinY, geo.bodyMaxY,
+    options.evolution ? 6 : 2, options.fillColor);
+  const x0: number = geo.bodyMinX;
+  const x1: number = geo.bodyMaxX;
+  const y0: number = geo.bodyMinY;
+  const y1: number = geo.bodyMaxY;
+  const w: number = x1 - x0;
+  const h: number = y1 - y0;
+  const glyph: string = geo.valueText;
+  ctx.strokeStyle = options.mutedColor;
+  ctx.lineWidth = 1;
+  if (geo.family === 'hdl' || geo.family === 'tcl') {
+    ctx.beginPath();
+    ctx.moveTo(x0 + 4, y0 + 11);
+    ctx.lineTo(x1 - 4, y0 + 11);
+    ctx.stroke();
+    for (let i: number = 0; i < 3; i++) {
+      const ly: number = y0 + 20 + i * 7;
+      if (ly < y1 - 4) {
+        ctx.beginPath();
+        ctx.moveTo(x0 + 8, ly);
+        ctx.lineTo(geo.family === 'tcl' ? Math.min(x1 - 8, x0 + 24 + i * 10) : x1 - 12 - i * 8,
+          ly);
+        ctx.stroke();
+      }
+    }
+  } else if (glyph === 'PLA') {
+    for (let i: number = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(x0 + w * i / 4, y0 + 6);
+      ctx.lineTo(x0 + w * i / 4, y1 - 6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x0 + 6, y0 + h * i / 4);
+      ctx.lineTo(x1 - 6, y0 + h * i / 4);
+      ctx.stroke();
+    }
+  } else if (glyph === 'SCOPE') {
+    const mid: number = (y0 + y1) / 2;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 6, mid);
+    ctx.lineTo(x0 + w * 0.22, mid);
+    ctx.lineTo(x0 + w * 0.30, y0 + 8);
+    ctx.lineTo(x0 + w * 0.42, y1 - 8);
+    ctx.lineTo(x0 + w * 0.52, mid);
+    ctx.lineTo(x0 + w * 0.66, y0 + 10);
+    ctx.lineTo(x0 + w * 0.78, y1 - 10);
+    ctx.lineTo(x0 + w * 0.86, mid);
+    ctx.lineTo(x1 - 6, mid);
+    ctx.stroke();
+  } else if (glyph === 'NE555') {
+    ctx.fillStyle = options.mutedColor;
+    ctx.beginPath();
+    ctx.arc(x0, (y0 + y1) / 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (glyph === 'BCD>7SEG') {
+    const sx: number = x0 + w / 2;
+    const sy: number = y0 + h / 2;
+    const sw: number = Math.min(w * 0.35, 16);
+    const sh: number = Math.min(h * 0.35, 20);
+    ctx.strokeRect(sx - sw, sy - sh, sw * 2, sh * 2);
+  } else if (glyph === 'BIN>BCD' || glyph === 'LED MATRIX' || glyph === 'KEYPAD') {
+    ctx.fillStyle = options.mutedColor;
+    for (let r: number = 0; r < 3; r++) {
+      for (let c: number = 0; c < 3; c++) {
+        const px: number = x0 + w * (c + 1) / 4;
+        const py: number = y0 + h * (r + 1) / 4;
+        ctx.beginPath();
+        ctx.arc(px, py, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  if (geo.family === 'soc') {
+    ctx.beginPath();
+    ctx.moveTo(x0 + 4, y0 + 13);
+    ctx.lineTo(x1 - 4, y0 + 13);
+    ctx.stroke();
+  }
 }
 
 function paintBox(ctx: CanvasRenderer, x0: number, x1: number, y0: number, y1: number,
@@ -531,6 +687,27 @@ function paintIoBody(ctx: CanvasRenderer, geo: DeviceGeometry, options: DevicePa
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(geo.bodyMaxX - 8, -6, 3, 0, Math.PI * 2);
+    ctx.fillStyle = options.baseStrokeColor;
+    ctx.fill();
+  } else if (geo.family === 'buzzer') {
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, -Math.PI * 0.4, Math.PI * 0.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(9, -7);
+    ctx.lineTo(14, -11);
+    ctx.moveTo(11, 0);
+    ctx.lineTo(17, 0);
+    ctx.moveTo(9, 7);
+    ctx.lineTo(14, 11);
+    ctx.stroke();
+  } else if (geo.family === 'slider') {
+    ctx.beginPath();
+    ctx.moveTo(geo.bodyMinX + 6, 0);
+    ctx.lineTo(geo.bodyMaxX - 6, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
     ctx.fillStyle = options.baseStrokeColor;
     ctx.fill();
   } else if (geo.valueText.length > 0) {

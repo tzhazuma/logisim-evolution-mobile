@@ -402,14 +402,14 @@ export struct CircLibraryManagerPanel {
                   .fontColor(this.palette().text)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(row.unused ? '未使用 · 可安全删除' : ('使用中 · ' + row.references + ' 个组件引用'))
+                Text(row.unused ? this.t('未使用 · 可安全删除', 'Unused · safe to delete') : (this.t('使用中 · ', 'In use · ') + row.references + this.t(' 个组件引用', ' component references')))
                   .fontSize(10)
                   .fontColor(row.unused ? '#4ade80' : this.palette().muted)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
 
-              Text(row.unused ? '删除' : '不可删除')
+              Text(row.unused ? this.t('删除', 'Delete') : this.t('不可删除', 'Cannot delete'))
                 .fontSize(11)
                 .fontColor(row.unused ? '#fca5a5' : this.palette().muted)
                 .backgroundColor(row.unused ? '#2b1215' : this.palette().inputBg)

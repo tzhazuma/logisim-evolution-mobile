@@ -13,6 +13,48 @@ import type {
   PlexerConfig,
   PlexerPort
 } from '../core/PlexerComponents';
+import {
+  createTtlCombinational
+} from '../core/TtlCombinationalComponents';
+import type {
+  TtlCombinationalDefinition,
+  TtlPortDefinition
+} from '../core/TtlCombinationalComponents';
+import {
+  createTtlSequential
+} from '../core/TtlSequentialComponents';
+import type {
+  TtlSequentialDefinition,
+  TtlSequentialPortDefinition
+} from '../core/TtlSequentialComponents';
+import {
+  createFloatingPointComponent
+} from '../core/FloatingPointComponents';
+import type {
+  FPDefinition,
+  FPPortDefinition
+} from '../core/FloatingPointComponents';
+import {
+  createSocComponent
+} from '../core/SocComponents';
+import type {
+  SocComponentDefinition,
+  SocPortDefinition
+} from '../core/SocComponents';
+import {
+  createHdlTclComponent
+} from '../core/HdlTclComponents';
+import type {
+  HdlTclDefinition,
+  HdlTclPortDefinition
+} from '../core/HdlTclComponents';
+import {
+  createAdvancedIoComponent
+} from '../core/AdvancedIoComponents';
+import type {
+  AdvancedIoDefinition,
+  AdvancedIoPortDefinition
+} from '../core/AdvancedIoComponents';
 
 /** One port anchor offset relative to the component origin. */
 export class DevicePort {
@@ -103,8 +145,23 @@ export class DeviceGeometry {
 const CACHE_LIMIT: number = 512;
 const GEOMETRY_CACHE: Map<string, DeviceGeometry> = new Map<string, DeviceGeometry>();
 
+function rawAttr(attributes: Record<string, string>, name: string): string | undefined {
+  const direct: string | undefined = attributes[name];
+  if (direct !== undefined) {
+    return direct;
+  }
+  const lower: string = name.toLowerCase();
+  const keys: string[] = Object.keys(attributes);
+  for (let i: number = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() === lower) {
+      return attributes[keys[i]];
+    }
+  }
+  return undefined;
+}
+
 function attr(attributes: Record<string, string>, name: string, fallback: string): string {
-  const value: string | undefined = attributes[name];
+  const value: string | undefined = rawAttr(attributes, name);
   return value === undefined ? fallback : value;
 }
 
@@ -121,7 +178,7 @@ function alnumLower(raw: string): string {
 }
 
 function intAttr(attributes: Record<string, string>, name: string, fallback: number): number {
-  const raw: string | undefined = attributes[name];
+  const raw: string | undefined = rawAttr(attributes, name);
   if (raw === undefined) {
     return fallback;
   }
@@ -130,7 +187,7 @@ function intAttr(attributes: Record<string, string>, name: string, fallback: num
 }
 
 function boolAttr(attributes: Record<string, string>, name: string, fallback: boolean): boolean {
-  const raw: string | undefined = attributes[name];
+  const raw: string | undefined = rawAttr(attributes, name);
   if (raw === undefined) {
     return fallback;
   }
@@ -401,7 +458,8 @@ function buildGeometry(name: string, attrs: Record<string, string>, overrideFaci
     key === 'switch' || key === 'buzzer' || key === 'slider' || key === 'twowayswitch') {
     return buildIo(name, attrs);
   }
-  return buildFallback(facing, attrs);
+  const extended: DeviceGeometry | null = buildExtended(name, key, facing, attrs);
+  return extended !== null ? extended : buildFallback(facing, attrs);
 }
 
 function buildPin(facing: string, attrs: Record<string, string>,
@@ -1040,6 +1098,10 @@ function buildIo(name: string, attrs: Record<string, string>): DeviceGeometry {
       family = 'hexdigit';
     } else if (key.indexOf('led') >= 0) {
       family = 'led';
+    } else if (key.indexOf('buzzer') >= 0) {
+      family = 'buzzer';
+    } else if (key.indexOf('slider') >= 0) {
+      family = 'slider';
     } else if (key.indexOf('button') >= 0 || key.indexOf('switch') >= 0) {
       family = 'switch';
     }
@@ -1052,6 +1114,10 @@ function buildIo(name: string, attrs: Record<string, string>): DeviceGeometry {
       body = [24, 30];
     } else if (family === 'switch') {
       body = [40, 50];
+    } else if (family === 'buzzer') {
+      body = [36, 36];
+    } else if (family === 'slider') {
+      body = [60, 24];
     } else {
       body = bodyFromPorts(ports, 40, 40);
     }
@@ -1061,6 +1127,465 @@ function buildIo(name: string, attrs: Record<string, string>): DeviceGeometry {
   } catch (err) {
     return buildFallback(attr(attrs, 'facing', 'east'), attrs);
   }
+}
+
+function isTtlKey(key: string): boolean {
+  return key.indexOf('74') === 0 || key.indexOf('ttl') === 0;
+}
+
+function isFloatingPointKey(key: string): boolean {
+  return key.indexOf('floatingpoint') === 0 || key === 'integertofloatingpoint' ||
+    key === 'floatingpointtointeger';
+}
+
+function isSocKey(key: string): boolean {
+  switch (key) {
+    case 'riscvims':
+    case 'riscvimsimulator':
+    case 'rv32im':
+    case 'rv32imsimulator':
+    case 'rv32imriscv':
+    case 'riscvim':
+    case 'nios2s':
+    case 'nios2ssimulator':
+    case 'nios2':
+    case 'nios2simulator':
+    case 'socbussimulator':
+    case 'socbus':
+    case 'memorysimulator':
+    case 'socmemory':
+    case 'socmem':
+    case 'parallelinputoutputexpander':
+    case 'parallelinputoutput':
+    case 'parallelioexpander':
+    case 'socpio':
+    case 'pio':
+    case 'vgascreen':
+    case 'socvga':
+    case 'vga':
+    case 'dmaengine':
+    case 'socdma':
+    case 'dma':
+    case 'jtag':
+    case 'jtaguart':
+    case 'socjtag':
+    case 'socjtaguart':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isHdlKey(key: string): boolean {
+  switch (key) {
+    case 'vhdlentity':
+    case 'vhdlentitycomponent':
+    case 'vhdentity':
+    case 'vhdl':
+    case 'blif':
+    case 'blifcomponent':
+    case 'blifcircuit':
+    case 'blifcircuitcomponent':
+    case 'tclconsolereds':
+    case 'tclredsconsole':
+    case 'tclreds':
+    case 'redsconsole':
+    case 'tclgeneric':
+    case 'tclgenericcomponent':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function canonicalAdvancedIoKey(key: string): string {
+  switch (key) {
+    case 'binarytobcd':
+    case 'bintobcd':
+    case 'binarytobcdconverter':
+    case 'binarytobcdconversion':
+      return 'binarytobcd';
+    case 'bcdtosevensegment':
+    case 'bcdtosevensegmentdisplay':
+    case 'bcdto7segmentdecoder':
+    case 'bcdto7segment':
+    case 'bcdtosevenseg':
+      return 'bcdtosevensegment';
+    case 'ledmatrix':
+    case 'dotmatrix':
+      return 'ledmatrix';
+    case 'tty':
+    case 'terminal':
+      return 'tty';
+    case 'portio':
+    case 'porti/o':
+      return 'portio';
+    case 'reptarlocalbus':
+    case 'reptarlb':
+    case 'localbus':
+      return 'reptarlocalbus';
+    case 'telnet':
+      return 'telnet';
+    case 'realtimeclock':
+    case 'rtc':
+      return 'realtimeclock';
+    case 'matrixkeypad':
+    case 'keypad':
+      return 'matrixkeypad';
+    case 'rgbvideo':
+    case 'video':
+      return 'rgbvideo';
+    case 'pla':
+    case 'plarom':
+    case 'plaroman':
+      return 'pla';
+    case 'digitaloscilloscope':
+    case 'oscilloscope':
+    case 'digitalscope':
+      return 'digitaloscilloscope';
+    case 'ne555':
+    case '555':
+      return 'ne555';
+    default:
+      return key;
+  }
+}
+
+function isAdvancedIoKey(key: string): boolean {
+  const canon: string = canonicalAdvancedIoKey(key);
+  return canon === 'binarytobcd' || canon === 'bcdtosevensegment' ||
+    canon === 'ledmatrix' || canon === 'tty' || canon === 'portio' ||
+    canon === 'reptarlocalbus' || canon === 'telnet' || canon === 'realtimeclock' ||
+    canon === 'matrixkeypad' || canon === 'rgbvideo' || canon === 'pla' ||
+    canon === 'digitaloscilloscope' || canon === 'ne555';
+}
+
+function isBfhKey(key: string): boolean {
+  const canon: string = canonicalAdvancedIoKey(key);
+  return canon === 'binarytobcd' || canon === 'bcdtosevensegment';
+}
+
+function buildExtended(name: string, key: string, facing: string,
+  attrs: Record<string, string>): DeviceGeometry | null {
+  if (isTtlKey(key)) {
+    return buildTtl(name, facing, attrs);
+  }
+  if (isFloatingPointKey(key)) {
+    return buildFloatingPoint(name, facing, attrs);
+  }
+  if (isSocKey(key)) {
+    return buildSoc(name, facing, attrs);
+  }
+  if (isHdlKey(key)) {
+    return buildHdlTcl(name, key, facing, attrs);
+  }
+  if (isAdvancedIoKey(key)) {
+    return buildAdvancedIo(name, key, facing, attrs);
+  }
+  return null;
+}
+
+function ttlDisplayName(name: string): string {
+  let text: string = name.trim();
+  if (text.length > 3 && text.substring(0, 3).toLowerCase() === 'ttl') {
+    text = text.substring(3).trim();
+  }
+  if (text.substring(0, 4).toLowerCase() === '74ls') {
+    text = '74' + text.substring(4);
+  }
+  return text;
+}
+
+function buildTtl(name: string, facing: string,
+  attrs: Record<string, string>): DeviceGeometry {
+  try {
+    const ports: DevicePort[] = [];
+    let comb: TtlCombinationalDefinition | null = null;
+    try {
+      comb = createTtlCombinational(name, 'g', attrs);
+    } catch (err) {
+      comb = null;
+    }
+    if (comb !== null) {
+      for (let i: number = 0; i < comb.ports.length; i++) {
+        const p: TtlPortDefinition = comb.ports[i];
+        ports.push(new DevicePort(p.dx, p.dy, p.width, p.isOutput || p.isInout, false,
+          p.name));
+      }
+    } else {
+      const seq: TtlSequentialDefinition = createTtlSequential(name, 'g', attrs);
+      for (let i: number = 0; i < seq.ports.length; i++) {
+        const p: TtlSequentialPortDefinition = seq.ports[i];
+        ports.push(new DevicePort(p.dx, p.dy, p.width,
+          p.direction === 'output' || p.direction === 'inout', false, p.name));
+      }
+    }
+    let maxX: number = 0;
+    let minY: number = -30;
+    let maxY: number = 30;
+    for (let i: number = 0; i < ports.length; i++) {
+      maxX = Math.max(maxX, ports[i].dx);
+      minY = Math.min(minY, ports[i].dy);
+      maxY = Math.max(maxY, ports[i].dy);
+    }
+    const width: number = Math.max(60, maxX + 10);
+    return new DeviceGeometry('ttl', facing, 0, width, minY, maxY, ports,
+      attr(attrs, 'label', ''), ttlDisplayName(name), 0, 0, false, false);
+  } catch (err) {
+    return buildFallback(facing, attrs);
+  }
+}
+
+function fpSymbol(name: string): string {
+  const key: string = alnumLower(name);
+  if (key === 'floatingpointconstant') {
+    return 'FC';
+  }
+  if (key === 'floatingpointadder') {
+    return 'FADD';
+  }
+  if (key === 'floatingpointsubtractor') {
+    return 'FSUB';
+  }
+  if (key === 'floatingpointmultiplier') {
+    return 'FMUL';
+  }
+  if (key === 'floatingpointdivider') {
+    return 'FDIV';
+  }
+  if (key === 'floatingpointnegator') {
+    return 'FNEG';
+  }
+  if (key === 'floatingpointexponentiator') {
+    return 'FEXP';
+  }
+  if (key === 'floatingpointlogarithm') {
+    return 'FLOG';
+  }
+  if (key === 'floatingpointsquareroot') {
+    return 'FSQRT';
+  }
+  if (key === 'floatingpointabsolute') {
+    return 'FABS';
+  }
+  if (key === 'floatingpointcomparator') {
+    return 'FCMP';
+  }
+  if (key === 'floatingpointminimumandmaximum') {
+    return 'FMNMX';
+  }
+  if (key === 'floatingpointround') {
+    return 'FROUND';
+  }
+  if (key === 'floatingpointtrigonometry') {
+    return 'FTRIG';
+  }
+  if (key === 'floatingpointclassificator') {
+    return 'FCLASS';
+  }
+  if (key === 'floatingpointconverter') {
+    return 'FCONV';
+  }
+  if (key === 'floatingpointtointeger') {
+    return 'FP>INT';
+  }
+  if (key === 'integertofloatingpoint') {
+    return 'INT>FP';
+  }
+  return 'FP';
+}
+
+function buildFloatingPoint(name: string, facing: string,
+  attrs: Record<string, string>): DeviceGeometry {
+  try {
+    const def: FPDefinition = createFloatingPointComponent(name, 'g', attrs);
+    const ports: DevicePort[] = [];
+    for (let i: number = 0; i < def.ports.length; i++) {
+      const p: FPPortDefinition = def.ports[i];
+      ports.push(new DevicePort(p.dx, p.dy, p.width, p.isOutput, false, p.name));
+    }
+    const b: number[] = bodyBounds(ports, 50, 50);
+    return new DeviceGeometry('fp', facing, b[0], b[1], b[2], b[3], ports,
+      attr(attrs, 'label', ''), fpSymbol(name), 0, 0, false, false);
+  } catch (err) {
+    return buildFallback(facing, attrs);
+  }
+}
+
+function socSymbol(name: string): string {
+  const key: string = alnumLower(name);
+  if (key.indexOf('rv32') >= 0 || key.indexOf('riscv') >= 0 || key.indexOf('risc') >= 0) {
+    return 'RV32IM';
+  }
+  if (key.indexOf('nios') >= 0) {
+    return 'NIOS2';
+  }
+  if (key.indexOf('bus') >= 0) {
+    return 'SOC BUS';
+  }
+  if (key.indexOf('memory') >= 0 || key.indexOf('mem') >= 0) {
+    return 'SOC MEM';
+  }
+  if (key.indexOf('pio') >= 0 || key.indexOf('parallel') >= 0) {
+    return 'SOC PIO';
+  }
+  if (key.indexOf('vga') >= 0) {
+    return 'SOC VGA';
+  }
+  if (key.indexOf('dma') >= 0) {
+    return 'SOC DMA';
+  }
+  if (key.indexOf('jtag') >= 0) {
+    return 'JTAG UART';
+  }
+  return 'SOC';
+}
+
+function buildSoc(name: string, facing: string,
+  attrs: Record<string, string>): DeviceGeometry {
+  try {
+    const def: SocComponentDefinition = createSocComponent(name, 'g', attrs);
+    const ports: DevicePort[] = [];
+    for (let i: number = 0; i < def.ports.length; i++) {
+      const p: SocPortDefinition = def.ports[i];
+      const lower: string = p.name.toLowerCase();
+      const clock: boolean = lower.indexOf('clock') >= 0 || lower.indexOf('clk') >= 0;
+      ports.push(new DevicePort(p.dx, p.dy, p.width, p.isOutput, clock, p.name));
+    }
+    const b: number[] = bodyBounds(ports, 80, 60);
+    return new DeviceGeometry('soc', facing, b[0], b[1], b[2], b[3], ports,
+      attr(attrs, 'label', ''), socSymbol(name), 0, 0, false, false);
+  } catch (err) {
+    return buildFallback(facing, attrs);
+  }
+}
+
+function buildHdlTcl(name: string, key: string, facing: string,
+  attrs: Record<string, string>): DeviceGeometry {
+  try {
+    const def: HdlTclDefinition = createHdlTclComponent(name, 'g', attrs);
+    const ports: DevicePort[] = [];
+    for (let i: number = 0; i < def.ports.length; i++) {
+      const p: HdlTclPortDefinition = def.ports[i];
+      const lower: string = p.name.toLowerCase();
+      const clock: boolean = lower.indexOf('clock') >= 0 || lower.indexOf('clk') >= 0 ||
+        lower.indexOf('horloge') >= 0;
+      ports.push(new DevicePort(p.dx, p.dy, p.width, p.isOutput, clock, p.name));
+    }
+    let maxX: number = 140;
+    let maxY: number = 40;
+    for (let i: number = 0; i < ports.length; i++) {
+      maxX = Math.max(maxX, ports[i].dx);
+      maxY = Math.max(maxY, ports[i].dy);
+    }
+    const tcl: boolean = key.indexOf('tcl') >= 0;
+    let glyph: string = 'VHDL';
+    if (tcl) {
+      glyph = key.indexOf('generic') >= 0 ? 'TCL GEN' : 'TCL REDS';
+    } else if (key.indexOf('blif') >= 0) {
+      glyph = 'BLIF';
+    }
+    return new DeviceGeometry(tcl ? 'tcl' : 'hdl', facing, 0, maxX, 0, maxY, ports,
+      attr(attrs, 'label', ''), glyph, 0, 0, false, false);
+  } catch (err) {
+    return buildFallback(facing, attrs);
+  }
+}
+
+function advancedIoLabel(canon: string): string {
+  if (canon === 'binarytobcd') {
+    return 'BIN>BCD';
+  }
+  if (canon === 'bcdtosevensegment') {
+    return 'BCD>7SEG';
+  }
+  if (canon === 'ledmatrix') {
+    return 'LED MATRIX';
+  }
+  if (canon === 'tty') {
+    return 'TTY';
+  }
+  if (canon === 'portio') {
+    return 'PORT I/O';
+  }
+  if (canon === 'reptarlocalbus') {
+    return 'LOCAL BUS';
+  }
+  if (canon === 'telnet') {
+    return 'TELNET';
+  }
+  if (canon === 'realtimeclock') {
+    return 'RTC';
+  }
+  if (canon === 'matrixkeypad') {
+    return 'KEYPAD';
+  }
+  if (canon === 'rgbvideo') {
+    return 'RGB VIDEO';
+  }
+  if (canon === 'pla') {
+    return 'PLA';
+  }
+  if (canon === 'digitaloscilloscope') {
+    return 'SCOPE';
+  }
+  if (canon === 'ne555') {
+    return 'NE555';
+  }
+  return 'I/O';
+}
+
+function buildAdvancedIo(name: string, key: string, facing: string,
+  attrs: Record<string, string>): DeviceGeometry {
+  try {
+    const def: AdvancedIoDefinition = createAdvancedIoComponent(name, 'g', attrs);
+    const ports: DevicePort[] = [];
+    for (let i: number = 0; i < def.ports.length; i++) {
+      const p: AdvancedIoPortDefinition = def.ports[i];
+      const lower: string = p.name.toLowerCase();
+      const clock: boolean = lower.indexOf('clock') >= 0 || lower.indexOf('clk') >= 0;
+      ports.push(new DevicePort(p.dx, p.dy, p.width, p.isOutput, clock, p.name));
+    }
+    const canon: string = canonicalAdvancedIoKey(key);
+    const bfh: boolean = isBfhKey(key);
+    const b: number[] = bodyBounds(ports, bfh ? 80 : 50, bfh ? 80 : 40);
+    return new DeviceGeometry(bfh ? 'bfh' : 'advio', facing, b[0], b[1], b[2], b[3], ports,
+      attr(attrs, 'label', ''), advancedIoLabel(canon), 0, 0, false, false);
+  } catch (err) {
+    return buildFallback(facing, attrs);
+  }
+}
+
+function bodyBounds(ports: DevicePort[], minW: number, minH: number): number[] {
+  if (ports.length === 0) {
+    return [-minW / 2, minW / 2, -minH / 2, minH / 2];
+  }
+  let minX: number = Number.MAX_VALUE;
+  let maxX: number = -Number.MAX_VALUE;
+  let minY: number = Number.MAX_VALUE;
+  let maxY: number = -Number.MAX_VALUE;
+  for (let i: number = 0; i < ports.length; i++) {
+    const p: DevicePort = ports[i];
+    minX = Math.min(minX, p.dx);
+    maxX = Math.max(maxX, p.dx);
+    minY = Math.min(minY, p.dy);
+    maxY = Math.max(maxY, p.dy);
+  }
+  minX -= 10;
+  maxX += 10;
+  minY -= 10;
+  maxY += 10;
+  if (maxX - minX < minW) {
+    const mid: number = (minX + maxX) / 2;
+    minX = mid - minW / 2;
+    maxX = mid + minW / 2;
+  }
+  if (maxY - minY < minH) {
+    const mid: number = (minY + maxY) / 2;
+    minY = mid - minH / 2;
+    maxY = mid + minH / 2;
+  }
+  return [minX, maxX, minY, maxY];
 }
 
 function buildFallback(facing: string, attrs: Record<string, string>): DeviceGeometry {

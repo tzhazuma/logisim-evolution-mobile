@@ -40,6 +40,10 @@ public final class HexEditorActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -182,14 +186,14 @@ public final class HexEditorActivity extends Activity {
         final Pending request = pending;
         pending = null;
         if (request == null) {
-            statusView.setText("没有可用的内存组件");
+            statusView.setText(tr("没有可用的内存组件", "No memory component available"));
             renderRows();
             return;
         }
         try {
             document = new HexDocument(request.store, request.label);
         } catch (RuntimeException error) {
-            statusView.setText("无法打开 HEX 编辑器: " + error.getMessage());
+            statusView.setText(tr("无法打开 HEX 编辑器: ", "Unable to open HEX editor: ") + error.getMessage());
             renderRows();
             return;
         }
@@ -212,10 +216,10 @@ public final class HexEditorActivity extends Activity {
         if (document == null) {
             return;
         }
-        final String source = document.sourceName() == null ? "（无镜像）" : document.sourceName();
-        final String dirty = document.isModified() ? "● 未保存修改" : "已保存";
+        final String source = document.sourceName() == null ? tr("（无镜像）", "(no image)") : document.sourceName();
+        final String dirty = document.isModified() ? tr("● 未保存修改", "● Unsaved changes") : tr("已保存", "Saved");
         statusView.setText(String.format(Locale.ROOT,
-                "%s · %s · 地址 %d 位（%d 字）· 数据 %d 位 · 镜像 %s",
+                tr("%s · %s · 地址 %d 位（%d 字）· 数据 %d 位 · 镜像 %s", "%s · %s · Address %d-bit (%d words) · Data %d-bit · Image %s"),
                 document.label(), dirty, document.addressWidth(), document.depth(),
                 document.dataWidth(), source));
     }
@@ -243,7 +247,7 @@ public final class HexEditorActivity extends Activity {
             try {
                 wordText = document.wordText(address);
             } catch (RuntimeException error) {
-                rowsView.addView(buildRow(addressText, "错误: " + error.getMessage()));
+                rowsView.addView(buildRow(addressText, tr("错误: ", "Error: ") + error.getMessage()));
                 continue;
             }
             final LinearLayout row = buildRow(addressText, wordText);
@@ -264,7 +268,7 @@ public final class HexEditorActivity extends Activity {
 
         final TextView addressView = new TextView(this);
         addressView.setText(addressText);
-        addressView.setTextColor(getColor(R.color.accent));
+        addressView.setTextColor(palette != null ? palette.accent : getColor(R.color.accent));
         addressView.setTextSize(14);
         addressView.setTypeface(Typeface.MONOSPACE);
         addressView.setLayoutParams(new LinearLayout.LayoutParams(0,
@@ -335,9 +339,9 @@ public final class HexEditorActivity extends Activity {
             return;
         }
         PreferenceApplier.dialogBuilder(this, preferences)
-                .setTitle("清空内存")
-                .setMessage("将把真实内存内容全部清零，确定继续吗？")
-                .setPositiveButton("清空", (dialog, which) -> {
+                .setTitle(tr("清空内存", "Clear memory"))
+                .setMessage(tr("将把真实内存内容全部清零，确定继续吗？", "This will zero all live memory contents. Continue?"))
+                .setPositiveButton(tr("清空", "Clear"), (dialog, which) -> {
                     try {
                         document.clear();
                     } catch (RuntimeException error) {
@@ -347,7 +351,7 @@ public final class HexEditorActivity extends Activity {
                     renderAll();
                     toast("内存已清空", "Memory cleared");
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(tr("取消", "Cancel"), null)
                 .show();
     }
 
@@ -468,10 +472,10 @@ public final class HexEditorActivity extends Activity {
             return;
         }
         PreferenceApplier.dialogBuilder(this, preferences)
-                .setTitle("未保存修改")
-                .setMessage("内存内容已修改但尚未保存镜像，确定离开吗？")
-                .setPositiveButton("离开", (dialog, which) -> finish())
-                .setNegativeButton("取消", null)
+                .setTitle(tr("未保存修改", "Unsaved changes"))
+                .setMessage(tr("内存内容已修改但尚未保存镜像，确定离开吗？", "Memory contents were modified but not saved to an image. Leave anyway?"))
+                .setPositiveButton(tr("离开", "Leave"), (dialog, which) -> finish())
+                .setNegativeButton(tr("取消", "Cancel"), null)
                 .show();
     }
 

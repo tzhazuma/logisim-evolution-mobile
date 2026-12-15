@@ -61,6 +61,18 @@ export struct SocWorkbenchPanel {
     this.preferencesStore.open(context);
     this.lightMode = resolveLightMode(this.preferencesStore, context);
     this.english = isEnglishLanguage(this.preferencesStore);
+    const zhOutput: string = '就绪。点击「汇编」生成机器码，点击「运行」参考执行。';
+    if (this.output === zhOutput || this.output === 'Ready. Tap "Assemble" to generate machine code, and "Run" to execute on the reference CPU.') {
+      this.output = this.t(zhOutput, 'Ready. Tap "Assemble" to generate machine code, and "Run" to execute on the reference CPU.');
+    }
+    const zhStatus: string = 'SoC 汇编工作台 · RV32IM';
+    if (this.status === zhStatus || this.status === 'SoC Assembly Workbench · RV32IM') {
+      this.status = this.t(zhStatus, 'SoC Assembly Workbench · RV32IM');
+    }
+    const zhTrace: string = '调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。';
+    if (this.traceText === zhTrace || this.traceText === 'Trace is empty. Set a breakpoint, run/step, or inject memory to see entries here.') {
+      this.traceText = this.t(zhTrace, 'Trace is empty. Set a breakpoint, run/step, or inject memory to see entries here.');
+    }
   }
 
   private t(zh: string, en: string): string {
@@ -78,8 +90,7 @@ export struct SocWorkbenchPanel {
   @State memAddrInput: string = '0x00001000';
   @State memValueInput: string = '0x12345678';
   @State memByte: boolean = false;
-  @State traceText: string =
-    '调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。';
+  @State traceText: string = '调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。';
 
   private lastResult: SocAssemblyResult | null = null;
   private cpu: SocReferenceCpu | null = null;
@@ -106,13 +117,13 @@ export struct SocWorkbenchPanel {
     this.debugSession = null;
     if (!result.ok()) {
       const errors: SocDiagnostic[] = result.errors();
-      let text: string = '汇编失败（' + errors.length + ' 个错误）：\n';
+      let text: string = this.t('汇编失败（', 'Assembly failed (') + errors.length + this.t(' 个错误）：', ' errors):') + '\n';
       for (let i: number = 0; i < errors.length; i++) {
         const d: SocDiagnostic = errors[i];
-        text += '  第 ' + d.line + ' 行，第 ' + d.column + ' 列: ' + d.message + '\n';
+        text += '  ' + this.t('第 ', '') + d.line + this.t(' 行，第 ', ' line, column ') + d.column + this.t(' 列: ', ': ') + d.message + '\n';
       }
       this.output = text;
-      this.setStatus('汇编失败：' + errors.length + ' 个错误', true);
+      this.setStatus(this.t('汇编失败：', 'Assembly failed: ') + errors.length + this.t(' 个错误', ' errors'), true);
       return false;
     }
     return true;
@@ -132,7 +143,7 @@ export struct SocWorkbenchPanel {
     }
     const words: number[] = result.words();
     if (words.length === 0) {
-      return '  (空镜像)\n';
+      return this.t('  (空镜像)', '  (empty image)') + '\n';
     }
     let text: string = '@' + this.pad8(result.origin()) + '\n';
     for (let i: number = 0; i < words.length; i++) {
@@ -147,11 +158,12 @@ export struct SocWorkbenchPanel {
       return;
     }
     const result: SocAssemblyResult = this.lastResult as SocAssemblyResult;
-    let text: string = '汇编成功\n起始地址: 0x' + this.pad8(result.origin()) + '\n' +
-      '指令数: ' + result.wordCount() + '\n' +
-      '字节数: ' + (result.wordCount() * 4) + '\n' +
+    let text: string = this.t('汇编成功', 'Assembly succeeded') + '\n' +
+      this.t('起始地址: 0x', 'Origin: 0x') + this.pad8(result.origin()) + '\n' +
+      this.t('指令数: ', 'Instructions: ') + result.wordCount() + '\n' +
+      this.t('字节数: ', 'Bytes: ') + (result.wordCount() * 4) + '\n' +
       'CRC32: 0x' + this.pad8(result.crc32()) + '\n' +
-      '符号数: ' + result.labels().size + '\n\n符号表:\n';
+      this.t('符号数: ', 'Symbols: ') + result.labels().size + '\n\n' + this.t('符号表:', 'Symbol table:') + '\n';
     let labelCount: number = 0;
     result.labels().forEach((value: number, key: string) => {
       labelCount++;
@@ -159,11 +171,11 @@ export struct SocWorkbenchPanel {
       text += '  ' + key + ' 0x' + addr + '\n';
     });
     if (labelCount === 0) {
-      text += '  (无)\n';
+      text += this.t('  (无)', '  (none)') + '\n';
     }
     text += '\nHEX:\n' + this.appendHex();
     this.output = text;
-    this.setStatus('汇编成功：' + result.wordCount() + ' 条指令，起始地址 0x' +
+    this.setStatus(this.t('汇编成功：', 'Assembly succeeded: ') + result.wordCount() + this.t(' 条指令，起始地址 0x', ' instructions, origin 0x') +
       this.pad8(result.origin()), false);
   }
 
@@ -173,7 +185,7 @@ export struct SocWorkbenchPanel {
     }
     const result: SocAssemblyResult = this.lastResult as SocAssemblyResult;
     this.output = SocDisassembler.formatResultListing(result);
-    this.setStatus('反汇编 Listing（' + result.wordCount() + ' 条指令）', false);
+    this.setStatus(this.t('反汇编 Listing（', 'Disassembly listing (') + result.wordCount() + this.t(' 条指令）', ' instructions)'), false);
   }
 
   private showListing(): void {
@@ -182,7 +194,7 @@ export struct SocWorkbenchPanel {
     }
     const result: SocAssemblyResult = this.lastResult as SocAssemblyResult;
     this.output = SocDisassembler.formatListingWithSource(result);
-    this.setStatus('带源码行号的 Listing', false);
+    this.setStatus(this.t('带源码行号的 Listing', 'Listing with source line numbers'), false);
   }
 
   private ensureCpu(): SocReferenceCpu | null {
@@ -211,7 +223,7 @@ export struct SocWorkbenchPanel {
 
   private refreshTrace(): void {
     if (this.debugSession === null) {
-      this.traceText = '调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。';
+      this.traceText = this.t('调试轨迹为空。设置断点、运行/单步或注入内存后在此显示。', 'Trace is empty. Set a breakpoint, run/step, or inject memory to see entries here.');
       return;
     }
     this.traceText = this.debugSession.formatTrace();
@@ -251,7 +263,7 @@ export struct SocWorkbenchPanel {
   private addBreakpointFromInput(): void {
     const raw: string = this.bpInput.trim();
     if (raw.length === 0) {
-      this.setStatus('请输入断点：源码行号、标签或 0x 地址', true);
+      this.setStatus(this.t('请输入断点：源码行号、标签或 0x 地址', 'Enter a breakpoint: source line, label, or 0x address'), true);
       return;
     }
     if (!this.ensureAssembled()) {
@@ -262,7 +274,7 @@ export struct SocWorkbenchPanel {
     if (raw.startsWith('0x') || raw.startsWith('0X') || /^[0-9]+$/.test(raw)) {
       const parsed: number | null = this.parseNumber(raw);
       if (parsed === null) {
-        this.setStatus('无法解析断点：' + raw, true);
+        this.setStatus(this.t('无法解析断点：', 'Cannot parse breakpoint: ') + raw, true);
         return;
       }
       if (/^[0-9]+$/.test(raw)) {
@@ -276,7 +288,7 @@ export struct SocWorkbenchPanel {
           }
         }
         if (!found) {
-          this.setStatus('第 ' + parsed + ' 行未生成任何指令', true);
+          this.setStatus(this.t('第 ', 'Line ') + parsed + this.t(' 行未生成任何指令', ' generated no instructions'), true);
           return;
         }
       } else {
@@ -289,7 +301,7 @@ export struct SocWorkbenchPanel {
       } else {
         const parsed: number | null = this.parseNumber(raw);
         if (parsed === null) {
-          this.setStatus('无法解析断点：' + raw, true);
+          this.setStatus(this.t('无法解析断点：', 'Cannot parse breakpoint: ') + raw, true);
           return;
         }
         address = parsed;
@@ -301,7 +313,7 @@ export struct SocWorkbenchPanel {
     }
     session.addBreakpoint(address);
     this.refreshTrace();
-    this.setStatus('已设置断点 @ 0x' + this.pad8(address), false);
+    this.setStatus(this.t('已设置断点 @ 0x', 'Breakpoint set @ 0x') + this.pad8(address), false);
   }
 
   private clearBreakpoints(): void {
@@ -311,7 +323,7 @@ export struct SocWorkbenchPanel {
     }
     session.clearBreakpoints();
     this.refreshTrace();
-    this.setStatus('已清除全部断点', false);
+    this.setStatus(this.t('已清除全部断点', 'All breakpoints cleared'), false);
   }
 
   private togglePcBreakpoint(): void {
@@ -322,7 +334,7 @@ export struct SocWorkbenchPanel {
     const pc: number = session.cpuRef().pc();
     const added: boolean = session.toggleBreakpoint(pc);
     this.refreshTrace();
-    this.setStatus((added ? '已设置' : '已移除') + '断点 @ PC=0x' + this.pad8(pc), false);
+    this.setStatus((added ? this.t('已设置', 'Set ') : this.t('已移除', 'Removed ')) + this.t('断点 @ PC=0x', 'breakpoint @ PC=0x') + this.pad8(pc), false);
   }
 
   private runToBreakpoint(): void {
@@ -331,20 +343,20 @@ export struct SocWorkbenchPanel {
       return;
     }
     if (session.breakpointCount() === 0) {
-      this.setStatus('运行到断点：尚未设置断点', true);
+      this.setStatus(this.t('运行到断点：尚未设置断点', 'Run to breakpoint: no breakpoints set'), true);
       return;
     }
     const result: SocRunResult = session.run(MAX_STEPS, true);
     let header: string = '';
     if (result.hitBreakpoint) {
-      header = '断点命中 @ 0x' + this.pad8(result.breakpointAddress) +
-        '（步 ' + session.lastHitStep() + '）';
+      header = this.t('断点命中 @ 0x', 'Breakpoint hit @ 0x') + this.pad8(result.breakpointAddress) +
+        this.t('（步 ', ' (step ') + session.lastHitStep() + ')';
     } else if (result.halted) {
-      header = '运行结束（未命中后续断点）：执行 ' + result.executed + ' 条指令';
+      header = this.t('运行结束（未命中后续断点）：执行 ', 'Run finished (no later breakpoint hit): executed ') + result.executed + this.t(' 条指令', ' instructions');
     } else if (result.reachedStepLimit) {
-      header = '到达步数上限 ' + MAX_STEPS + '，执行 ' + result.executed + ' 条指令';
+      header = this.t('到达步数上限 ', 'Reached step limit ') + MAX_STEPS + this.t('，执行 ', ', executed ') + result.executed + this.t(' 条指令', ' instructions');
     } else {
-      header = '运行结束：执行 ' + result.executed + ' 条指令';
+      header = this.t('运行结束：执行 ', 'Run finished: executed ') + result.executed + this.t(' 条指令', ' instructions');
     }
     this.renderCpuState(session.cpuRef(), header);
   }
@@ -353,7 +365,7 @@ export struct SocWorkbenchPanel {
     const address: number | null = this.parseNumber(this.memAddrInput);
     const value: number | null = this.parseNumber(this.memValueInput);
     if (address === null || value === null) {
-      this.setStatus('请输入有效的地址和值（如 0x00001000 / 0x1234）', true);
+      this.setStatus(this.t('请输入有效的地址和值（如 0x00001000 / 0x1234）', 'Enter a valid address and value (e.g. 0x00001000 / 0x1234)'), true);
       return;
     }
     const session: SocDebugSession | null = this.ensureSession();
@@ -362,11 +374,11 @@ export struct SocWorkbenchPanel {
     }
     if (this.memByte) {
       session.injectByte(address, value);
-      this.setStatus('已注入字节 0x' + this.pad8(value & 0xFF) + ' -> 0x' +
+      this.setStatus(this.t('已注入字节 0x', 'Injected byte 0x') + this.pad8(value & 0xFF) + ' -> 0x' +
         this.pad8(address), false);
     } else {
       session.injectWord(address, value);
-      this.setStatus('已注入字 0x' + this.pad8(value) + ' -> 0x' + this.pad8(address), false);
+      this.setStatus(this.t('已注入字 0x', 'Injected word 0x') + this.pad8(value) + ' -> 0x' + this.pad8(address), false);
     }
     this.refreshTrace();
   }
@@ -386,14 +398,14 @@ export struct SocWorkbenchPanel {
     session.loadImage(origin, words);
     target.reset(origin);
     this.refreshTrace();
-    this.output = '已下载映像到参考 CPU 内存\n加载地址: 0x' + this.pad8(origin) + '\n' +
-      '指令数: ' + words.length + '\n字节数: ' + (words.length * 4) + '\n' +
-      '复位后 PC: 0x' + this.pad8(target.pc()) + '\n\n' +
-      '说明：仅加载到内置 RV32IM 参考模拟器内存（供运行/单步/断点调试使用），' +
-      '并非硬件烧录。当前未接入实体 SoC 硬件适配器，无法将映像写入真实硬件；' +
-      '可导出 HEX/BIN 供外部工具加载。\n';
-    this.setStatus('已下载 ' + words.length + ' 字到参考 CPU 内存 @ 0x' + this.pad8(origin) +
-      '（非硬件烧录）', false);
+    this.output = this.t('已下载映像到参考 CPU 内存', 'Image downloaded to reference CPU memory') + '\n' +
+      this.t('加载地址: 0x', 'Load address: 0x') + this.pad8(origin) + '\n' +
+      this.t('指令数: ', 'Instructions: ') + words.length + '\n' + this.t('字节数: ', 'Bytes: ') + (words.length * 4) + '\n' +
+      this.t('复位后 PC: 0x', 'PC after reset: 0x') + this.pad8(target.pc()) + '\n\n' +
+      this.t('说明：仅加载到内置 RV32IM 参考模拟器内存（供运行/单步/断点调试使用），并非硬件烧录。当前未接入实体 SoC 硬件适配器，无法将映像写入真实硬件；可导出 HEX/BIN 供外部工具加载。',
+        'Note: this only loads into the built-in RV32IM reference simulator memory (for run/step/breakpoint debugging), not hardware flashing. No physical SoC adapter is connected, so the image cannot be written to real hardware; export HEX/BIN for external tools.') + '\n';
+    this.setStatus(this.t('已下载 ', 'Loaded ') + words.length + this.t(' 字到参考 CPU 内存 @ 0x', ' words into reference CPU memory @ 0x') + this.pad8(origin) +
+      this.t('（非硬件烧录）', ' (not hardware flashing)'), false);
   }
 
   private clearTrace(): void {
@@ -401,7 +413,7 @@ export struct SocWorkbenchPanel {
       this.debugSession.clearTrace();
     }
     this.refreshTrace();
-    this.setStatus('已清空调试轨迹', false);
+    this.setStatus(this.t('已清空调试轨迹', 'Debug trace cleared'), false);
   }
 
   private runProgram(): void {
@@ -415,8 +427,8 @@ export struct SocWorkbenchPanel {
     }
     const result: SocRunResult = session.run(MAX_STEPS, false);
     const header: string = result.reachedStepLimit
-      ? '到达步数上限 ' + MAX_STEPS + '，执行 ' + result.executed + ' 条指令'
-      : '运行结束：执行 ' + result.executed + ' 条指令';
+      ? this.t('到达步数上限 ', 'Reached step limit ') + MAX_STEPS + this.t('，执行 ', ', executed ') + result.executed + this.t(' 条指令', ' instructions')
+      : this.t('运行结束：执行 ', 'Run finished: executed ') + result.executed + this.t(' 条指令', ' instructions');
     this.renderCpuState(target, header);
   }
 
@@ -426,7 +438,7 @@ export struct SocWorkbenchPanel {
       return;
     }
     if (target.halted()) {
-      this.renderCpuState(target, 'CPU 已停机，请先重置');
+      this.renderCpuState(target, this.t('CPU 已停机，请先重置', 'CPU is halted; reset first'));
       return;
     }
     const session: SocDebugSession | null = this.ensureSession();
@@ -434,10 +446,10 @@ export struct SocWorkbenchPanel {
       return;
     }
     const executed: boolean = session.stepTraced();
-    const header: string = !executed ? '单步执行失败'
+    const header: string = !executed ? this.t('单步执行失败', 'Single step failed')
       : (session.isBreakpointHit()
-        ? '单步命中断点 @ 0x' + this.pad8(session.hitAddressValue())
-        : '单步执行完成');
+        ? this.t('单步命中断点 @ 0x', 'Step hit breakpoint @ 0x') + this.pad8(session.hitAddressValue())
+        : this.t('单步执行完成', 'Single step completed'));
     this.renderCpuState(target, header);
   }
 
@@ -445,20 +457,20 @@ export struct SocWorkbenchPanel {
     this.cpu = null;
     this.debugSession = null;
     this.refreshTrace();
-    this.output = '已重置 CPU 状态。';
-    this.setStatus('已重置', false);
+    this.output = this.t('已重置 CPU 状态。', 'CPU state reset.');
+    this.setStatus(this.t('已重置', 'Reset'), false);
   }
 
   private renderCpuState(target: SocReferenceCpu, header: string): void {
     let text: string = header + '\n' +
       'PC: 0x' + this.pad8(target.pc()) + '\n' +
-      '步数: ' + target.stepCount() + '\n' +
-      '停机: ' + (target.halted() ? '是' : '否') + '\n';
+      this.t('步数: ', 'Steps: ') + target.stepCount() + '\n' +
+      this.t('停机: ', 'Halted: ') + (target.halted() ? this.t('是', 'yes') : this.t('否', 'no')) + '\n';
     const reason: string = target.exitReason();
-    text += '结束原因: ' + (reason.length === 0 ? '-' : reason) + '\n';
+    text += this.t('结束原因: ', 'Exit reason: ') + (reason.length === 0 ? '-' : reason) + '\n';
     const error: string = target.lastError();
     if (error.length > 0) {
-      text += '错误: ' + error + '\n';
+      text += this.t('错误: ', 'Error: ') + error + '\n';
     }
     text += '\n';
     const regs: number[] = target.registers();
@@ -494,24 +506,24 @@ export struct SocWorkbenchPanel {
       try {
         const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
         if (uris.length === 0) {
-          this.setStatus('已取消保存', false);
+          this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
           return;
         }
         uri = uris[0];
       } catch (err) {
         const error: BusinessError = err as BusinessError;
         if (error.code === PICKER_CANCELLED_CODE) {
-          this.setStatus('已取消保存', false);
+          this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
           return;
         }
         throw err as Error;
       }
       const store: CircFileStore = new CircFileStore(context);
       await store.writeText(uri, content);
-      this.setStatus('已导出 ' + fileName, false);
+      this.setStatus(this.t('已导出 ', 'Exported ') + fileName, false);
     } catch (err) {
       const error: BusinessError = err as BusinessError;
-      this.setStatus('导出失败：' + (error.message ? error.message : '未知错误'), true);
+      this.setStatus(this.t('导出失败：', 'Export failed: ') + (error.message ? error.message : this.t('未知错误', 'Unknown error')), true);
     } finally {
       this.busy = false;
     }
@@ -566,14 +578,14 @@ export struct SocWorkbenchPanel {
       try {
         const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
         if (uris.length === 0) {
-          this.setStatus('已取消保存', false);
+          this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
           return;
         }
         uri = uris[0];
       } catch (err) {
         const error: BusinessError = err as BusinessError;
         if (error.code === PICKER_CANCELLED_CODE) {
-          this.setStatus('已取消保存', false);
+          this.setStatus(this.t('已取消保存', 'Save cancelled'), false);
           return;
         }
         throw err as Error;
@@ -582,10 +594,10 @@ export struct SocWorkbenchPanel {
         fileIo.OpenMode.TRUNC;
       file = await fileIo.open(uri, mode);
       await fileIo.write(file.fd, buffer);
-      this.setStatus('已导出 ' + fileName, false);
+      this.setStatus(this.t('已导出 ', 'Exported ') + fileName, false);
     } catch (err) {
       const error: BusinessError = err as BusinessError;
-      this.setStatus('导出失败：' + (error.message ? error.message : '未知错误'), true);
+      this.setStatus(this.t('导出失败：', 'Export failed: ') + (error.message ? error.message : this.t('未知错误', 'Unknown error')), true);
     } finally {
       if (file !== null) {
         try {
@@ -686,18 +698,18 @@ export struct SocWorkbenchPanel {
 
       Scroll() {
         Row() {
-          this.actionButton('汇编', 0)
-          this.actionButton('反汇编', 1)
+          this.actionButton(this.t('汇编', 'Assemble'), 0)
+          this.actionButton(this.t('反汇编', 'Disassemble'), 1)
           this.actionButton('Listing', 2)
-          this.actionButton('运行', 3)
-          this.actionButton('单步', 4)
-          this.actionButton('重置', 5)
-          this.actionButton('导出 HEX', 6)
-          this.actionButton('导出 Listing', 7)
-          this.actionButton('运行到断点', 11)
-          this.actionButton('下载到内存', 13)
-          this.actionButton('导出 BIN', 15)
-          this.actionButton('清空轨迹', 14)
+          this.actionButton(this.t('运行', 'Run'), 3)
+          this.actionButton(this.t('单步', 'Step'), 4)
+          this.actionButton(this.t('重置', 'Reset'), 5)
+          this.actionButton(this.t('导出 HEX', 'Export HEX'), 6)
+          this.actionButton(this.t('导出 Listing', 'Export Listing'), 7)
+          this.actionButton(this.t('运行到断点', 'Run to breakpoint'), 11)
+          this.actionButton(this.t('下载到内存', 'Load to memory'), 13)
+          this.actionButton(this.t('导出 BIN', 'Export BIN'), 15)
+          this.actionButton(this.t('清空轨迹', 'Clear trace'), 14)
         }
         .padding({ left: 16, right: 8 })
       }
@@ -707,7 +719,7 @@ export struct SocWorkbenchPanel {
       .height(48)
 
       Row() {
-        TextInput({ text: this.bpInput, placeholder: '断点：行号 / 标签 / 0x地址' })
+        TextInput({ text: this.bpInput, placeholder: this.t('断点：行号 / 标签 / 0x地址', 'Breakpoint: line / label / 0x address') })
           .fontSize(11)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -719,15 +731,15 @@ export struct SocWorkbenchPanel {
           .onChange((value: string) => {
             this.bpInput = value;
           })
-        this.actionButton('设断点', 8)
-        this.actionButton('清断点', 9)
-        this.actionButton('PC断点', 10)
+        this.actionButton(this.t('设断点', 'Set breakpoint'), 8)
+        this.actionButton(this.t('清断点', 'Clear breakpoint'), 9)
+        this.actionButton(this.t('PC断点', 'PC breakpoint'), 10)
       }
       .width('100%')
       .padding({ left: 16, right: 10, bottom: 4 })
 
       Row() {
-        TextInput({ text: this.memAddrInput, placeholder: '地址 0x...' })
+        TextInput({ text: this.memAddrInput, placeholder: this.t('地址 0x...', 'Address 0x...') })
           .fontSize(11)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -739,7 +751,7 @@ export struct SocWorkbenchPanel {
           .onChange((value: string) => {
             this.memAddrInput = value;
           })
-        TextInput({ text: this.memValueInput, placeholder: '值 0x...' })
+        TextInput({ text: this.memValueInput, placeholder: this.t('值 0x...', 'Value 0x...') })
           .fontSize(11)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -760,7 +772,7 @@ export struct SocWorkbenchPanel {
         Text(this.t('按字节', 'Byte mode'))
           .fontSize(11)
           .fontColor(this.palette().muted)
-        this.actionButton('内存注入', 12)
+        this.actionButton(this.t('内存注入', 'Inject memory'), 12)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -773,7 +785,7 @@ export struct SocWorkbenchPanel {
         .padding({ left: 16, right: 16, top: 4, bottom: 4 })
 
       Column() {
-        TextArea({ text: this.source, placeholder: '在此输入 RV32IM 汇编代码' })
+        TextArea({ text: this.source, placeholder: this.t('在此输入 RV32IM 汇编代码', 'Enter RV32IM assembly here') })
           .fontSize(12)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)

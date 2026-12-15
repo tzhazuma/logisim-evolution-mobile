@@ -426,14 +426,14 @@ export struct TruthTablePanel {
     const project: CircProject | null = this.project;
     if (project === null || project === undefined) {
       this.currentCircuit = name;
-      this.status = '未提供电路项目';
-      this.notice = '未提供电路项目，无法生成真值表。';
+      this.status = this.t('未提供电路项目', 'No circuit project provided');
+      this.notice = this.t('未提供电路项目，无法生成真值表。', 'No circuit project provided; cannot generate truth table.');
       return;
     }
     if (project.circuits.length === 0) {
       this.currentCircuit = name;
-      this.status = '项目中没有电路';
-      this.notice = '项目中没有任何电路，无法生成真值表。';
+      this.status = this.t('项目中没有电路', 'No circuits in project');
+      this.notice = this.t('项目中没有任何电路，无法生成真值表。', 'The project has no circuits; cannot generate truth table.');
       return;
     }
 
@@ -443,8 +443,8 @@ export struct TruthTablePanel {
     }
     if (circuit === null) {
       this.currentCircuit = name;
-      this.status = '找不到电路';
-      this.notice = '找不到名为 "' + name + '" 的电路，也无法回退到主电路。';
+      this.status = this.t('找不到电路', 'Circuit not found');
+      this.notice = this.t('找不到名为 "', 'Cannot find circuit named "') + name + this.t('" 的电路，也无法回退到主电路。', '" and cannot fall back to main circuit.');
       return;
     }
     this.currentCircuit = circuit.name;
@@ -471,15 +471,15 @@ export struct TruthTablePanel {
       }
 
       if (inputPins.length === 0 || inputBits === 0) {
-        this.status = '没有输入引脚';
-        this.notice = '该电路没有输入引脚，无法枚举真值表组合。';
+        this.status = this.t('没有输入引脚', 'No input pins');
+        this.notice = this.t('该电路没有输入引脚，无法枚举真值表组合。', 'This circuit has no input pins; cannot enumerate truth table combinations.');
         return;
       }
       if (inputBits > MAX_TRUTH_TABLE_INPUTS) {
-        this.status = '输入位数过多';
-        this.notice = '输入位数过多：该电路共有 ' + inputBits + ' 位输入，超过真值表上限 ' +
-          MAX_TRUTH_TABLE_INPUTS + ' 位（最多 ' + (1 << MAX_TRUTH_TABLE_INPUTS) +
-          ' 行）。请减少输入引脚位数后再生成。';
+        this.status = this.t('输入位数过多', 'Too many input bits');
+        this.notice = this.t('输入位数过多：该电路共有 ', 'Too many input bits: this circuit has ') + inputBits + this.t(' 位输入，超过真值表上限 ', ' input bits, exceeding the truth table limit of ') +
+          MAX_TRUTH_TABLE_INPUTS + this.t(' 位（最多 ', ' bits (at most ') + (1 << MAX_TRUTH_TABLE_INPUTS) +
+          this.t(' 行）。请减少输入引脚位数后再生成。', ' rows). Reduce the number of input pin bits and try again.');
         return;
       }
 
@@ -527,8 +527,8 @@ export struct TruthTablePanel {
       }
 
       if (outputs.length === 0) {
-        this.status = '没有输出';
-        this.notice = '该电路没有输出引脚或探针，无法显示真值表输出。';
+        this.status = this.t('没有输出', 'No outputs');
+        this.notice = this.t('该电路没有输出引脚或探针，无法显示真值表输出。', 'This circuit has no output pins or probes; cannot display truth table outputs.');
         return;
       }
       for (let i: number = 0; i < outputs.length; i++) {
@@ -547,11 +547,11 @@ export struct TruthTablePanel {
       }
       this.setTableData(table, inputNames, outputNames, outputWidthsForDisplay,
         'circuit', '');
-      this.status = '已生成 ' + table.rows.length + ' 行 · ' + inputNames.length +
-        ' 位输入 · ' + outputs.length + ' 个输出';
+      this.status = this.t('已生成 ', 'Generated ') + table.rows.length + this.t(' 行 · ', ' rows · ') + inputNames.length +
+        this.t(' 位输入 · ', ' input bits · ') + outputs.length + this.t(' 个输出', ' outputs');
     } catch (err) {
-      this.status = '生成失败';
-      this.notice = '生成真值表失败：' + TruthTablePanel.describe(err);
+      this.status = this.t('生成失败', 'Generation failed');
+      this.notice = this.t('生成真值表失败：', 'Truth table generation failed: ') + TruthTablePanel.describe(err);
     }
   }
 
@@ -618,7 +618,7 @@ export struct TruthTablePanel {
 
   private beginBusy(): boolean {
     if (this.busy) {
-      this.status = '正在处理，请稍候';
+      this.status = this.t('正在处理，请稍候', 'Working, please wait');
       return false;
     }
     this.busy = true;
@@ -647,9 +647,9 @@ export struct TruthTablePanel {
     if (this.tableOrigin === 'imported') {
       const label: string = this.importedFileName.length > 0 ?
         this.importedFileName : '导入';
-      return '真值表 · ' + label;
+      return this.t('真值表 · ', 'Truth Table · ') + label;
     }
-    return this.currentCircuit.length > 0 ? '真值表 · ' + this.currentCircuit : '真值表';
+    return this.currentCircuit.length > 0 ? this.t('真值表 · ', 'Truth Table · ') + this.currentCircuit : this.t('真值表', 'Truth Table');
   }
 
   /** Picks and parses a CSV/TXT truth table into the panel. */
@@ -664,7 +664,7 @@ export struct TruthTablePanel {
         return;
       }
       if (picked === null) {
-        this.status = '已取消导入';
+        this.status = this.t('已取消导入', 'Import cancelled');
         return;
       }
       const format: AnalysisTableFormat = analysisFormatFromFileName(picked.name);
@@ -677,19 +677,19 @@ export struct TruthTablePanel {
       this.circuitNames = this.project !== null ? this.project.circuitNames() : [];
       this.setTableData(table, analysis.inputNames, analysis.outputNames, widths,
         'imported', picked.name);
-      this.status = '已导入 ' + analysis.rows.length + ' 行 · ' +
-        analysis.inputNames.length + ' 位输入 · ' +
-        analysis.outputNames.length + ' 个输出';
+      this.status = this.t('已导入 ', 'Imported ') + analysis.rows.length + this.t(' 行 · ', ' rows · ') +
+        analysis.inputNames.length + this.t(' 位输入 · ', ' input bits · ') +
+        analysis.outputNames.length + this.t(' 个输出', ' outputs');
     } catch (err) {
       if (this.disposed) {
         return;
       }
       if (err instanceof AnalysisTableError) {
         this.importError = TruthTablePanel.describe(err);
-        this.status = '导入失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导入失败：', 'Import failed: ') + TruthTablePanel.describe(err);
       } else {
-        this.importError = '导入失败：' + TruthTablePanel.describe(err);
-        this.status = '导入失败';
+        this.importError = this.t('导入失败：', 'Import failed: ') + TruthTablePanel.describe(err);
+        this.status = this.t('导入失败', 'Import failed');
       }
     } finally {
       this.endBusy();
@@ -703,7 +703,7 @@ export struct TruthTablePanel {
     if (this.disposed) {
       return;
     }
-    this.status = saved ? '已导出 ' + kindLabel + '：' + suggestedName : '已取消导出';
+    this.status = saved ? this.t('已导出 ', 'Exported ') + kindLabel + this.t('：', ': ') + suggestedName : this.t('已取消导出', 'Export cancelled');
   }
 
   /** Exports the current table (circuit or imported) as CSV. */
@@ -714,21 +714,21 @@ export struct TruthTablePanel {
     try {
       const table: TruthTable | null = this.currentTable;
       if (table === null) {
-        this.status = '没有可导出的真值表';
+        this.status = this.t('没有可导出的真值表', 'No truth table to export');
         return;
       }
       let content: string = '';
       try {
         content = AnalysisTable.fromTruthTable(table).toCsv();
       } catch (err) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
         return;
       }
       await this.saveExportText(this.defaultBaseName() + '.csv',
         ['CSV 文本 (.csv)|.csv'], content, 'CSV');
     } catch (err) {
       if (!this.disposed) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
       }
     } finally {
       this.endBusy();
@@ -743,21 +743,21 @@ export struct TruthTablePanel {
     try {
       const table: TruthTable | null = this.currentTable;
       if (table === null) {
-        this.status = '没有可导出的真值表';
+        this.status = this.t('没有可导出的真值表', 'No truth table to export');
         return;
       }
       let content: string = '';
       try {
         content = AnalysisTable.fromTruthTable(table).toTxt();
       } catch (err) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
         return;
       }
       await this.saveExportText(this.defaultBaseName() + '.txt',
         ['文本真值表 (.txt)|.txt'], content, 'TXT');
     } catch (err) {
       if (!this.disposed) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
       }
     } finally {
       this.endBusy();
@@ -772,21 +772,21 @@ export struct TruthTablePanel {
     try {
       const table: TruthTable | null = this.currentTable;
       if (table === null) {
-        this.status = '没有可导出的真值表';
+        this.status = this.t('没有可导出的真值表', 'No truth table to export');
         return;
       }
       let content: string = '';
       try {
         content = AnalysisTable.fromTruthTable(table).toLatex();
       } catch (err) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
         return;
       }
       await this.saveExportText(this.defaultBaseName() + '.tex',
         ['LaTeX 文档 (.tex)|.tex'], content, 'LaTeX');
     } catch (err) {
       if (!this.disposed) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
       }
     } finally {
       this.endBusy();
@@ -796,12 +796,12 @@ export struct TruthTablePanel {
   /** Synthesizes a circuit from the current table's derived expressions. */
   generateCircuit(): void {
     if (this.busy) {
-      this.status = '正在处理，请稍候';
+      this.status = this.t('正在处理，请稍候', 'Working, please wait');
       return;
     }
     const table: TruthTable | null = this.currentTable;
     if (table === null) {
-      this.status = '没有可生成电路的真值表';
+      this.status = this.t('没有可生成电路的真值表', 'No truth table available to generate a circuit');
       return;
     }
     const circuitName: string = safeBaseName(this.defaultBaseName() + '_generated');
@@ -815,7 +815,7 @@ export struct TruthTablePanel {
       this.showGenerated = true;
       this.showKarnaugh = false;
       this.showChooser = false;
-      this.generatedTitle = '已生成电路 · ' + result.circuitName;
+      this.generatedTitle = this.t('已生成电路 · ', 'Generated circuit · ') + result.circuitName;
       this.generatedSummary = result.gateCount + ' 个门 · ' +
         result.componentCount + ' 个元件（含引脚与隧道）';
       const outputLines: string[] = new Array<string>(result.expressions.length);
@@ -843,16 +843,16 @@ export struct TruthTablePanel {
         }
       }
       this.generatedComponentLines = componentLines;
-      this.status = '已生成等价电路：' + result.circuitName;
+      this.status = this.t('已生成等价电路：', 'Equivalent circuit generated: ') + result.circuitName;
       try {
         this.onProjectGenerated(result.project, result.circuitName);
       } catch (cbErr) {
-        this.status = '已生成电路，回调失败：' + TruthTablePanel.describe(cbErr);
+        this.status = this.t('已生成电路，回调失败：', 'Circuit generated but callback failed: ') + TruthTablePanel.describe(cbErr);
       }
     } catch (err) {
       this.showGenerated = false;
-      this.importError = '生成电路失败：' + TruthTablePanel.describe(err);
-      this.status = '生成电路失败';
+      this.importError = this.t('生成电路失败：', 'Circuit generation failed: ') + TruthTablePanel.describe(err);
+      this.status = this.t('生成电路失败', 'Circuit generation failed');
     }
   }
 
@@ -864,7 +864,7 @@ export struct TruthTablePanel {
     try {
       const project: CircProject | null = this.generatedProject;
       if (project === null) {
-        this.status = '尚未生成电路';
+        this.status = this.t('尚未生成电路', 'No circuit generated yet');
         return;
       }
       const content: string = writeCircProject(project);
@@ -874,7 +874,7 @@ export struct TruthTablePanel {
         ['Logisim 电路 (.circ)|.circ'], content, '生成电路');
     } catch (err) {
       if (!this.disposed) {
-        this.status = '导出失败：' + TruthTablePanel.describe(err);
+        this.status = this.t('导出失败：', 'Export failed: ') + TruthTablePanel.describe(err);
       }
     } finally {
       this.endBusy();
@@ -894,7 +894,7 @@ export struct TruthTablePanel {
   /** Toggles the built-in generated circuit preview. */
   toggleGeneratedPreview(): void {
     if (this.generatedProject === null) {
-      this.status = '尚未生成电路';
+      this.status = this.t('尚未生成电路', 'No circuit generated yet');
       return;
     }
     this.showGenerated = !this.showGenerated;
@@ -920,17 +920,17 @@ export struct TruthTablePanel {
     return describeErrorValue(err);
   }
 
-  private static valueColor(text: string): string {
+  private valueColor(text: string): string {
     if (text.indexOf('E') >= 0) {
-      return '#f87171';
+      return this.palette().light ? '#b91c1c' : '#f87171';
     }
     if (text.indexOf('X') >= 0) {
-      return '#60a5fa';
+      return this.palette().light ? '#1d4ed8' : '#60a5fa';
     }
     if (text.indexOf('1') >= 0) {
-      return '#4ade80';
+      return this.palette().light ? '#15803d' : '#4ade80';
     }
-    return '#94a3b8';
+    return this.palette().muted;
   }
 
   @Builder
@@ -940,7 +940,7 @@ export struct TruthTablePanel {
       .height(34)
       .fontSize(12)
       .fontWeight(header ? 600 : 400)
-      .fontColor(header ? this.palette().label : TruthTablePanel.valueColor(text))
+      .fontColor(header ? this.palette().label : this.valueColor(text))
       .textAlign(TextAlign.Center)
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Clip })
@@ -997,7 +997,7 @@ export struct TruthTablePanel {
         Scroll() {
           Column() {
             ForEach(this.circuitNames, (name: string) => {
-              Text(name === this.currentCircuit ? name + '  (当前)' : name)
+              Text(name === this.currentCircuit ? name + this.t('  (当前)', '  (current)') : name)
                 .fontSize(15)
                 .fontColor(name === this.currentCircuit ? this.palette().accent : this.palette().text)
                 .width('100%')
@@ -1014,7 +1014,7 @@ export struct TruthTablePanel {
         .width('100%')
       } else if (this.notice.length > 0) {
         Column() {
-          Text('无法生成真值表')
+          Text(this.t('无法生成真值表', 'Cannot generate truth table'))
             .fontSize(16)
             .fontWeight(600)
             .fontColor('#fbbf24')
@@ -1063,7 +1063,7 @@ export struct TruthTablePanel {
                   .margin({ bottom: 4 })
               }, (line: string, index: number) => index + ':' + line)
 
-              Text('生成元件预览（共 ' + this.generatedComponentLines.length + ' 行）')
+              Text(this.t('生成元件预览（共 ', 'Generated component preview (') + this.generatedComponentLines.length + this.t(' 行）', ' lines)'))
                 .fontSize(12)
                 .fontWeight(600)
                 .fontColor('#94a3b8')
@@ -1123,7 +1123,7 @@ export struct TruthTablePanel {
         })
       } else {
         Column() {
-          Text('输出逐位显示 0 / 1 / X / E；下方按输出列给出布尔表达式（SOP）')
+          Text(this.t('输出逐位显示 0 / 1 / X / E；下方按输出列给出布尔表达式（SOP）', 'Outputs show 0 / 1 / X / E per bit; Boolean expressions (SOP) appear below per output column'))
             .fontSize(11)
             .fontColor('#7c8ba1')
             .width('100%')
@@ -1174,7 +1174,7 @@ export struct TruthTablePanel {
                           .margin({ top: 2 })
                       }
                     } else {
-                      Text('无法生成：' + item.message)
+                      Text(this.t('无法生成：', 'Cannot generate: ') + item.message)
                         .fontSize(12)
                         .fontColor('#fbbf24')
                         .lineHeight(18)
@@ -1248,7 +1248,7 @@ export struct TruthTablePanel {
       Column({ space: 6 }) {
         Row({ space: 8 }) {
           if (this.hasTable) {
-            Text(this.showKarnaugh || this.showGenerated ? '返回表格' : 'K 图')
+            Text(this.showKarnaugh || this.showGenerated ? this.t('返回表格', 'Back to table') : this.t('K 图', 'K-map'))
               .fontSize(13)
               .fontColor(this.showKarnaugh || this.showGenerated ? this.palette().onAccent : this.palette().label)
               .textAlign(TextAlign.Center)
@@ -1292,7 +1292,7 @@ export struct TruthTablePanel {
               this.regenerate();
             })
           if (this.hasTable) {
-            Text(this.hasGenerated ? '预览电路' : '生成电路')
+            Text(this.hasGenerated ? this.t('预览电路', 'Preview circuit') : this.t('生成电路', 'Generate circuit'))
               .fontSize(13)
               .fontColor(this.palette().label)
               .textAlign(TextAlign.Center)

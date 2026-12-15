@@ -43,6 +43,10 @@ public final class PlaEditorActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -291,7 +295,7 @@ public final class PlaEditorActivity extends Activity {
         final Definition request = pending;
         pending = null;
         if (request == null) {
-            statusView.setText("没有可用的 PLA 状态");
+            statusView.setText(tr("没有可用的 PLA 状态", "No PLA state available"));
             return;
         }
         definition = request;
@@ -303,7 +307,7 @@ public final class PlaEditorActivity extends Activity {
             table.validate();
         } catch (RuntimeException error) {
             table = null;
-            statusView.setText("无法打开 PLA 编辑器: " + errorMessage(error));
+            statusView.setText(tr("无法打开 PLA 编辑器: ", "Unable to open PLA editor: ") + errorMessage(error));
             return;
         }
         renderAll();
@@ -358,7 +362,7 @@ public final class PlaEditorActivity extends Activity {
     private void renderNegations() {
         inputNegationsView.removeAllViews();
         outputNegationsView.removeAllViews();
-        final TextView inTitle = smallLabel("输入取反:");
+        final TextView inTitle = smallLabel(tr("输入取反:", "Input negations:"));
         inputNegationsView.addView(inTitle);
         for (var col = 0; col < table.inSize(); col++) {
             final int bit = table.inSize() - 1 - col;
@@ -373,7 +377,7 @@ public final class PlaEditorActivity extends Activity {
             });
             inputNegationsView.addView(box);
         }
-        final TextView outTitle = smallLabel("输出取反:");
+        final TextView outTitle = smallLabel(tr("输出取反:", "Output negations:"));
         outputNegationsView.addView(outTitle);
         for (var col = 0; col < table.outSize(); col++) {
             final int bit = table.outSize() - 1 - col;
@@ -393,7 +397,7 @@ public final class PlaEditorActivity extends Activity {
     private TextView smallLabel(String text) {
         final TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(getColor(R.color.text_secondary));
+        view.setTextColor(palette != null ? palette.textSecondary : getColor(R.color.text_secondary));
         view.setTextSize(12);
         view.setPadding(dp(4), 0, dp(6), 0);
         return view;
@@ -413,8 +417,8 @@ public final class PlaEditorActivity extends Activity {
         for (var col = 0; col < table.outSize(); col++) {
             header.addView(headerCell("O" + (table.outSize() - 1 - col)));
         }
-        header.addView(headerCell("注释"));
-        header.addView(headerCell("操作"));
+        header.addView(headerCell(tr("注释", "Comment")));
+        header.addView(headerCell(tr("操作", "Actions")));
         tableView.addView(header);
 
         for (var rowIndex = 0; rowIndex < table.rowCount(); rowIndex++) {
@@ -483,7 +487,7 @@ public final class PlaEditorActivity extends Activity {
             tr.addView(comment);
 
             final Button delete = cellButton();
-            delete.setText("删");
+            delete.setText(tr("删", "Del"));
             delete.setOnClickListener(v -> {
                 table.deleteTableRow(index);
                 commit();
@@ -528,7 +532,7 @@ public final class PlaEditorActivity extends Activity {
             commit();
             renderAll();
         } catch (RuntimeException error) {
-            showError("输入/输出数量无效: " + errorMessage(error));
+            showError(tr("输入/输出数量无效: ", "Invalid input/output count: ") + errorMessage(error));
             inputsInput.setText(String.valueOf(table.inSize()));
             outputsInput.setText(String.valueOf(table.outSize()));
         }
@@ -554,7 +558,7 @@ public final class PlaEditorActivity extends Activity {
         }
         final String text = textInput.getText().toString();
         if (text.trim().isEmpty()) {
-            showError("PLA 表格为空");
+            showError(tr("PLA 表格为空", "PLA table is empty"));
             return;
         }
         try {
@@ -564,7 +568,7 @@ public final class PlaEditorActivity extends Activity {
             commit();
             renderAll();
         } catch (RuntimeException error) {
-            showError("PLA 表格格式错误: " + errorMessage(error));
+            showError(tr("PLA 表格格式错误: ", "Invalid PLA table format: ") + errorMessage(error));
         }
     }
 

@@ -272,6 +272,10 @@ public final class PreferencesActivity extends Activity {
         Toast.makeText(this, R.string.pref_saved, Toast.LENGTH_SHORT).show();
     }
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(store, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -349,13 +353,13 @@ public final class PreferencesActivity extends Activity {
             setBilingual(R.id.pref_title, R.string.pref_title, null);
             languageLabel.setText(R.string.pref_language_label);
             languageHint.setText(R.string.pref_language_hint);
-            languageHint.setText("作用于支持运行时切换的主要界面与次级工作台界面");
+            languageHint.setText(tr("作用于支持运行时切换的主要界面与次级工作台界面", "Applies to primary screens and secondary workbench screens that support runtime switching"));
             languageSystem.setText(R.string.pref_language_system);
             languageZh.setText(R.string.pref_language_zh);
             languageEn.setText(R.string.pref_language_en);
             themeLabel.setText(R.string.pref_theme_label);
             themeHint.setText(R.string.pref_theme_hint);
-            themeHint.setText("主要界面与次级工作台界面均会应用此配色");
+            themeHint.setText(tr("主要界面与次级工作台界面均会应用此配色", "This color scheme applies to both primary and secondary workbench screens"));
             themeDark.setText(R.string.pref_theme_dark);
             themeLight.setText(R.string.pref_theme_light);
             themeSystem.setText(R.string.pref_theme_system);

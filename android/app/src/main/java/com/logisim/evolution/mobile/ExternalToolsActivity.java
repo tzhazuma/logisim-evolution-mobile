@@ -33,6 +33,10 @@ public final class ExternalToolsActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -205,7 +209,7 @@ public final class ExternalToolsActivity extends Activity {
     private void showDescriptor(ExternalToolService.ScriptDescriptor descriptor) {
         final StringBuilder builder = new StringBuilder();
         builder.append(descriptor.title).append(" (").append(descriptor.fileName).append(")\n");
-        builder.append("命令预览: ").append(descriptor.commandPreview).append("\n");
+        builder.append(tr("命令预览: ", "Command preview: ")).append(descriptor.commandPreview).append("\n");
         builder.append("----------------------------------------\n");
         builder.append(descriptor.content);
         for (ExternalToolService.GeneratedFile companion : descriptor.companionFiles) {
@@ -306,7 +310,7 @@ public final class ExternalToolsActivity extends Activity {
         io.submit(() -> {
             try (OutputStream stream = getContentResolver().openOutputStream(uri, "w")) {
                 if (stream == null) {
-                    throw new IOException("无法打开输出流");
+                    throw new IOException(tr("无法打开输出流", "Unable to open output stream"));
                 }
                 stream.write(bytes);
                 stream.flush();

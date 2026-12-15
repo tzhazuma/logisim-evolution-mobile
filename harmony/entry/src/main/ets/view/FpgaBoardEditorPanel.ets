@@ -67,18 +67,30 @@ struct EditorChip {
   selected: boolean = false;
   danger: boolean = false;
   disabled: boolean = false;
+  @State lightMode: boolean = false;
   onTap: () => void = () => {};
+
+  aboutToAppear(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    const store: PreferencesStore = new PreferencesStore();
+    store.open(context);
+    this.lightMode = resolveLightMode(store, context);
+  }
+
+  private palette(): PreferencePalette {
+    return paletteFor(this.lightMode);
+  }
 
   build() {
     Text(this.label)
       .fontSize(12)
       .fontWeight(this.selected ? 700 : 400)
-      .fontColor(this.disabled ? '#4b5b73' : (this.danger ? '#fca5a5' :
-        (this.selected ? '#0b1220' : '#cbd5e1')))
-      .backgroundColor(this.selected ? '#7dd3fc' :
-        (this.danger ? '#2a1518' : CARD_BG))
+      .fontColor(this.disabled ? this.palette().placeholder : (this.danger ? (this.palette().light ? '#b91c1c' : '#fca5a5') :
+        (this.selected ? this.palette().onAccent : this.palette().label)))
+      .backgroundColor(this.selected ? this.palette().accent :
+        (this.danger ? (this.palette().light ? '#fee2e2' : '#2a1518') : this.palette().card))
       .borderRadius(9)
-      .border({ width: 1, color: BORDER })
+      .border({ width: 1, color: this.palette().border })
       .padding({ left: 10, right: 10, top: 7, bottom: 7 })
       .margin({ right: 6, bottom: 6 })
       .onClick(() => {

@@ -29,6 +29,10 @@ public final class TclConsoleActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -215,7 +219,7 @@ public final class TclConsoleActivity extends Activity {
         io.submit(() -> {
             try (OutputStream stream = getContentResolver().openOutputStream(uri, "w")) {
                 if (stream == null) {
-                    throw new IOException("无法打开输出流");
+                    throw new IOException(tr("无法打开输出流", "Unable to open output stream"));
                 }
                 stream.write(bytes);
                 stream.flush();

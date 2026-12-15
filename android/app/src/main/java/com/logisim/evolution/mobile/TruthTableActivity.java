@@ -52,6 +52,10 @@ public final class TruthTableActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -239,7 +243,7 @@ public final class TruthTableActivity extends Activity {
 
     private void chooseCircuit() {
         if (project == null || project.circuits().isEmpty()) {
-            Toast.makeText(this, "项目中没有电路", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("项目中没有电路", "No circuits in project"), Toast.LENGTH_SHORT).show();
             return;
         }
         String[] names = new String[project.circuits().size()];
@@ -247,7 +251,7 @@ public final class TruthTableActivity extends Activity {
             names[i] = project.circuits().get(i).name();
         }
         PreferenceApplier.dialogBuilder(this, preferences)
-                .setTitle("选择电路")
+                .setTitle(tr("选择电路", "Choose circuit"))
                 .setItems(names, (dialog, which) -> startCircuit(names[which]))
                 .show();
     }
@@ -258,7 +262,7 @@ public final class TruthTableActivity extends Activity {
         }
         final CircProject loaded = project;
         final int id = ++requestId;
-        statusView.setText("正在生成真值表…");
+        statusView.setText(tr("正在生成真值表…", "Generating truth table…"));
         expressionView.setText("");
         tableLayout.removeAllViews();
         hasTable = false;
@@ -351,7 +355,7 @@ public final class TruthTableActivity extends Activity {
         final var evaluator = (com.logisim.evolution.mobile.core.ComponentNode.Evaluator)
                 inputs -> {
                     if (Thread.currentThread().isInterrupted()) {
-                        throw new IllegalStateException("已取消");
+                        throw new IllegalStateException(tr("已取消", "Cancelled"));
                     }
                     final CircSimulationMapper.MappingResult mapped =
                             SubcircuitExpander.expand(loaded, circuit.name());
@@ -386,24 +390,24 @@ public final class TruthTableActivity extends Activity {
         final String circuitLabel = circuit.name();
         final String inputDesc = String.join(", ", inputPinDescriptions);
         final String outputDesc = outputPinDescriptions.isEmpty()
-                ? "（无）" : String.join(", ", outputPinDescriptions);
+                ? tr("（无）", "(none)") : String.join(", ", outputPinDescriptions);
         if (Thread.currentThread().isInterrupted()) {
-            throw new IllegalStateException("已取消");
+            throw new IllegalStateException(tr("已取消", "Cancelled"));
         }
         final List<BooleanExpression.Result> expressions =
                 BooleanExpression.generateAll(table);
         final AnalysisTableIO.Table analysisTable = AnalysisTableIO.fromTruthTable(table);
         final StringBuilder expressionText = new StringBuilder();
-        expressionText.append("电路: ").append(circuitLabel)
-                .append(" | 输入 Pin: ").append(inputDesc)
-                .append(" | 输出 Pin: ").append(outputDesc)
-                .append("\n输入位: ").append(inputBitNames.size())
-                .append(" | 输出位: ").append(table.outputNames().size())
-                .append(" | 组合数: ").append(table.size())
-                .append("\n输入顺序: ").append(String.join(", ", table.inputNames()))
-                .append(" | 优先级: ¬ > · > +");
+        expressionText.append(tr("电路: ", "Circuit: ")).append(circuitLabel)
+                .append(tr(" | 输入 Pin: ", " | Input pins: ")).append(inputDesc)
+                .append(tr(" | 输出 Pin: ", " | Output pins: ")).append(outputDesc)
+                .append(tr("\n输入位: ", "\nInput bits: ")).append(inputBitNames.size())
+                .append(tr(" | 输出位: ", " | Output bits: ")).append(table.outputNames().size())
+                .append(tr(" | 组合数: ", " | Combinations: ")).append(table.size())
+                .append(tr("\n输入顺序: ", "\nInput order: ")).append(String.join(", ", table.inputNames()))
+                .append(tr(" | 优先级: ¬ > · > +", " | Precedence: ¬ > · > +"));
         if (expressions.isEmpty()) {
-            expressionText.append("\n（无输出列）");
+            expressionText.append(tr("\n（无输出列）", "\n(no output columns)"));
         } else {
             for (final BooleanExpression.Result result : expressions) {
                 expressionText.append('\n').append(result.displayText());
@@ -428,7 +432,7 @@ public final class TruthTableActivity extends Activity {
                 return;
             }
             circuitName = circuitLabel;
-            statusView.setText("真值表已生成（共 " + table.size() + " 行）");
+            statusView.setText(tr("真值表已生成（共 ", "Truth table generated (") + table.size() + tr(" 行）", " rows)"));
             expressionView.setText(summary);
             tableInputs = List.copyOf(table.inputNames());
             tableOutputs = List.copyOf(table.outputNames());
@@ -496,7 +500,7 @@ public final class TruthTableActivity extends Activity {
 
     private void toggleKmapMode() {
         if (!hasTable) {
-            Toast.makeText(this, "真值表尚未生成", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("真值表尚未生成", "Truth table not generated yet"), Toast.LENGTH_SHORT).show();
             return;
         }
         kmapMode = !kmapMode;
@@ -511,7 +515,7 @@ public final class TruthTableActivity extends Activity {
             return;
         }
         if (!hasTable) {
-            showKmapMessage("尚无真值表数据");
+            showKmapMessage(tr("尚无真值表数据", "No truth table data yet"));
             return;
         }
         final int inputCount = tableInputs.size();
@@ -521,7 +525,7 @@ public final class TruthTableActivity extends Activity {
             return;
         }
         if (tableOutputs.isEmpty()) {
-            showKmapMessage("（无输出列）");
+            showKmapMessage(tr("（无输出列）", "(no output columns)"));
             return;
         }
         kmapNote.setVisibility(View.GONE);
@@ -560,7 +564,7 @@ public final class TruthTableActivity extends Activity {
         try {
             map = new KarnaughMap(tableInputs, values);
         } catch (IllegalArgumentException error) {
-            showKmapMessage(error.getMessage() == null ? "无法生成 K 图" : error.getMessage());
+            showKmapMessage(error.getMessage() == null ? tr("无法生成 K 图", "Unable to generate K-map") : error.getMessage());
             return;
         }
         kmapView.setMap(map, tableOutputs.get(outputIndex));
@@ -603,13 +607,13 @@ public final class TruthTableActivity extends Activity {
                 }
                 final AnalysisTableIO.Table parsed = AnalysisTableIO.read(input, name);
                 if (Thread.currentThread().isInterrupted()) {
-                    throw new IllegalStateException("已取消");
+                    throw new IllegalStateException(tr("已取消", "Cancelled"));
                 }
                 final TruthTable truthTable = parsed.toTruthTable();
                 final List<BooleanExpression.Result> results =
                         BooleanExpression.generateAll(truthTable);
                 if (Thread.currentThread().isInterrupted()) {
-                    throw new IllegalStateException("已取消");
+                    throw new IllegalStateException(tr("已取消", "Cancelled"));
                 }
                 final String summary = buildImportedSummary(name, parsed, results);
                 final String[] headers = parsed.header().toArray(new String[0]);
@@ -634,17 +638,17 @@ public final class TruthTableActivity extends Activity {
         });
     }
 
-    private static String buildImportedSummary(String name, AnalysisTableIO.Table table,
+    private String buildImportedSummary(String name, AnalysisTableIO.Table table,
             List<BooleanExpression.Result> results) {
         final var builder = new StringBuilder();
-        builder.append("来源: 导入 ").append(name)
-                .append(" | 输入位: ").append(table.inputCount())
-                .append(" | 输出位: ").append(table.outputCount())
-                .append(" | 组合数: ").append(table.rowCount())
-                .append("\n输入顺序: ").append(String.join(", ", table.inputNames()))
-                .append(" | 优先级: ¬ > · > +");
+        builder.append(tr("来源: 导入 ", "Source: imported ")).append(name)
+                .append(tr(" | 输入位: ", " | Input bits: ")).append(table.inputCount())
+                .append(tr(" | 输出位: ", " | Output bits: ")).append(table.outputCount())
+                .append(tr(" | 组合数: ", " | Combinations: ")).append(table.rowCount())
+                .append(tr("\n输入顺序: ", "\nInput order: ")).append(String.join(", ", table.inputNames()))
+                .append(tr(" | 优先级: ¬ > · > +", " | Precedence: ¬ > · > +"));
         if (results.isEmpty()) {
-            builder.append("\n（无输出列）");
+            builder.append(tr("\n（无输出列）", "\n(no output columns)"));
         } else {
             for (final BooleanExpression.Result result : results) {
                 builder.append('\n').append(result.displayText());
@@ -686,7 +690,7 @@ public final class TruthTableActivity extends Activity {
             if (hasTable) {
                 statusView.setText(previousStatus);
             } else {
-                statusView.setText("错误: " + detail);
+                statusView.setText(tr("错误: ", "Error: ") + detail);
             }
             final String message = getString(R.string.truth_import_failed) + "（" + name
                     + "）：" + detail;
@@ -882,7 +886,7 @@ public final class TruthTableActivity extends Activity {
                 final CircProject generated = ExpressionCircuitBuilder.buildFromExpressions(
                         inputs, outputs, expressions);
                 if (Thread.currentThread().isInterrupted()) {
-                    throw new IllegalStateException("已取消");
+                    throw new IllegalStateException(tr("已取消", "Cancelled"));
                 }
                 runOnUiThread(() -> {
                     if (id != requestId || isFinishing() || isDestroyed()) {
@@ -949,7 +953,7 @@ public final class TruthTableActivity extends Activity {
     }
 
     private void showError(String message) {
-        statusView.setText("错误: " + message);
+        statusView.setText(tr("错误: ", "Error: ") + message);
         expressionView.setText("");
         tableLayout.removeAllViews();
         hasTable = false;

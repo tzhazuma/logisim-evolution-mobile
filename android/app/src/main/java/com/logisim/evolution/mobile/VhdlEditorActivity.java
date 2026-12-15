@@ -42,6 +42,10 @@ public final class VhdlEditorActivity extends Activity {
     private PreferencesStore preferences;
     private PreferenceApplier.Palette palette;
 
+    private String tr(String zh, String en) {
+        return PreferenceApplier.pick(preferences, zh, en);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -437,7 +441,7 @@ public final class VhdlEditorActivity extends Activity {
                 head.append(" · ").append(lastError);
             }
             final String out = getString(R.string.vhdl_sim_result, head.toString(),
-                    simulator.isSequential() ? " · 时序" : " · 组合", sb.toString());
+                    simulator.isSequential() ? tr(" · 时序", " · sequential") : tr(" · 组合", " · combinational"), sb.toString());
             setStatus(getString(R.string.vhdl_sim), false);
             showResult(out, false);
         } catch (RuntimeException error) {
@@ -902,7 +906,7 @@ public final class VhdlEditorActivity extends Activity {
         io.submit(() -> {
             try (OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
                 if (output == null) {
-                    throw new IOException("无法打开输出流");
+                    throw new IOException(tr("无法打开输出流", "Unable to open output stream"));
                 }
                 output.write(bytes);
                 output.flush();

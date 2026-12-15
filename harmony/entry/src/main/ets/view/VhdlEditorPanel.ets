@@ -125,7 +125,7 @@ export struct VhdlEditorPanel {
     const name: string = this.circuitName.trim();
     if (name.length > 0) {
       this.entityText = VhdlEditorPanel.sanitizeEntity(name);
-      this.statusText = 'VHDL 编辑器 · ' + name;
+      this.statusText = this.t('VHDL 编辑器 · ', 'VHDL Editor · ') + name;
     }
     this.loadStructuredFromSource(false);
   }
@@ -140,10 +140,10 @@ export struct VhdlEditorPanel {
     this.resultError = error;
   }
 
-  private static describe(err: Object): string {
+  private describe(err: Object): string {
     if (err instanceof Error) {
       const message: string = (err as Error).message;
-      return message !== undefined && message.length > 0 ? message : '未知错误';
+      return message !== undefined && message.length > 0 ? message : this.t('未知错误', 'Unknown error');
     }
     return String(err);
   }
@@ -208,8 +208,8 @@ export struct VhdlEditorPanel {
     const lines: string[] = [];
     for (let i: number = 0; i < diagnostics.length; i++) {
       const d: Diagnostic = diagnostics[i];
-      const kind: string = d.error ? '错误' : '警告';
-      lines.push(kind + ' 第 ' + d.line + ' 行 第 ' + d.column + ' 列：' + d.message);
+      const kind: string = d.error ? this.t('错误', 'Error') : this.t('警告', 'Warning');
+      lines.push(kind + this.t(' 第 ', ' at line ') + d.line + this.t(' 行 第 ', ', column ') + d.column + this.t(' 列：', ': ') + d.message);
     }
     return lines.join('\n');
   }
@@ -225,21 +225,22 @@ export struct VhdlEditorPanel {
           0 : parsed.model.entities.length;
         const arches: number = parsed.model === null || parsed.model === undefined ?
           0 : parsed.model.architectures.length;
-        const summary: string = '校验通过：' + entities + ' 个实体，' + arches +
-          ' 个结构体，' + warnings + ' 个警告';
+        const summary: string = this.t('校验通过：', 'Validation passed: ') + entities + this.t(' 个实体，', ' entities, ') + arches +
+          this.t(' 个结构体，', ' architectures, ') + warnings + this.t(' 个警告', ' warnings');
         const text: string = warnings > 0 ? summary + '\n' + this.formatDiagnostics(diagnostics) :
           summary;
         this.setStatus(summary, false);
         this.showResult(text, false);
         this.loadStructuredFromSource(false);
       } else {
-        const summary: string = '校验失败：' + errors + ' 个错误，' + warnings + ' 个警告';
+        const summary: string = this.t('校验失败：', 'Validation failed: ') + errors + this.t(' 个错误，', ' errors, ') + warnings + this.t(' 个警告', ' warnings');
         this.setStatus(summary, true);
         this.showResult(summary + '\n' + this.formatDiagnostics(diagnostics), true);
       }
     } catch (err) {
-      this.setStatus('校验失败：' + VhdlEditorPanel.describe(err), true);
-      this.showResult('校验失败：' + VhdlEditorPanel.describe(err), true);
+      const failMsg: string = this.t('校验失败：', 'Validation failed: ') + this.describe(err);
+      this.setStatus(failMsg, true);
+      this.showResult(failMsg, true);
     }
   }
 
@@ -249,7 +250,7 @@ export struct VhdlEditorPanel {
       const diagnostics: Diagnostic[] = this.collectDiagnostics(parsed);
       const errors: number = this.countErrors(diagnostics);
       if (errors > 0) {
-        const summary: string = '校验失败：' + errors + ' 个错误';
+        const summary: string = this.t('校验失败：', 'Validation failed: ') + errors + this.t(' 个错误', ' errors');
         this.setStatus(summary, true);
         this.showResult(summary + '\n' + this.formatDiagnostics(diagnostics), true);
         return;
@@ -258,11 +259,12 @@ export struct VhdlEditorPanel {
       this.sourceText = pretty;
       this.onSourceChanged(pretty);
       this.loadStructuredFromSource(false);
-      this.setStatus('已生成规范 VHDL', false);
+      this.setStatus(this.t('已生成规范 VHDL', 'Normalized VHDL generated'), false);
       this.showResult(pretty, false);
     } catch (err) {
-      this.setStatus('生成失败：' + VhdlEditorPanel.describe(err), true);
-      this.showResult('生成失败：' + VhdlEditorPanel.describe(err), true);
+      const genMsg: string = this.t('生成失败：', 'Generation failed: ') + this.describe(err);
+      this.setStatus(genMsg, true);
+      this.showResult(genMsg, true);
     }
   }
 
@@ -293,25 +295,25 @@ export struct VhdlEditorPanel {
           }
           const parts: string[] = token.split(':');
           if (parts.length < 2 || parts.length > 3 || parts[0].trim().length === 0) {
-            this.setStatus('端口格式无效：' + token + '（应为 name:in|out|inout[:width]）', true);
+            this.setStatus(this.t('端口格式无效：', 'Invalid port format: ') + token + this.t('（应为 name:in|out|inout[:width]）', ' (expected name:in|out|inout[:width])'), true);
             return;
           }
           const direction: Direction | null = this.parseDirection(
             parts[1].trim().toLowerCase());
           if (direction === null) {
-            this.setStatus('端口格式无效：' + token + '（应为 name:in|out|inout[:width]）', true);
+            this.setStatus(this.t('端口格式无效：', 'Invalid port format: ') + token + this.t('（应为 name:in|out|inout[:width]）', ' (expected name:in|out|inout[:width])'), true);
             return;
           }
           let width: number = 1;
           if (parts.length === 3) {
             const widthText: string = parts[2].trim();
             if (!/^\d+$/.test(widthText)) {
-              this.setStatus('端口 ' + parts[0].trim() + ' 的位宽无效（1–64）', true);
+              this.setStatus(this.t('端口 ', 'Port ') + parts[0].trim() + this.t(' 的位宽无效（1–64）', ' has an invalid width (1–64)'), true);
               return;
             }
             width = Number(widthText);
             if (!Number.isSafeInteger(width) || width < 1 || width > 64) {
-              this.setStatus('端口 ' + parts[0].trim() + ' 的位宽无效（1–64）', true);
+              this.setStatus(this.t('端口 ', 'Port ') + parts[0].trim() + this.t(' 的位宽无效（1–64）', ' has an invalid width (1–64)'), true);
               return;
             }
           }
@@ -323,14 +325,14 @@ export struct VhdlEditorPanel {
       this.onSourceChanged(text);
       this.loadStructuredFromSource(false);
       const shownName: string = entityName.length === 0 ? 'circuit' : entityName;
-      this.setStatus('已生成模板：实体 ' + shownName + '，' + ports.length + ' 个端口', false);
+      this.setStatus(this.t('已生成模板：实体 ', 'Template generated: entity ') + shownName + ', ' + ports.length + this.t(' 个端口', ' ports'), false);
       this.showResult(text, false);
     } catch (err) {
-      this.setStatus('生成模板失败：' + VhdlEditorPanel.describe(err), true);
+      this.setStatus(this.t('生成模板失败：', 'Template generation failed: ') + this.describe(err), true);
     }
   }
 
-  private static parseValue(port: Port, raw: string): Value {
+  private parseValue(port: Port, raw: string): Value {
     let text: string = raw.trim();
     if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
       text = text.substring(1, text.length - 1);
@@ -350,10 +352,10 @@ export struct VhdlEditorPanel {
       if (upper === 'E') {
         return Value.ERROR;
       }
-      throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+      throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
     }
     if (text.length === 0 || text.length > width) {
-      throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+      throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
     }
     let value: Value = Value.unknown(width);
     const offset: number = width - text.length;
@@ -369,7 +371,7 @@ export struct VhdlEditorPanel {
       } else if (upper === 'E') {
         value = value.set(bitIndex, Value.ERROR);
       } else {
-        throw new Error('端口 ' + port.name + ' 的值无效：' + raw);
+        throw new Error(this.t('端口 ', 'Port ') + port.name + this.t(' 的值无效：', ' has an invalid value: ') + raw);
       }
     }
     return value;
@@ -381,14 +383,14 @@ export struct VhdlEditorPanel {
       const diagnostics: Diagnostic[] = this.collectDiagnostics(parsed);
       const errors: number = this.countErrors(diagnostics);
       if (errors > 0) {
-        const summary: string = '校验失败：' + errors + ' 个错误';
+        const summary: string = this.t('校验失败：', 'Validation failed: ') + errors + this.t(' 个错误', ' errors');
         this.setStatus(summary, true);
         this.showResult(summary + '\n' + this.formatDiagnostics(diagnostics), true);
         return;
       }
       const model: VhdlModel = parsed.model;
       if (model.entities.length === 0) {
-        this.setStatus('没有可仿真的实体', true);
+        this.setStatus(this.t('没有可仿真的实体', 'No entity available to simulate'), true);
         return;
       }
       const simulator: VhdlSimulator = VhdlCore.simulator(model);
@@ -411,17 +413,17 @@ export struct VhdlEditorPanel {
           }
           const eq: number = token.indexOf('=');
           if (eq <= 0 || eq === token.length - 1) {
-            this.setStatus('激励格式无效：' + token + '（应为 name=value）', true);
+            this.setStatus(this.t('激励格式无效：', 'Invalid stimulus format: ') + token + this.t('（应为 name=value）', ' (expected name=value)'), true);
             return;
           }
           const name: string = token.substring(0, eq).trim().toLowerCase();
           const valueText: string = token.substring(eq + 1).trim();
           const port: Port | undefined = inputByLower.get(name);
           if (port === undefined) {
-            this.setStatus('未知输入端口：' + name, true);
+            this.setStatus(this.t('未知输入端口：', 'Unknown input port: ') + name, true);
             return;
           }
-          stimulus.set(port.name, VhdlEditorPanel.parseValue(port, valueText));
+          stimulus.set(port.name, this.parseValue(port, valueText));
         }
       }
       for (let i: number = 0; i < entity.ports.length; i++) {
@@ -445,23 +447,24 @@ export struct VhdlEditorPanel {
         }
       }
       if (outLines.length === 0) {
-        outLines.push('（没有输出端口）');
+        outLines.push(this.t('（没有输出端口）', '(no output ports)'));
       }
-      const mode: string = this.clockOn ? '时钟上升沿' : '组合逻辑';
+      const mode: string = this.clockOn ? this.t('时钟上升沿', 'rising clock edge') : this.t('组合逻辑', 'combinational logic');
       let head: string = mode;
       if (inParts.length > 0) {
         head += ' · ' + inParts.join(', ');
       }
-      head += simulator.isSequential() ? ' · 时序' : ' · 组合';
+      head += simulator.isSequential() ? this.t(' · 时序', ' · sequential') : this.t(' · 组合', ' · combinational');
       const lastError: string = simulator.lastErrorMessage();
       if (lastError !== undefined && lastError.length > 0) {
         head += ' · ' + lastError;
       }
-      this.setStatus('仿真完成', false);
-      this.showResult('仿真结果（' + head + '）\n' + outLines.join('\n'), false);
+      this.setStatus(this.t('仿真完成', 'Simulation complete'), false);
+      this.showResult(this.t('仿真结果（', 'Simulation result (') + head + this.t('）', ')') + '\n' + outLines.join('\n'), false);
     } catch (err) {
-      this.setStatus('仿真失败：' + VhdlEditorPanel.describe(err), true);
-      this.showResult('仿真失败：' + VhdlEditorPanel.describe(err), true);
+      const simMsg: string = this.t('仿真失败：', 'Simulation failed: ') + this.describe(err);
+      this.setStatus(simMsg, true);
+      this.showResult(simMsg, true);
     }
   }
 
@@ -470,7 +473,7 @@ export struct VhdlEditorPanel {
       return;
     }
     if (this.sourceText.trim().length === 0) {
-      this.setStatus('没有可导出的 VHDL 源码', true);
+      this.setStatus(this.t('没有可导出的 VHDL 源码', 'No VHDL source to export'), true);
       return;
     }
     this.exporting = true;
@@ -488,12 +491,12 @@ export struct VhdlEditorPanel {
       const uri: string | null = await CircTextExporter.saveText(context, this.sourceText,
         base, '.vhd', 'circuit.vhd', choices);
       if (uri === null) {
-        this.setStatus('已取消导出', false);
+        this.setStatus(this.t('已取消导出', 'Export cancelled'), false);
         return;
       }
-      this.setStatus('已导出：' + CircTextExporter.fileName(base, '.vhd', 'circuit.vhd'), false);
+      this.setStatus(this.t('已导出：', 'Exported: ') + CircTextExporter.fileName(base, '.vhd', 'circuit.vhd'), false);
     } catch (err) {
-      this.setStatus('保存失败：' + VhdlEditorPanel.describe(err), true);
+      this.setStatus(this.t('保存失败：', 'Save failed: ') + this.describe(err), true);
     } finally {
       this.exporting = false;
     }
@@ -503,7 +506,7 @@ export struct VhdlEditorPanel {
     const error: string = VhdlStructuredSupport.loadFromSource(this.sourceText, this.structState);
     if (error.length > 0) {
       if (announce) {
-        this.setStatus('当前源码解析失败，未修改源码：' + error, true);
+        this.setStatus(this.t('当前源码解析失败，未修改源码：', 'Failed to parse current source; source unchanged: ') + error, true);
         this.showResult(error, true);
       }
       return;
@@ -513,8 +516,9 @@ export struct VhdlEditorPanel {
     this.structSignals = this.structState.signals.slice();
     this.structStmts = this.structState.statements.join('\n');
     if (announce) {
-      this.setStatus('已从源码同步结构化视图', false);
-      this.showResult('已从源码同步结构化视图', false);
+      const syncMsg: string = this.t('已从源码同步结构化视图', 'Structured view synced from source');
+      this.setStatus(syncMsg, false);
+      this.showResult(syncMsg, false);
     }
   }
 
@@ -538,16 +542,16 @@ export struct VhdlEditorPanel {
     const result: VhdlStructuredResult = VhdlStructuredSupport.apply(this.structState);
     if (result.error.length > 0) {
       const firstLine: string = result.error.split('\n')[0];
-      this.setStatus('结构化编辑未应用：' + firstLine, true);
-      this.showResult('结构化编辑未应用：' + result.error, true);
+      this.setStatus(this.t('结构化编辑未应用：', 'Structured edit not applied: ') + firstLine, true);
+      this.showResult(this.t('结构化编辑未应用：', 'Structured edit not applied: ') + result.error, true);
       return;
     }
     this.sourceText = result.text;
     this.onSourceChanged(result.text);
     this.parseAndValidate();
-    this.setStatus('结构化编辑已应用：' + this.structState.ports.length + ' 个端口，' +
-      this.structState.signals.length + ' 个信号，' + this.structState.statements.length +
-      ' 条语句', false);
+    this.setStatus(this.t('结构化编辑已应用：', 'Structured edit applied: ') + this.structState.ports.length + this.t(' 个端口，', ' ports, ') +
+      this.structState.signals.length + this.t(' 个信号，', ' signals, ') + this.structState.statements.length +
+      this.t(' 条语句', ' statements'), false);
   }
 
   private addStructuredPort(): void {
@@ -661,7 +665,7 @@ export struct VhdlEditorPanel {
   @Builder
   portRowEditor(row: VhdlPortRow) {
     Row({ space: 4 }) {
-      TextInput({ text: row.name, placeholder: '名称' })
+      TextInput({ text: row.name, placeholder: this.t('名称', 'Name') })
         .fontSize(12)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -683,7 +687,7 @@ export struct VhdlEditorPanel {
         .onClick(() => {
           this.cyclePortDirection(row);
         })
-      TextInput({ text: String(row.width), placeholder: '位宽' })
+      TextInput({ text: String(row.width), placeholder: this.t('位宽', 'Width') })
         .fontSize(12)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -713,7 +717,7 @@ export struct VhdlEditorPanel {
   @Builder
   signalRowEditor(row: VhdlSignalRow) {
     Row({ space: 4 }) {
-      TextInput({ text: row.name, placeholder: '名称' })
+      TextInput({ text: row.name, placeholder: this.t('名称', 'Name') })
         .fontSize(12)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -726,7 +730,7 @@ export struct VhdlEditorPanel {
           row.name = value;
           this.structSignals = this.structSignals.slice();
         })
-      TextInput({ text: String(row.width), placeholder: '位宽' })
+      TextInput({ text: String(row.width), placeholder: this.t('位宽', 'Width') })
         .fontSize(12)
         .fontColor(this.palette().text)
         .placeholderColor(this.palette().placeholder)
@@ -814,8 +818,8 @@ export struct VhdlEditorPanel {
           .onChange((value: string) => {
             this.structEntity = value;
           })
-        this.structAction('应用修改', 0)
-        this.structAction('从源码同步', 1)
+        this.structAction(this.t('应用修改', 'Apply changes'), 0)
+        this.structAction(this.t('从源码同步', 'Sync from source'), 1)
       }
       .width('100%')
 
@@ -826,7 +830,7 @@ export struct VhdlEditorPanel {
           .fontSize(11)
           .fontColor(this.palette().muted)
           .layoutWeight(1)
-        this.structAction('添加端口', 2)
+        this.structAction(this.t('添加端口', 'Add port'), 2)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -840,7 +844,7 @@ export struct VhdlEditorPanel {
           .fontSize(11)
           .fontColor(this.palette().muted)
           .layoutWeight(1)
-        this.structAction('添加信号', 3)
+        this.structAction(this.t('添加信号', 'Add signal'), 3)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -854,7 +858,7 @@ export struct VhdlEditorPanel {
           .fontSize(11)
           .fontColor(this.palette().muted)
           .layoutWeight(1)
-        this.structAction('插入赋值模板', 4)
+        this.structAction(this.t('插入赋值模板', 'Insert assignment template'), 4)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -936,12 +940,12 @@ export struct VhdlEditorPanel {
 
       Scroll() {
         Row({ space: 6 }) {
-          this.actionButton('解析/校验', true, 0)
-          this.actionButton('生成规范 VHDL', false, 1)
-          this.actionButton('模板', false, 2)
-          this.actionButton('仿真', false, 3)
-          this.actionButton('导出/保存', false, 4)
-          Text(this.structExpanded ? '收起结构化编辑' : '结构化编辑')
+          this.actionButton(this.t('解析/校验', 'Parse/Validate'), true, 0)
+          this.actionButton(this.t('生成规范 VHDL', 'Normalize VHDL'), false, 1)
+          this.actionButton(this.t('模板', 'Template'), false, 2)
+          this.actionButton(this.t('仿真', 'Simulate'), false, 3)
+          this.actionButton(this.t('导出/保存', 'Export/Save'), false, 4)
+          Text(this.structExpanded ? this.t('收起结构化编辑', 'Hide structured editor') : this.t('结构化编辑', 'Structured editor'))
             .fontSize(12)
             .fontColor(ACCENT)
             .backgroundColor(this.palette().controlBg)
@@ -966,7 +970,7 @@ export struct VhdlEditorPanel {
         .height(230)
       }
 
-      TextArea({ text: this.sourceText, placeholder: '在此输入 VHDL 源码（实体与结构体）' })
+      TextArea({ text: this.sourceText, placeholder: this.t('在此输入 VHDL 源码（实体与结构体）', 'Enter VHDL source here (entity and architecture)') })
         .fontSize(12)
         .fontFamily('monospace')
         .fontColor(this.palette().text)
@@ -1018,7 +1022,7 @@ export struct VhdlEditorPanel {
         Text(this.t('激励', 'Stimulus'))
           .fontSize(11)
           .fontColor(this.palette().muted)
-        TextInput({ text: this.stimulusText, placeholder: 'a=1,b=0（逗号分隔）' })
+        TextInput({ text: this.stimulusText, placeholder: this.t('a=1,b=0（逗号分隔）', 'a=1,b=0 (comma-separated)') })
           .fontSize(12)
           .fontColor(this.palette().text)
           .placeholderColor(this.palette().placeholder)
@@ -1030,7 +1034,7 @@ export struct VhdlEditorPanel {
           .onChange((value: string) => {
             this.stimulusText = value;
           })
-        Text(this.clockOn ? '时钟上升沿：开' : '时钟上升沿：关')
+        Text(this.clockOn ? this.t('时钟上升沿：开', 'Rising clock edge: on') : this.t('时钟上升沿：关', 'Rising clock edge: off'))
           .fontSize(11)
           .fontColor(this.clockOn ? this.palette().onAccent : this.palette().label)
           .backgroundColor(this.clockOn ? ACCENT : this.palette().controlBg)
