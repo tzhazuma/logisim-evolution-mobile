@@ -8,7 +8,11 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.Spinner;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
@@ -17,6 +21,7 @@ import android.widget.Toast;
 import com.logisim.evolution.mobile.core.BooleanExpression;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
+import com.logisim.evolution.mobile.core.KarnaughMap;
 import com.logisim.evolution.mobile.core.Simulator;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TruthTable;
@@ -85,6 +90,20 @@ public final class TruthTableActivity extends Activity {
     private TextView statusView;
     private TextView expressionView;
     private TableLayout tableLayout;
+    private View tableScroll;
+    private View kmapPanel;
+    private View kmapScroll;
+    private Spinner kmapOutput;
+    private TextView kmapNote;
+    private KarnaughView kmapView;
+    private Button modeButton;
+
+    private List<String> tableInputs = List.of();
+    private List<String> tableOutputs = List.of();
+    private String[][] tableCells = new String[0][];
+    private boolean hasTable;
+    private boolean kmapMode;
+    private int selectedOutput;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -102,11 +121,32 @@ public final class TruthTableActivity extends Activity {
         statusView = findViewById(R.id.truth_status);
         expressionView = findViewById(R.id.truth_expression);
         tableLayout = findViewById(R.id.truth_table);
+        tableScroll = findViewById(R.id.truth_table_scroll);
+        kmapPanel = findViewById(R.id.truth_kmap_panel);
+        kmapScroll = findViewById(R.id.truth_kmap_scroll);
+        kmapOutput = findViewById(R.id.truth_kmap_output);
+        kmapNote = findViewById(R.id.truth_kmap_note);
+        kmapView = findViewById(R.id.truth_kmap_view);
 
         Button circuitButton = findViewById(R.id.btn_truth_circuit);
+        modeButton = findViewById(R.id.btn_truth_kmap);
         Button backButton = findViewById(R.id.btn_truth_back);
         circuitButton.setOnClickListener(view -> chooseCircuit());
+        modeButton.setOnClickListener(view -> toggleKmapMode());
         backButton.setOnClickListener(view -> finish());
+        kmapOutput.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                selectedOutput = position;
+                if (kmapMode && hasTable) {
+                    renderKmap(position);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
 
         executor = Executors.newSingleThreadExecutor();
 
@@ -146,6 +186,10 @@ public final class TruthTableActivity extends Activity {
         statusView.setText("正在生成真值表…");
         expressionView.setText("");
         tableLayout.removeAllViews();
+        hasTable = false;
+        kmapMode = false;
+        kmapView.clearMap();
+        applyMode();
         currentTask = executor.submit(() -> {
             try {
                 buildTable(loaded, requestedName, id);
@@ -307,7 +351,13 @@ public final class TruthTableActivity extends Activity {
             circuitName = circuitLabel;
             statusView.setText("真值表已生成（共 " + table.size() + " 行）");
             expressionView.setText(summary);
+            tableInputs = List.copyOf(table.inputNames());
+            tableOutputs = List.copyOf(table.outputNames());
+            tableCells = cells;
+            hasTable = true;
             renderTable(headers, cells);
+            setupOutputSpinner();
+            applyMode();
         });
     }
 
@@ -349,6 +399,90 @@ public final class TruthTableActivity extends Activity {
         }
     }
 
+    private void setupOutputSpinner() {
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, tableOutputs);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        kmapOutput.setAdapter(adapter);
+        if (!tableOutputs.isEmpty()) {
+            final int index = Math.max(0, Math.min(selectedOutput, tableOutputs.size() - 1));
+            selectedOutput = index;
+            kmapOutput.setSelection(index, false);
+        }
+    }
+
+    private void toggleKmapMode() {
+        if (!hasTable) {
+            Toast.makeText(this, "真值表尚未生成", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        kmapMode = !kmapMode;
+        applyMode();
+    }
+
+    private void applyMode() {
+        modeButton.setText(kmapMode ? R.string.truth_table_button : R.string.truth_kmap_button);
+        tableScroll.setVisibility(kmapMode ? View.GONE : View.VISIBLE);
+        kmapPanel.setVisibility(kmapMode ? View.VISIBLE : View.GONE);
+        if (!kmapMode) {
+            return;
+        }
+        if (!hasTable) {
+            showKmapMessage("尚无真值表数据");
+            return;
+        }
+        final int inputCount = tableInputs.size();
+        if (!KarnaughMap.isSupported(inputCount)) {
+            showKmapMessage(getString(R.string.truth_kmap_limit,
+                    inputCount, KarnaughMap.MAX_VARIABLES));
+            return;
+        }
+        if (tableOutputs.isEmpty()) {
+            showKmapMessage("（无输出列）");
+            return;
+        }
+        kmapNote.setVisibility(View.GONE);
+        kmapOutput.setVisibility(View.VISIBLE);
+        kmapScroll.setVisibility(View.VISIBLE);
+        final int index = Math.max(0, Math.min(selectedOutput, tableOutputs.size() - 1));
+        if (kmapOutput.getSelectedItemPosition() != index) {
+            kmapOutput.setSelection(index);
+        } else {
+            renderKmap(index);
+        }
+    }
+
+    private void showKmapMessage(String message) {
+        kmapOutput.setVisibility(View.GONE);
+        kmapScroll.setVisibility(View.GONE);
+        kmapView.clearMap();
+        kmapNote.setVisibility(View.VISIBLE);
+        kmapNote.setText(message);
+    }
+
+    private void renderKmap(int outputIndex) {
+        if (!hasTable) {
+            return;
+        }
+        final int inputCount = tableInputs.size();
+        if (!KarnaughMap.isSupported(inputCount)
+                || outputIndex < 0 || outputIndex >= tableOutputs.size()) {
+            return;
+        }
+        final List<String> values = new ArrayList<>(tableCells.length);
+        for (final String[] row : tableCells) {
+            values.add(row[inputCount + outputIndex]);
+        }
+        final KarnaughMap map;
+        try {
+            map = new KarnaughMap(tableInputs, values);
+        } catch (IllegalArgumentException error) {
+            showKmapMessage(error.getMessage() == null ? "无法生成 K 图" : error.getMessage());
+            return;
+        }
+        kmapView.setMap(map, tableOutputs.get(outputIndex));
+    }
+
     private TextView makeCell(String text, int color, boolean bold) {
         final TextView view = new TextView(this);
         view.setText(text);
@@ -379,6 +513,10 @@ public final class TruthTableActivity extends Activity {
         statusView.setText("错误: " + message);
         expressionView.setText("");
         tableLayout.removeAllViews();
+        hasTable = false;
+        kmapMode = false;
+        kmapView.clearMap();
+        applyMode();
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 

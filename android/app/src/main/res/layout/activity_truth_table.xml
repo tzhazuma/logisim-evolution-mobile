@@ -34,6 +34,13 @@
             android:text="切换电路" />
 
         <Button
+            android:id="@+id/btn_truth_kmap"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/truth_kmap_button" />
+
+        <Button
             android:id="@+id/btn_truth_back"
             style="@style/Widget.LogisimMobile.Button"
             android:layout_width="0dp"
@@ -63,6 +70,7 @@
     </ScrollView>
 
     <ScrollView
+        android:id="@+id/truth_table_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="2"
@@ -81,4 +89,54 @@
                 android:stretchColumns="*" />
         </HorizontalScrollView>
     </ScrollView>
+
+    <LinearLayout
+        android:id="@+id/truth_kmap_panel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="2"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <Spinner
+            android:id="@+id/truth_kmap_output"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/panel"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:spinnerMode="dropdown" />
+
+        <TextView
+            android:id="@+id/truth_kmap_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="14dp"
+            android:paddingTop="6dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <ScrollView
+            android:id="@+id/truth_kmap_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true"
+            android:scrollbars="vertical">
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="horizontal">
+
+                <com.logisim.evolution.mobile.KarnaughView
+                    android:id="@+id/truth_kmap_view"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </HorizontalScrollView>
+        </ScrollView>
+    </LinearLayout>
 </LinearLayout>

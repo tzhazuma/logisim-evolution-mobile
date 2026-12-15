@@ -28,6 +28,12 @@ public class CircuitView extends View {
         void onEditingStateChanged(Mode mode, ComponentType addType);
 
         void onHistoryChanged(boolean canUndo, boolean canRedo);
+
+        default void onSelectionChanged(CircuitComponent selected) {
+        }
+
+        default void onClipboardChanged(boolean hasClipboard) {
+        }
     }
 
     private static final int COLOR_BG = 0xFF0F172A;
@@ -76,6 +82,7 @@ public class CircuitView extends View {
     private boolean needsFit = true;
 
     private CircuitComponent selected;
+    private CircuitComponent clipboard;
     private CircuitComponent wireSource;
     private CircuitComponent dragging;
     private Circuit dragSnapshot;
@@ -169,6 +176,7 @@ public class CircuitView extends View {
     private void installCircuit(Circuit newCircuit, boolean fit) {
         this.circuit = newCircuit;
         this.selected = null;
+        notifySelectionChanged();
         this.wireSource = null;
         this.dragging = null;
         clearDragSnapshot();
@@ -224,6 +232,7 @@ public class CircuitView extends View {
         clearDragSnapshot();
         selected = restored.findComponent(selectedId);
         wireSource = restored.findComponent(wireSourceId);
+        notifySelectionChanged();
         recompute();
         notifyHistoryChanged();
     }
@@ -265,6 +274,132 @@ public class CircuitView extends View {
         return original != null && current != null
                 && (Double.compare(original.x, current.x) != 0
                 || Double.compare(original.y, current.y) != 0);
+    }
+
+    public CircuitComponent getSelectedComponent() {
+        return selected;
+    }
+
+    /** Selects the component with {@code id}; null or unknown id clears the selection. */
+    public boolean selectComponent(String id) {
+        CircuitComponent next = circuit == null || id == null ? null : circuit.findComponent(id);
+        setSelected(next);
+        invalidate();
+        return next != null;
+    }
+
+    /**
+     * Changes the label of the selected component as one undoable edit.
+     * The label is trimmed; an empty result clears the custom label so the
+     * component falls back to its type display name.
+     * Returns false when there is no selection or the label is unchanged.
+     */
+    public boolean updateSelectedLabel(String label) {
+        if (circuit == null || selected == null) {
+            return false;
+        }
+        String normalized = label == null ? "" : label.trim();
+        String current = selected.label == null ? "" : selected.label;
+        if (normalized.equals(current)) {
+            return false;
+        }
+        recordEdit(circuit);
+        selected.label = normalized;
+        recompute();
+        notifySelectionChanged();
+        notifyEditingState();
+        invalidate();
+        return true;
+    }
+
+    /** Copies the selected component into the in-app clipboard; not an undoable edit. */
+    public boolean copySelected() {
+        if (selected == null) {
+            return false;
+        }
+        clipboard = snapshotOf(selected);
+        notifyClipboardChanged();
+        return true;
+    }
+
+    public boolean hasClipboard() {
+        return clipboard != null;
+    }
+
+    private CircuitComponent snapshotOf(CircuitComponent source) {
+        CircuitComponent copy = new CircuitComponent(
+                source.id, source.type, source.label, source.x, source.y);
+        copy.value = source.value;
+        return copy;
+    }
+
+    /**
+     * Pastes the clipboard as a new component with a fresh id and a small offset.
+     * Connections of the copied component are not copied. One undoable edit.
+     */
+    public boolean pasteClipboard() {
+        if (circuit == null || clipboard == null) {
+            return false;
+        }
+        CircuitComponent pasted = insertCopy(clipboard, 24.0);
+        return pasted != null;
+    }
+
+    /** Creates an independent copy of the selected component near it. One undoable edit. */
+    public boolean duplicateSelected() {
+        if (circuit == null || selected == null) {
+            return false;
+        }
+        return insertCopy(selected, 24.0) != null;
+    }
+
+    private CircuitComponent insertCopy(CircuitComponent source, double offset) {
+        double x = source.x + offset;
+        double y = source.y + offset;
+        while (positionOccupied(x, y)) {
+            x += offset;
+            y += offset;
+        }
+        recordEdit(circuit);
+        CircuitComponent copy = new CircuitComponent(
+                circuit.newId(), source.type, source.label, x, y);
+        copy.value = source.value;
+        circuit.addComponent(copy);
+        setSelected(copy);
+        recompute();
+        notifyEditingState();
+        invalidate();
+        return copy;
+    }
+
+    private boolean positionOccupied(double x, double y) {
+        for (CircuitComponent component : circuit.components) {
+            if (Math.abs(component.x - x) < 0.5 && Math.abs(component.y - y) < 0.5) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void setSelected(CircuitComponent next) {
+        boolean changed = selected != next
+                && (selected == null || next == null || !selected.id.equals(next.id));
+        selected = next;
+        if (changed) {
+            notifySelectionChanged();
+        }
+    }
+
+    private void notifySelectionChanged() {
+        if (listener != null) {
+            listener.onSelectionChanged(selected);
+        }
+    }
+
+    private void notifyClipboardChanged() {
+        if (listener != null) {
+            listener.onClipboardChanged(clipboard != null);
+        }
     }
 
     public Mode getMode() {
@@ -736,7 +871,7 @@ public class CircuitView extends View {
             }
             recordEdit(circuit);
             circuit.addComponent(component);
-            selected = component;
+            setSelected(component);
             recompute();
             notifyEditingState();
             invalidate();
@@ -755,11 +890,11 @@ public class CircuitView extends View {
 
         CircuitComponent hit = hitComponent(x, y);
         if (hit == null) {
-            selected = null;
+            setSelected(null);
             invalidate();
             return;
         }
-        selected = hit;
+        setSelected(hit);
         if (hit.type == ComponentType.INPUT) {
             hit.value = !hit.value;
             recompute();
@@ -776,7 +911,7 @@ public class CircuitView extends View {
                 wireSource = null;
                 toast(getContext().getString(R.string.toast_cancel_wire));
             }
-            selected = null;
+            setSelected(null);
             notifyEditingState();
             invalidate();
             return;
@@ -784,7 +919,7 @@ public class CircuitView extends View {
 
         if (wireSource == null) {
             wireSource = hit;
-            selected = hit;
+            setSelected(hit);
             previewX = x;
             previewY = y;
             toast(getContext().getString(R.string.toast_wire_source, hit.displayName()));
@@ -795,7 +930,7 @@ public class CircuitView extends View {
 
         if (hit.id.equals(wireSource.id)) {
             wireSource = null;
-            selected = null;
+            setSelected(null);
             toast(getContext().getString(R.string.toast_cancel_wire));
             notifyEditingState();
             invalidate();
@@ -820,7 +955,7 @@ public class CircuitView extends View {
         recordEdit(circuit);
         circuit.connections.add(new Connection(wireSource.id, hit.id, port));
         wireSource = null;
-        selected = hit;
+        setSelected(hit);
         recompute();
         toast(getContext().getString(existingDrivers > 0
                 ? R.string.toast_port_busy : R.string.toast_wire_created));
@@ -834,7 +969,7 @@ public class CircuitView extends View {
             recordEdit(circuit);
             circuit.removeComponent(hit.id);
             if (selected == hit) {
-                selected = null;
+                setSelected(null);
             }
             if (wireSource == hit) {
                 wireSource = null;

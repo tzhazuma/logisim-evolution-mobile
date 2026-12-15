@@ -1,20 +1,28 @@
 package com.logisim.evolution.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.net.Uri;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -30,8 +38,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -62,6 +72,7 @@ public final class ChronogramActivity extends Activity {
     private static final int COLOR_X = 0xFFF59E0B;
     private static final int COLOR_E = 0xFFEF4444;
     private static final int COLOR_BUS = 0xFF38BDF8;
+    private static final int COLOR_CURSOR = 0xFFFACC15;
 
     private static volatile Pending pending;
 
@@ -97,8 +108,15 @@ public final class ChronogramActivity extends Activity {
 
     private CircFileStore store;
     private TextView status;
+    private TextView cursorInfo;
+    private EditText filterInput;
     private Button startButton;
+    private Button cursorModeButton;
     private ChronogramView canvas;
+    private final Set<String> selectedKeys = new LinkedHashSet<>();
+    private String filterQuery = "";
+    private long cursorTick = -1L;
+    private boolean exportVisibleOnly;
 
     private String projectLabel = "";
     private CircSimulationMapper.MappingResult mapping;
@@ -184,7 +202,10 @@ public final class ChronogramActivity extends Activity {
         });
         store = new CircFileStore(this);
         status = findViewById(R.id.chrono_status);
+        cursorInfo = findViewById(R.id.chrono_cursor_info);
+        filterInput = findViewById(R.id.chrono_filter);
         startButton = findViewById(R.id.btn_chrono_start);
+        cursorModeButton = findViewById(R.id.btn_chrono_cursor_mode);
         FrameLayout container = findViewById(R.id.chrono_canvas_container);
         canvas = new ChronogramView(this);
         container.addView(canvas, new FrameLayout.LayoutParams(
@@ -196,6 +217,32 @@ public final class ChronogramActivity extends Activity {
         findViewById(R.id.btn_chrono_zoom_out).setOnClickListener(view -> canvas.zoomBy(0.75f));
         findViewById(R.id.btn_chrono_zoom_in).setOnClickListener(view -> canvas.zoomBy(1.33f));
         findViewById(R.id.btn_chrono_export).setOnClickListener(view -> exportCsv());
+        findViewById(R.id.btn_chrono_signals).setOnClickListener(view -> showSignalDialog());
+        findViewById(R.id.btn_chrono_clear_filter)
+                .setOnClickListener(view -> filterInput.setText(""));
+        cursorModeButton.setOnClickListener(view -> {
+            canvas.setCursorMode(!canvas.cursorMode);
+            cursorModeButton.setText(canvas.cursorMode
+                    ? R.string.chrono_cursor_mode_on : R.string.chrono_cursor_mode);
+        });
+        filterInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                synchronized (simLock) {
+                    filterQuery = text == null ? "" : text.toString();
+                }
+                refreshFromUserState();
+            }
+        });
+        updateCursorInfo();
 
         final Pending request = pending;
         pending = null;
@@ -233,6 +280,12 @@ public final class ChronogramActivity extends Activity {
                 timed = simulation;
                 signals.clear();
                 signals.addAll(built);
+                selectedKeys.clear();
+                for (Signal signal : built) {
+                    selectedKeys.add(signal.componentId);
+                }
+                filterQuery = "";
+                cursorTick = -1L;
                 trace.clear();
                 histories.clear();
                 lastValues.clear();
@@ -245,8 +298,15 @@ public final class ChronogramActivity extends Activity {
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
+                if (!filterQuery.isEmpty()) {
+                    filterQuery = "";
+                }
+                if (filterInput != null) {
+                    filterInput.setText("");
+                }
                 updateStartButton();
                 updateStatus();
+                updateCursorInfo();
                 canvas.invalidate();
             });
         } catch (RuntimeException error) {
@@ -418,6 +478,7 @@ public final class ChronogramActivity extends Activity {
                     histories.clear();
                     lastValues.clear();
                     tick = 0;
+                    cursorTick = -1L;
                     limitReached = false;
                     if (timed != null) {
                         final TimedSimulation.Snapshot initial = timed.resetTime();
@@ -435,20 +496,191 @@ public final class ChronogramActivity extends Activity {
                 }
                 canvas.resetScroll();
                 updateStatus();
+                updateCursorInfo();
                 canvas.invalidate();
             });
         });
     }
 
-    private void exportCsv() {
-        if (!loaded) {
-            Toast.makeText(this, "请先载入电路", Toast.LENGTH_SHORT).show();
+    private List<Signal> visibleSignalsLocked() {
+        final List<Signal> result = new ArrayList<>();
+        for (Signal signal : signals) {
+            if (!selectedKeys.contains(signal.componentId)) {
+                continue;
+            }
+            if (!ChronogramModel.matchesFilter(signal.name, filterQuery)) {
+                continue;
+            }
+            result.add(signal);
+        }
+        return result;
+    }
+
+    private void refreshFromUserState() {
+        updateStatus();
+        updateCursorInfo();
+        canvas.invalidate();
+    }
+
+    private void updateCursorInfo() {
+        if (cursorInfo == null) {
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+        final String text;
+        synchronized (simLock) {
+            final List<Signal> visible = visibleSignalsLocked();
+            if (signals.isEmpty()) {
+                text = getString(R.string.chrono_empty_no_signals);
+            } else if (selectedKeys.isEmpty()) {
+                text = getString(R.string.chrono_empty_selection);
+            } else if (visible.isEmpty()) {
+                text = getString(R.string.chrono_empty_filter);
+            } else if (cursorTick < 0L) {
+                text = getString(R.string.chrono_cursor_hint);
+            } else {
+                final StringBuilder builder = new StringBuilder(
+                        getString(R.string.chrono_cursor_prefix, cursorTick));
+                for (Signal signal : visible) {
+                    final Value value = ChronogramModel.valueAtTick(
+                            histories.get(signal.netId), cursorTick);
+                    builder.append(" · ").append(signal.name)
+                            .append('=').append(ChronogramModel.valueLabel(value));
+                }
+                text = builder.toString();
+            }
+        }
+        cursorInfo.setText(text);
+    }
+
+    private void showSignalDialog() {
+        final List<Signal> snapshot;
+        final Set<String> selectedSnapshot;
+        synchronized (simLock) {
+            if (!loaded) {
+                Toast.makeText(this, R.string.chrono_not_loaded, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            snapshot = new ArrayList<>(signals);
+            selectedSnapshot = new LinkedHashSet<>(selectedKeys);
+        }
+        if (snapshot.isEmpty()) {
+            Toast.makeText(this, R.string.chrono_empty_no_signals, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final float density = getResources().getDisplayMetrics().density;
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding((int) (20f * density), (int) (8f * density),
+                (int) (20f * density), (int) (4f * density));
+
+        final LinearLayout bulkRow = new LinearLayout(this);
+        bulkRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Button selectAll = new Button(this);
+        selectAll.setText(R.string.chrono_select_all);
+        final Button selectNone = new Button(this);
+        selectNone.setText(R.string.chrono_select_none);
+        bulkRow.addView(selectAll, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bulkRow.addView(selectNone, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        content.addView(bulkRow);
+
+        final ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (280f * density)));
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final CheckBox[] boxes = new CheckBox[snapshot.size()];
+        for (int i = 0; i < snapshot.size(); i++) {
+            final Signal signal = snapshot.get(i);
+            final CheckBox box = new CheckBox(this);
+            box.setText(signal.name + (signal.width > 1 ? " [" + signal.width + "]" : "")
+                    + (signal.input ? " (输入)" : ""));
+            box.setTextColor(COLOR_TEXT);
+            box.setChecked(selectedSnapshot.contains(signal.componentId));
+            boxes[i] = box;
+            list.addView(box);
+        }
+        scroll.addView(list);
+        content.addView(scroll);
+
+        selectAll.setOnClickListener(view -> {
+            for (CheckBox box : boxes) {
+                box.setChecked(true);
+            }
+        });
+        selectNone.setOnClickListener(view -> {
+            for (CheckBox box : boxes) {
+                box.setChecked(false);
+            }
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.chrono_select_title)
+                .setView(content)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
+                    final Set<String> next = new LinkedHashSet<>();
+                    for (int i = 0; i < boxes.length; i++) {
+                        if (boxes[i].isChecked()) {
+                            next.add(snapshot.get(i).componentId);
+                        }
+                    }
+                    synchronized (simLock) {
+                        selectedKeys.clear();
+                        selectedKeys.addAll(next);
+                    }
+                    refreshFromUserState();
+                    if (next.isEmpty()) {
+                        Toast.makeText(ChronogramActivity.this,
+                                R.string.chrono_select_empty_toast, Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void exportCsv() {
+        final int visibleCount;
+        synchronized (simLock) {
+            if (!loaded) {
+                Toast.makeText(this, R.string.chrono_not_loaded, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (signals.isEmpty()) {
+                Toast.makeText(this, R.string.chrono_export_no_signals, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (selectedKeys.isEmpty()) {
+                Toast.makeText(this, R.string.chrono_export_empty_selection,
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            visibleCount = visibleSignalsLocked().size();
+            if (visibleCount == 0) {
+                Toast.makeText(this, R.string.chrono_export_empty_filter,
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        final String[] options = {
+                getString(R.string.chrono_export_visible) + " (" + visibleCount + ")",
+                getString(R.string.chrono_export_all)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.chrono_export_title)
+                .setItems(options, (dialog, which) -> {
+                    exportVisibleOnly = which == 0;
+                    launchExport();
+                })
+                .show();
+    }
+
+    private void launchExport() {
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("text/csv")
                 .putExtra(Intent.EXTRA_TITLE, (projectLabel.isEmpty() ? "chronogram" : projectLabel)
+                        + (exportVisibleOnly ? "-visible" : "")
                         + "-chronogram.csv");
         startActivityForResult(intent, REQUEST_EXPORT);
     }
@@ -463,7 +695,15 @@ public final class ChronogramActivity extends Activity {
         final Uri uri = data.getData();
         final String csv;
         synchronized (simLock) {
-            csv = trace.toCsv();
+            if (exportVisibleOnly) {
+                final Set<Integer> netIds = new LinkedHashSet<>();
+                for (Signal signal : visibleSignalsLocked()) {
+                    netIds.add(signal.netId);
+                }
+                csv = ChronogramModel.csvForNets(histories, netIds);
+            } else {
+                csv = trace.toCsv();
+            }
         }
         io.execute(() -> {
             try {
@@ -472,7 +712,8 @@ public final class ChronogramActivity extends Activity {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
-                    Toast.makeText(this, "CSV 已导出", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, R.string.chrono_export_done,
+                            Toast.LENGTH_SHORT).show();
                 });
             } catch (IOException | RuntimeException error) {
                 showError(error);
@@ -495,8 +736,27 @@ public final class ChronogramActivity extends Activity {
             builder.append(projectLabel.isEmpty() ? "时序图" : projectLabel)
                     .append(" · tick ").append(tick)
                     .append(" · 样本 ").append(trace.size())
-                    .append('/').append(SignalTrace.MAX_SAMPLES)
-                    .append(" · 信号 ").append(signals.size());
+                    .append('/').append(SignalTrace.MAX_SAMPLES);
+            int selectedCount = 0;
+            int visibleCount = 0;
+            for (Signal signal : signals) {
+                if (selectedKeys.contains(signal.componentId)) {
+                    selectedCount++;
+                    if (ChronogramModel.matchesFilter(signal.name, filterQuery)) {
+                        visibleCount++;
+                    }
+                }
+            }
+            builder.append(" · 信号 ").append(visibleCount)
+                    .append('/').append(selectedCount)
+                    .append('/').append(signals.size());
+            if (!signals.isEmpty()) {
+                if (selectedKeys.isEmpty()) {
+                    builder.append(" · 未选择信号");
+                } else if (visibleCount == 0) {
+                    builder.append(" · 筛选无匹配");
+                }
+            }
             if (running) {
                 builder.append(" · 运行中");
             }
@@ -558,7 +818,12 @@ public final class ChronogramActivity extends Activity {
         private float scrollY;
         private float lastTouchX;
         private float lastTouchY;
+        private float downX;
+        private float downY;
         private boolean dragging;
+        private boolean moved;
+        private boolean touchOnWave;
+        private boolean cursorMode;
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -568,6 +833,7 @@ public final class ChronogramActivity extends Activity {
         private final float labelGap;
         private final float minPxPerTick;
         private final float maxPxPerTick;
+        private final float touchSlop;
 
         ChronogramView(Context context) {
             super(context);
@@ -578,6 +844,7 @@ public final class ChronogramActivity extends Activity {
             minPxPerTick = 3f * density;
             maxPxPerTick = 96f * density;
             pxPerTick = 18f * density;
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
             labelPaint.setColor(COLOR_TEXT);
             labelPaint.setTextSize(12f * density);
             paint.setTextSize(10f * density);
@@ -601,29 +868,74 @@ public final class ChronogramActivity extends Activity {
             invalidate();
         }
 
+        void setCursorMode(boolean enabled) {
+            cursorMode = enabled;
+        }
+
+        private void setCursorFromX(float x) {
+            final long endTick;
+            synchronized (simLock) {
+                endTick = timelineEndTickLocked();
+            }
+            final float contentX = x - labelWidth() + scrollX;
+            long next = Math.round(contentX / pxPerTick);
+            next = Math.max(0L, Math.min(endTick, next));
+            synchronized (simLock) {
+                cursorTick = next;
+            }
+            updateCursorInfo();
+            invalidate();
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN -> {
                     lastTouchX = event.getX();
                     lastTouchY = event.getY();
+                    downX = event.getX();
+                    downY = event.getY();
+                    moved = false;
                     dragging = true;
-                    return true;
-                }
-                case MotionEvent.ACTION_MOVE -> {
-                    if (dragging) {
-                        final float dx = event.getX() - lastTouchX;
-                        final float dy = event.getY() - lastTouchY;
-                        lastTouchX = event.getX();
-                        lastTouchY = event.getY();
-                        scrollX -= dx;
-                        scrollY -= dy;
-                        clampScroll();
-                        invalidate();
+                    touchOnWave = event.getX() >= labelWidth();
+                    if (cursorMode && touchOnWave) {
+                        setCursorFromX(event.getX());
                     }
                     return true;
                 }
-                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                case MotionEvent.ACTION_MOVE -> {
+                    if (!dragging) {
+                        return true;
+                    }
+                    final float x = event.getX();
+                    final float y = event.getY();
+                    if (Math.hypot(x - downX, y - downY) > touchSlop) {
+                        moved = true;
+                    }
+                    if (cursorMode && touchOnWave) {
+                        setCursorFromX(x);
+                        lastTouchX = x;
+                        lastTouchY = y;
+                        return true;
+                    }
+                    final float dx = x - lastTouchX;
+                    final float dy = y - lastTouchY;
+                    lastTouchX = x;
+                    lastTouchY = y;
+                    scrollX -= dx;
+                    scrollY -= dy;
+                    clampScroll();
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_UP -> {
+                    if (dragging && touchOnWave && (cursorMode || !moved)) {
+                        setCursorFromX(event.getX());
+                    }
+                    dragging = false;
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL -> {
                     dragging = false;
                     return true;
                 }
@@ -650,7 +962,7 @@ public final class ChronogramActivity extends Activity {
             synchronized (simLock) {
                 final long end = timelineEndTickLocked();
                 contentWidth = labelWidth() + (end + 1) * pxPerTick + labelGap;
-                signalCount = signals.size();
+                signalCount = visibleSignalsLocked().size();
             }
             contentHeight = headerHeight + Math.max(0, signalCount) * rowHeight;
             final float maxScrollX = Math.max(0f, contentWidth - getWidth());
@@ -672,14 +984,27 @@ public final class ChronogramActivity extends Activity {
             final float leftWidth = labelWidth();
             final long endTick;
             final long currentTick;
+            final long cursor;
             final List<Signal> signalSnapshot;
+            final String emptyMessage;
             synchronized (simLock) {
                 endTick = timelineEndTickLocked();
                 currentTick = tick;
-                signalSnapshot = new ArrayList<>(signals);
-                drawRows(c, leftWidth, width, height, endTick, signalSnapshot);
+                cursor = cursorTick;
+                signalSnapshot = visibleSignalsLocked();
+                if (signals.isEmpty()) {
+                    emptyMessage = getString(R.string.chrono_empty_no_signals);
+                } else if (selectedKeys.isEmpty()) {
+                    emptyMessage = getString(R.string.chrono_empty_selection);
+                } else {
+                    emptyMessage = getString(R.string.chrono_empty_filter);
+                }
+                drawRows(c, leftWidth, width, height, endTick, signalSnapshot, emptyMessage);
             }
             drawTimeAxis(c, leftWidth, width, height, endTick, currentTick);
+            if (cursor >= 0L) {
+                drawCursor(c, leftWidth, width, height, cursor);
+            }
             drawLabelLayer(c, leftWidth, width, height, signalSnapshot);
         }
 
@@ -726,13 +1051,37 @@ public final class ChronogramActivity extends Activity {
             }
         }
 
+        private void drawCursor(Canvas c, float leftWidth, int width, int height, long cursor) {
+            final float x = leftWidth + cursor * pxPerTick - scrollX;
+            if (x < leftWidth || x > width) {
+                return;
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.8f * density);
+            paint.setColor(COLOR_CURSOR);
+            c.drawLine(x, headerHeight, x, height, paint);
+            paint.setStyle(Paint.Style.FILL);
+            c.drawText(Long.toString(cursor), x + 3f * density,
+                    headerHeight - 7f * density, paint);
+            paint.setStrokeWidth(1f);
+        }
+
         private void drawRows(Canvas c, float leftWidth, int width, int height, long endTick,
-                List<Signal> signalList) {
+                List<Signal> signalList, String emptyMessage) {
             if (signalList.isEmpty()) {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(COLOR_TEXT_DIM);
-                paint.setTextSize(14f * density);
-                c.drawText("没有可显示的 Pin 或探针信号", leftWidth + 16f * density,
+                paint.setTextSize(13f * density);
+                final float maxWidth = Math.max(0f, width - leftWidth - 32f * density);
+                String shown = emptyMessage;
+                if (maxWidth > 0f && paint.measureText(shown) > maxWidth) {
+                    while (shown.length() > 1
+                            && paint.measureText(shown + "…") > maxWidth) {
+                        shown = shown.substring(0, shown.length() - 1);
+                    }
+                    shown = shown + "…";
+                }
+                c.drawText(shown, leftWidth + 16f * density,
                         headerHeight + 36f * density, paint);
                 paint.setTextSize(10f * density);
                 return;

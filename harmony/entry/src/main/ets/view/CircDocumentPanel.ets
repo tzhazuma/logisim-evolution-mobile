@@ -7,17 +7,20 @@ import { CircXmlReader } from '../core/CircXmlReader';
 import {
   CircuitMappingResult,
   MappedComponent,
+  MappedWiringState,
   PinBinding,
   ProbeBinding
 } from '../core/CircSimulationMapper';
 import { mapExpandedProject } from '../core/ExpandedProjectMapper';
 import type { Point } from '../core/Net';
 import { Simulator, SimulationResult } from '../core/Simulator';
-import { TimedSimulation } from '../core/TimedSimulation';
+import { TimedSimulation, TimedSnapshot } from '../core/TimedSimulation';
 import { Value } from '../core/Value';
+import { ClockState } from '../core/WiringStateComponents';
 import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ChronogramPanel } from './ChronogramPanel';
 import { CircPngExporter } from './CircImageExport';
+import { SIM_SPEEDS, SimulationController } from './SimulationController';
 import { TruthTablePanel } from './TruthTablePanel';
 
 const EXAMPLE_FILE: string = 'half-adder.circ';
@@ -37,6 +40,33 @@ interface Box {
   h: number;
 }
 
+@Component
+struct CircActionButton {
+  label: string = '';
+  highlighted: boolean = false;
+  onTap: () => void = () => {};
+
+  build() {
+    Column() {
+      Text(this.label)
+        .fontSize(13)
+        .fontColor(this.highlighted ? '#0b1220' : '#cbd5e1')
+        .fontWeight(this.highlighted ? 700 : 400)
+        .textAlign(TextAlign.Center)
+        .maxLines(1)
+        .width('100%')
+        .padding({ top: 9, bottom: 9 })
+        .backgroundColor(this.highlighted ? '#38bdf8' : '#111c2e')
+        .borderRadius(9)
+        .onClick(() => {
+          this.onTap();
+        })
+    }
+    .width('25%')
+    .padding({ left: 3, right: 3, top: 3, bottom: 3 })
+  }
+}
+
 /**
  * View and controller for one parsed .circ document mapped onto the
  * Simulator. Draws the original circuit geometry, toggles input pins on tap
@@ -50,6 +80,10 @@ export struct CircDocumentPanel {
   @State circuitNames: string[] = [];
   @State circuitChooser: boolean = false;
   @State analysisMode: string = '';
+  @State running: boolean = false;
+  @State tickCount: number = 0;
+  @State elapsedMs: number = 0;
+  @State speedIndex: number = 1;
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -58,6 +92,7 @@ export struct CircDocumentPanel {
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private store: CircFileStore | null = null;
   private timedSimulation: TimedSimulation | null = null;
+  private controller: SimulationController = new SimulationController();
 
   project: CircProject | null = null;
   circuit: CircCircuit | null = null;
@@ -96,6 +131,8 @@ export struct CircDocumentPanel {
   }
 
   aboutToDisappear(): void {
+    this.stopAuto();
+    this.controller.bind(null, 1);
     this.analysisMode = '';
   }
 
@@ -109,6 +146,7 @@ export struct CircDocumentPanel {
       this.status = '没有可用的电路工程';
       return;
     }
+    this.stopAuto();
     this.circuitChooser = false;
     this.analysisMode = mode;
   }
@@ -118,6 +156,7 @@ export struct CircDocumentPanel {
     if (this.busy) {
       return;
     }
+    this.stopAuto();
     this.busy = true;
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -138,6 +177,7 @@ export struct CircDocumentPanel {
 
   /** Parses .circ text and replaces the current document. */
   loadText(text: string, sourceLabel: string = ''): void {
+    this.stopAuto();
     try {
       const project: CircProject = CircXmlReader.read(text);
       this.applyProject(project, project.mainName,
@@ -150,6 +190,7 @@ export struct CircDocumentPanel {
 
   /** Replaces the current document with an already parsed project. */
   setProject(project: CircProject, circuitName: string = ''): void {
+    this.stopAuto();
     this.applyProject(project, circuitName, '已读取 .circ 文档');
     this.redraw();
   }
@@ -164,6 +205,7 @@ export struct CircDocumentPanel {
 
   /** Opens a .circ document through CircFileStore's system picker. */
   async openFile(): Promise<void> {
+    this.stopAuto();
     const store: CircFileStore | null = this.ensureStore();
     if (store === null) {
       this.status = '无法获取应用上下文';
@@ -417,26 +459,11 @@ export struct CircDocumentPanel {
     try {
       const result: SimulationResult = this.timedSimulation !== null ?
         this.timedSimulation.simulate().result : simulator.run();
-      this.simulation = result;
-      let text: string = '';
-      for (let i: number = 0; i < mapping.probes.length; i++) {
-        const probe: ProbeBinding = mapping.probes[i];
-        if (text.length > 0) {
-          text += '   ';
-        }
-        text += (probe.label.length > 0 ? probe.label : probe.componentId) + ' = ' +
-          mapping.readSimulatedProbe(probe.label, result).toBinaryString();
-      }
-      this.outputText = text;
-      const a: string = CircDocumentPanel.pinText(mapping, 'A');
-      const b: string = CircDocumentPanel.pinText(mapping, 'B');
-      if (result.oscillatingNetIds.length > 0) {
-        this.simText = '振荡';
-      } else {
-        this.simText = '已稳定 · A=' + a + ' B=' + b;
-      }
-      if (result.oscillatingNetIds.length > 0) {
-        this.status = '仿真振荡：' + result.oscillatingNetIds.length + ' 条网络未稳定';
+      this.applyResult(result);
+      const timed: TimedSimulation | null = this.timedSimulation;
+      if (timed !== null) {
+        this.tickCount = timed.ticks();
+        this.elapsedMs = timed.millis();
       }
     } catch (err) {
       this.simulation = null;
@@ -444,6 +471,164 @@ export struct CircDocumentPanel {
       this.outputText = 'S = -   C = -';
       this.status = '仿真失败：' + CircDocumentPanel.describe(err);
     }
+  }
+
+  private applyResult(result: SimulationResult): void {
+    this.simulation = result;
+    const mapping: CircuitMappingResult | null = this.mapping;
+    if (mapping === null) {
+      return;
+    }
+    let text: string = '';
+    for (let i: number = 0; i < mapping.probes.length; i++) {
+      const probe: ProbeBinding = mapping.probes[i];
+      if (text.length > 0) {
+        text += '   ';
+      }
+      text += (probe.label.length > 0 ? probe.label : probe.componentId) + ' = ' +
+        mapping.readSimulatedProbe(probe.label, result).toBinaryString();
+    }
+    this.outputText = text;
+    const a: string = CircDocumentPanel.pinText(mapping, 'A');
+    const b: string = CircDocumentPanel.pinText(mapping, 'B');
+    if (result.oscillatingNetIds.length > 0) {
+      this.simText = '振荡';
+      this.status = '仿真振荡：' + result.oscillatingNetIds.length + ' 条网络未稳定';
+    } else {
+      this.simText = '已稳定 · A=' + a + ' B=' + b;
+    }
+  }
+
+  private applySnapshot(snapshot: TimedSnapshot): void {
+    this.tickCount = snapshot.ticks;
+    this.elapsedMs = snapshot.millis;
+    this.applyResult(snapshot.result);
+  }
+
+  private stopAuto(): void {
+    this.controller.pause();
+    this.running = false;
+  }
+
+  private speedText(): string {
+    return SIM_SPEEDS[this.controller.speedIndex()] + 'x';
+  }
+
+  /** Starts or pauses automatic one-tick advancement. */
+  toggleRun(): void {
+    if (this.controller.isRunning()) {
+      this.stopAuto();
+      this.status = '已暂停 @ tick ' + this.tickCount + ' · ' + this.elapsedMs + ' ms';
+      this.redraw();
+      return;
+    }
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    const started: boolean = this.controller.start(
+      (snapshot: TimedSnapshot): void => {
+        this.applySnapshot(snapshot);
+        this.redraw();
+      },
+      (message: string): void => {
+        this.running = false;
+        this.status = '仿真失败：' + message;
+        this.redraw();
+      });
+    if (!started) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    this.running = true;
+    this.status = '运行中 @ ' + this.speedText() + ' · ' + this.controller.intervalMs() + ' ms/tick';
+    this.redraw();
+  }
+
+  /** Advances exactly one tick (1 tick / 1 ms) and pauses auto-advance. */
+  stepSimulation(): void {
+    this.stopAuto();
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    try {
+      const snapshot: TimedSnapshot | null = this.controller.step();
+      if (snapshot === null) {
+        return;
+      }
+      this.applySnapshot(snapshot);
+      this.status = '单步 @ tick ' + snapshot.ticks + ' · ' + snapshot.millis + ' ms';
+    } catch (err) {
+      this.status = '仿真失败：' + CircDocumentPanel.describe(err);
+    }
+    this.redraw();
+  }
+
+  /** Advances one clock half-period (at least one tick) and pauses. */
+  stepHalfPeriod(): void {
+    this.stopAuto();
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    try {
+      const delta: number = this.controller.getHalfStepTicks();
+      const snapshot: TimedSnapshot | null = this.controller.stepHalfPeriod();
+      if (snapshot === null) {
+        return;
+      }
+      this.applySnapshot(snapshot);
+      this.status = '半周期 +' + delta + ' tick @ tick ' + snapshot.ticks + ' · ' +
+        snapshot.millis + ' ms';
+    } catch (err) {
+      this.status = '仿真失败：' + CircDocumentPanel.describe(err);
+    }
+    this.redraw();
+  }
+
+  /** Stops auto-advance and resets Clock/POR time through resetTime(). */
+  resetSimulationTime(): void {
+    this.stopAuto();
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    try {
+      const snapshot: TimedSnapshot | null = this.controller.resetTime();
+      this.running = false;
+      if (snapshot === null) {
+        return;
+      }
+      this.applySnapshot(snapshot);
+      this.status = '已重置时间 @ tick 0 · 0 ms';
+    } catch (err) {
+      this.status = '重置失败：' + CircDocumentPanel.describe(err);
+    }
+    this.redraw();
+  }
+
+  selectSpeed(index: number): void {
+    this.controller.setSpeedIndex(index);
+    this.speedIndex = this.controller.speedIndex();
+    if (this.running) {
+      this.status = '运行中 @ ' + this.speedText() + ' · ' + this.controller.intervalMs() + ' ms/tick';
+    }
+  }
+
+  private static clockHalfStepTicks(mapping: CircuitMappingResult): number {
+    let best: number = 0;
+    const entries: MappedWiringState[] = mapping.wiringStates;
+    for (let i: number = 0; i < entries.length; i++) {
+      const clock: ClockState | null = mapping.clockStateById(entries[i].componentId);
+      if (clock !== null) {
+        const half: number = Math.max(1, Math.floor(clock.getPeriodTicks() / 2));
+        if (best === 0 || half < best) {
+          best = half;
+        }
+      }
+    }
+    return best > 0 ? best : 1;
   }
 
   /** Redraws wires and components at the current pan/zoom. */
@@ -474,6 +659,8 @@ export struct CircDocumentPanel {
   }
 
   private applyProject(project: CircProject, circuitName: string, okMessage: string): void {
+    this.stopAuto();
+    this.controller.bind(null, 1);
     try {
       const mapping: CircuitMappingResult = mapExpandedProject(project, circuitName);
       const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
@@ -487,14 +674,23 @@ export struct CircDocumentPanel {
       this.mapping = mapping;
       this.simulator = simulator;
       this.timedSimulation = new TimedSimulation(mapping);
+      this.timedSimulation.resetTime();
+      this.controller.bind(this.timedSimulation, CircDocumentPanel.clockHalfStepTicks(mapping));
       this.computeWireNets();
       this.simulation = null;
+      this.tickCount = 0;
+      this.elapsedMs = 0;
       this.runSimulation();
-      if (!this.status.startsWith('仿真失败')) {
+      if (!this.status.startsWith('仿真失败') && !this.simText.startsWith('振荡')) {
         this.status = okMessage + '：' + (this.circuit !== null ? this.circuit.name : '');
       }
       this.fitView();
     } catch (err) {
+      this.timedSimulation = null;
+      this.simulation = null;
+      this.controller.bind(null, 1);
+      this.tickCount = 0;
+      this.elapsedMs = 0;
       this.status = '映射失败：' + CircDocumentPanel.describe(err);
       this.simText = '映射失败';
       this.outputText = 'S = -   C = -';
@@ -985,7 +1181,29 @@ export struct CircDocumentPanel {
         .fontWeight(600)
         .fontColor('#7dd3fc')
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 6 })
+        .padding({ left: 16, right: 16, bottom: 4 })
+
+      Row({ space: 8 }) {
+        Text(this.running ? '运行中' : '已暂停')
+          .fontSize(11)
+          .fontWeight(600)
+          .fontColor(this.running ? '#4ade80' : '#fbbf24')
+          .backgroundColor(this.running ? '#10281c' : '#2b2415')
+          .borderRadius(9)
+          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+        Text('tick ' + this.tickCount + ' · ' + this.elapsedMs + ' ms')
+          .fontSize(11)
+          .fontColor('#9fb3c8')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text('速度 ' + this.speedText())
+          .fontSize(11)
+          .fontColor('#9fb3c8')
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 16, right: 16, bottom: 6 })
 
       if (this.circuitChooser) {
         Scroll() {
@@ -1022,118 +1240,119 @@ export struct CircDocumentPanel {
           })
       }
 
-      Row({ space: 8 }) {
-        Text('打开')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
-            this.openFile();
-          })
-        Text('导出')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
-            this.exportFile();
-          })
-        Text('适应视图')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
-            this.fitView();
-          })
-        Text('步进')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
-            if (this.timedSimulation !== null) {
-              this.timedSimulation.advanceTime(1, 1);
-              this.runSimulation();
-              this.redraw();
-            }
-          })
-        Text('电路')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
-            this.circuitChooser = !this.circuitChooser;
-          })
-        Text('返回')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
-            this.onBack();
-          })
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        CircActionButton({
+          label: this.running ? '暂停' : '开始',
+          highlighted: this.running,
+          onTap: (): void => {
+            this.toggleRun();
+          }
+        })
+        CircActionButton({
+          label: '单步',
+          onTap: (): void => {
+            this.stepSimulation();
+          }
+        })
+        CircActionButton({
+          label: '半周期',
+          onTap: (): void => {
+            this.stepHalfPeriod();
+          }
+        })
+        CircActionButton({
+          label: '重置时间',
+          onTap: (): void => {
+            this.resetSimulationTime();
+          }
+        })
+        CircActionButton({
+          label: '0.5x',
+          highlighted: this.speedIndex === 0,
+          onTap: (): void => {
+            this.selectSpeed(0);
+          }
+        })
+        CircActionButton({
+          label: '1x',
+          highlighted: this.speedIndex === 1,
+          onTap: (): void => {
+            this.selectSpeed(1);
+          }
+        })
+        CircActionButton({
+          label: '2x',
+          highlighted: this.speedIndex === 2,
+          onTap: (): void => {
+            this.selectSpeed(2);
+          }
+        })
+        CircActionButton({
+          label: '4x',
+          highlighted: this.speedIndex === 3,
+          onTap: (): void => {
+            this.selectSpeed(3);
+          }
+        })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+      .padding({ left: 13, right: 13, top: 6 })
 
-      Row({ space: 8 }) {
-        Text('真值表')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        CircActionButton({
+          label: '打开',
+          onTap: (): void => {
+            this.openFile();
+          }
+        })
+        CircActionButton({
+          label: '导出',
+          onTap: (): void => {
+            this.exportFile();
+          }
+        })
+        CircActionButton({
+          label: '适应视图',
+          onTap: (): void => {
+            this.fitView();
+          }
+        })
+        CircActionButton({
+          label: '电路',
+          highlighted: this.circuitChooser,
+          onTap: (): void => {
+            this.stopAuto();
+            this.circuitChooser = !this.circuitChooser;
+          }
+        })
+        CircActionButton({
+          label: '返回',
+          onTap: (): void => {
+            this.stopAuto();
+            this.onBack();
+          }
+        })
+        CircActionButton({
+          label: '真值表',
+          onTap: (): void => {
             this.openAnalysis('truth');
-          })
-        Text('波形')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
+          }
+        })
+        CircActionButton({
+          label: '波形',
+          onTap: (): void => {
             this.openAnalysis('chrono');
-          })
-        Text('图片')
-          .fontSize(13)
-          .fontColor('#cbd5e1')
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9 })
-          .backgroundColor('#111c2e')
-          .borderRadius(9)
-          .onClick(() => {
+          }
+        })
+        CircActionButton({
+          label: '图片',
+          onTap: (): void => {
             this.exportImage();
-          })
+          }
+        })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 12 })
+      .padding({ left: 13, right: 13, top: 2, bottom: 9 })
     }
     .width('100%')
     .height('100%')

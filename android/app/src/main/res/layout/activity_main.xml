@@ -25,6 +25,19 @@
         android:layout_weight="1" />
 
     <TextView
+        android:id="@+id/selected_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="14dp"
+        android:paddingTop="6dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="6dp"
+        android:text="@string/selected_none"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp" />
+
+    <TextView
         android:id="@+id/hint_text"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -88,6 +101,26 @@
                     android:id="@+id/btn_redo"
                     style="@style/Widget.LogisimMobile.Button"
                     android:text="@string/btn_redo" />
+
+                <Button
+                    android:id="@+id/btn_edit_label"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_edit_label" />
+
+                <Button
+                    android:id="@+id/btn_copy"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_copy" />
+
+                <Button
+                    android:id="@+id/btn_paste"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_paste" />
+
+                <Button
+                    android:id="@+id/btn_duplicate"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_duplicate" />
 
                 <Button
                     android:id="@+id/btn_fit"

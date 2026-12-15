@@ -41,6 +41,20 @@
     <string name="toast_wire_source">已选择「%1$s」，请点击目标输入端口</string>
     <string name="toast_cancel_wire">已取消连线</string>
     <string name="toast_oscillating">检测到振荡：电路状态无法稳定</string>
+    <string name="toast_no_selection">请先选中一个组件</string>
+    <string name="toast_clipboard_empty">剪贴板为空，请先复制组件</string>
+    <string name="toast_copied">已复制「%1$s」</string>
+    <string name="toast_pasted">已粘贴新组件「%1$s」</string>
+    <string name="toast_duplicated">已创建副本「%1$s」</string>
+
+    <string name="btn_edit_label">改名</string>
+    <string name="btn_copy">复制</string>
+    <string name="btn_paste">粘贴</string>
+    <string name="btn_duplicate">创建副本</string>
+    <string name="selected_none">未选中组件</string>
+    <string name="selected_format">已选中：%1$s（%2$s）</string>
+    <string name="dialog_label_title">编辑标签（%1$s）</string>
+    <string name="dialog_label_empty_policy">留空将清除自定义标签，显示默认类型名</string>
 
     <string name="status_format">%1$s · %2$d 个组件 · %3$d 条连线 · 迭代 %4$d 次</string>
     <string name="status_oscillating"> · 检测到振荡</string>
@@ -52,7 +66,17 @@
     <string name="circ_export">导出</string>
     <string name="circ_back">返回</string>
     <string name="circ_select">切换电路</string>
-    <string name="circ_step">时钟步进</string>
+    <string name="circ_start">开始</string>
+    <string name="circ_pause">暂停</string>
+    <string name="circ_step">单步</string>
+    <string name="circ_half_cycle">半周期</string>
+    <string name="circ_reset_time">重置时间</string>
+    <string name="circ_speed_button">速度 1x</string>
+    <string name="circ_speed">速度 %1$s</string>
+    <string name="circ_running">运行中</string>
+    <string name="circ_paused">已暂停</string>
+    <string name="circ_sim_idle">未载入电路</string>
+    <string name="circ_sim_status">%1$s · tick %2$d · %3$d ms · 速度 %4$s</string>
     <string name="circ_truth">真值表</string>
     <string name="circ_wave">波形</string>
     <string name="circ_none">请先打开一个工程</string>
@@ -63,4 +87,33 @@
     <string name="circ_image_error">无法导出图片：%1$s</string>
     <string name="circ_error">无法读取工程：%1$s</string>
     <string name="circ_status">%1$s · %2$d 个组件 · %3$d 段导线 · 迭代 %4$d 次</string>
+
+    <string name="truth_kmap_button">K图</string>
+    <string name="truth_table_button">真值表</string>
+    <string name="truth_kmap_output_hint">选择输出列</string>
+    <string name="truth_kmap_limit">输入位数 %1$d 超过 K 图上限 %2$d：K 图仅支持 1–%2$d 个输入变量，请切回真值表查看</string>
+    <string name="truth_kmap_detail">K 图 · 输出 %1$s · 输入 %2$s</string>
+
+    <string name="chrono_filter_hint">按标签过滤信号</string>
+    <string name="chrono_filter_clear">清空搜索</string>
+    <string name="chrono_signals">信号</string>
+    <string name="chrono_cursor_mode">游标</string>
+    <string name="chrono_cursor_mode_on">游标中</string>
+    <string name="chrono_cursor_hint">点击或拖动波形设置时间游标</string>
+    <string name="chrono_cursor_prefix">游标 tick %1$d</string>
+    <string name="chrono_select_title">选择显示信号</string>
+    <string name="chrono_select_all">全选</string>
+    <string name="chrono_select_none">全不选</string>
+    <string name="chrono_select_empty_toast">已清空选择：当前没有显示信号</string>
+    <string name="chrono_empty_no_signals">没有可显示的 Pin 或探针信号</string>
+    <string name="chrono_empty_selection">未选择任何信号，请点击“信号”选择要显示的信号</string>
+    <string name="chrono_empty_filter">当前搜索没有匹配的信号，清空搜索可恢复</string>
+    <string name="chrono_export_title">导出 CSV</string>
+    <string name="chrono_export_visible">当前可见信号</string>
+    <string name="chrono_export_all">全部信号</string>
+    <string name="chrono_export_empty_selection">未选择任何信号，无法导出当前可见信号</string>
+    <string name="chrono_export_empty_filter">当前搜索没有匹配的信号，无法导出当前可见信号</string>
+    <string name="chrono_export_no_signals">当前电路没有可导出的信号</string>
+    <string name="chrono_export_done">CSV 已导出</string>
+    <string name="chrono_not_loaded">请先载入电路</string>
 </resources>

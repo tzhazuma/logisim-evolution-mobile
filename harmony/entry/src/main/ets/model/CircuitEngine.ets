@@ -492,12 +492,24 @@ export function simulate(circuit: Circuit): SimResult {
 /* Editing engine                                                      */
 /* ------------------------------------------------------------------ */
 
+export interface ClipboardComponent {
+  type: CompType;
+  label: string;
+  x: number;
+  y: number;
+  value: boolean;
+}
+
+export const PASTE_OFFSET: number = 40;
+
 export class CircuitEngine {
   circuit: Circuit = emptyCircuit();
   sim: SimResult = new SimResult();
   private idSeq: number = 0;
   private history: CircuitEditHistory = new CircuitEditHistory(100);
   private dragSnapshot: CircuitSnapshot | null = null;
+  private clipboard: ClipboardComponent | null = null;
+  private pasteCount: number = 0;
 
   constructor() {
     this.loadSample();
@@ -659,6 +671,91 @@ export class CircuitEngine {
       x: Math.round(x),
       y: Math.round(y),
       value: false
+    };
+    this.circuit.components.push(comp);
+    this.history.record(before);
+    this.recompute();
+    return comp;
+  }
+
+  /** Renames one component; returns false when the component is missing, the
+   *  trimmed label is empty, or the label is unchanged. Records one history item. */
+  renameComponent(id: string, label: string): boolean {
+    const comp: Component | undefined = this.findById(id);
+    if (comp === undefined) {
+      return false;
+    }
+    const cleaned: string = label.trim();
+    if (cleaned.length === 0 || cleaned === comp.label) {
+      return false;
+    }
+    const before: CircuitSnapshot = this.captureSnapshot();
+    comp.label = cleaned;
+    this.history.record(before);
+    this.recompute();
+    return true;
+  }
+
+  hasClipboard(): boolean {
+    return this.clipboard !== null;
+  }
+
+  /** Copies a component into the in-app clipboard without touching history. */
+  copyComponent(id: string): boolean {
+    const comp: Component | undefined = this.findById(id);
+    if (comp === undefined) {
+      return false;
+    }
+    this.clipboard = {
+      type: comp.type,
+      label: comp.label,
+      x: comp.x,
+      y: comp.y,
+      value: comp.value
+    };
+    this.pasteCount = 0;
+    return true;
+  }
+
+  /** Pastes the clipboard as a new id at a cascading offset with no wires.
+   *  Records one history item and returns the new component. */
+  pasteClipboard(): Component | null {
+    if (this.clipboard === null) {
+      return null;
+    }
+    const src: ClipboardComponent = this.clipboard;
+    const before: CircuitSnapshot = this.captureSnapshot();
+    this.pasteCount++;
+    const offset: number = PASTE_OFFSET * this.pasteCount;
+    const comp: Component = {
+      id: this.computeId(src.type),
+      type: src.type,
+      label: src.label,
+      x: Math.round(src.x + offset),
+      y: Math.round(src.y + offset),
+      value: src.type === 'input' ? src.value : false
+    };
+    this.circuit.components.push(comp);
+    this.history.record(before);
+    this.recompute();
+    return comp;
+  }
+
+  /** Creates an independent duplicate of a component with a new id and offset,
+   *  without copying any connections. Records one history item. */
+  duplicateComponent(id: string): Component | null {
+    const source: Component | undefined = this.findById(id);
+    if (source === undefined) {
+      return null;
+    }
+    const before: CircuitSnapshot = this.captureSnapshot();
+    const comp: Component = {
+      id: this.computeId(source.type),
+      type: source.type,
+      label: source.label,
+      x: Math.round(source.x + PASTE_OFFSET),
+      y: Math.round(source.y + PASTE_OFFSET),
+      value: source.type === 'input' ? source.value : false
     };
     this.circuit.components.push(comp);
     this.history.record(before);

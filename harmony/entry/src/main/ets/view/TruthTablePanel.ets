@@ -14,6 +14,7 @@ import {
 } from '../core/BooleanExpression';
 import { MAX_TRUTH_TABLE_INPUTS, Row as TruthTableRow, TruthTable } from '../core/TruthTable';
 import { Value } from '../core/Value';
+import { KarnaughMapPanel } from './KarnaughMapPanel';
 
 const BACKGROUND_COLOR: string = '#0b1220';
 const PANEL_COLOR: string = '#111c2e';
@@ -143,6 +144,9 @@ export struct TruthTablePanel {
   @State showChooser: boolean = false;
   @State cellWidth: number = 64;
   @State tableWidth: number = 0;
+  @State hasTable: boolean = false;
+  @State showKarnaugh: boolean = false;
+  private currentTable: TruthTable | null = null;
 
   aboutToAppear(): void {
     const names: string[] = this.project !== null ? this.project.circuitNames() : [];
@@ -176,6 +180,9 @@ export struct TruthTablePanel {
     this.rows = [];
     this.expressions = [];
     this.tableWidth = 0;
+    this.hasTable = false;
+    this.showKarnaugh = false;
+    this.currentTable = null;
 
     const project: CircProject | null = this.project;
     if (project === null || project === undefined) {
@@ -331,6 +338,8 @@ export struct TruthTablePanel {
       this.expressions = expressionItems;
       this.cellWidth = cellWidth;
       this.tableWidth = cellWidth * (inputNames.length + outputNames.length) + 2;
+      this.currentTable = table;
+      this.hasTable = true;
       this.status = '已生成 ' + tableRows.length + ' 行 · ' + inputNames.length +
         ' 位输入 · ' + outputs.length + ' 个输出';
     } catch (err) {
@@ -457,6 +466,13 @@ export struct TruthTablePanel {
         .borderRadius(12)
         .layoutWeight(1)
         .width('92%')
+      } else if (this.showKarnaugh && this.hasTable && this.currentTable !== null) {
+        KarnaughMapPanel({
+          table: this.currentTable as TruthTable,
+          onBackToTable: (): void => {
+            this.showKarnaugh = false;
+          }
+        })
       } else {
         Column() {
           Text('输出逐位显示 0 / 1 / X / E；下方按输出列给出布尔表达式（SOP）')
@@ -582,6 +598,20 @@ export struct TruthTablePanel {
       }
 
       Row({ space: 8 }) {
+        if (this.hasTable) {
+          Text(this.showKarnaugh ? '返回表格' : 'K 图')
+            .fontSize(13)
+            .fontColor(this.showKarnaugh ? '#0b1220' : '#cbd5e1')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .padding({ top: 9, bottom: 9 })
+            .backgroundColor(this.showKarnaugh ? '#7dd3fc' : PANEL_COLOR)
+            .borderRadius(9)
+            .onClick(() => {
+              this.showChooser = false;
+              this.showKarnaugh = !this.showKarnaugh;
+            })
+        }
         Text('切换电路')
           .fontSize(13)
           .fontColor('#cbd5e1')

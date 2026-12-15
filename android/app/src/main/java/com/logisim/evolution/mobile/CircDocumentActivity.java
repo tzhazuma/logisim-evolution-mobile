@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,10 +40,28 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     }
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final CircSimulationController controller = new CircSimulationController(
+            new CircSimulationController.Scheduler() {
+                @Override
+                public void schedule(Runnable task, long delayMillis) {
+                    handler.removeCallbacks(task);
+                    handler.postDelayed(task, delayMillis);
+                }
+
+                @Override
+                public void cancel(Runnable task) {
+                    handler.removeCallbacks(task);
+                }
+            });
     private CircFileStore store;
     private CircDocumentView canvas;
     private TextView status;
+    private TextView simStatus;
     private TextView outputs;
+    private Button startButton;
+    private Button speedButton;
+    private int loadGeneration;
     private CircProject project;
     private CircProject.Circuit circuit;
     private CircSimulationMapper.MappingResult mapping;
@@ -59,18 +80,45 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         store = new CircFileStore(this);
         canvas = findViewById(R.id.circ_canvas);
         status = findViewById(R.id.circ_status);
+        simStatus = findViewById(R.id.circ_sim_status);
         outputs = findViewById(R.id.circ_outputs);
+        startButton = findViewById(R.id.btn_circ_start);
+        speedButton = findViewById(R.id.btn_circ_speed);
+        controller.setListener(new CircSimulationController.Listener() {
+            @Override
+            public void onAutoTick(TimedSimulation.Snapshot snapshot) {
+                if (!isAlive()) {
+                    controller.pause();
+                    return;
+                }
+                try {
+                    applyResult(snapshot.result());
+                } catch (RuntimeException error) {
+                    controller.pause();
+                    showError(error);
+                    return;
+                }
+                updateRunControls();
+            }
+
+            @Override
+            public void onSimulationError(RuntimeException error) {
+                if (isAlive()) {
+                    updateRunControls();
+                    showError(error);
+                }
+            }
+        });
         canvas.setListener(this);
         findViewById(R.id.btn_circ_open).setOnClickListener(view -> openProject());
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
         findViewById(R.id.btn_circ_image).setOnClickListener(view -> exportImageDocument());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
-        findViewById(R.id.btn_circ_step).setOnClickListener(view -> {
-            if (timedSimulation != null) {
-                timedSimulation.advanceTime(1, 1);
-                recompute();
-            }
-        });
+        startButton.setOnClickListener(view -> toggleRun());
+        findViewById(R.id.btn_circ_step).setOnClickListener(view -> stepSimulation(false));
+        findViewById(R.id.btn_circ_half_cycle).setOnClickListener(view -> stepSimulation(true));
+        findViewById(R.id.btn_circ_reset_time).setOnClickListener(view -> resetSimulationTime());
+        findViewById(R.id.btn_circ_speed).setOnClickListener(view -> cycleSpeed());
         findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
         findViewById(R.id.btn_circ_truth).setOnClickListener(view -> {
             if (project != null && circuit != null) {
@@ -85,22 +133,31 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         final CircProject pending = pendingProject;
         pendingProject = null;
         if (pending != null) {
-            io.execute(() -> showProject(pending));
+            final int generation = beginLoad();
+            io.execute(() -> showProject(pending, generation));
         } else if (getIntent().getData() == null) {
             loadSample();
         } else {
             loadUri(getIntent().getData());
         }
+        updateRunControls();
     }
 
     private void loadSample() {
+        final int generation = beginLoad();
         io.execute(() -> {
             try (InputStream input = getAssets().open("half-adder.circ")) {
-                showProject(CircXmlReader.read(input));
+                showProject(CircXmlReader.read(input), generation);
             } catch (IOException | RuntimeException error) {
-                showError(error);
+                showErrorIfCurrent(error, generation);
             }
         });
+    }
+
+    private int beginLoad() {
+        controller.pause();
+        updateRunControls();
+        return ++loadGeneration;
     }
 
     private void openProject() {
@@ -127,22 +184,34 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void selectCircuit(String name) {
         final CircProject loaded = project;
+        final int generation = beginLoad();
         io.execute(() -> {
             try {
                 final CircProject.Circuit selected = loaded.circuit(name);
                 final CircSimulationMapper.MappingResult mapped =
                         SubcircuitExpander.expand(loaded, name);
                 runOnUiThread(() -> {
-                    circuit = selected;
-                    mapping = mapped;
-                    timedSimulation = new TimedSimulation(mapped);
-                    canvas.setCircuit(selected);
-                    recompute();
+                    if (generation != loadGeneration || !isAlive()) {
+                        return;
+                    }
+                    applyCircuit(loaded, selected, mapped);
                 });
             } catch (RuntimeException error) {
-                showError(error);
+                showErrorIfCurrent(error, generation);
             }
         });
+    }
+
+    private void applyCircuit(CircProject loaded, CircProject.Circuit selected,
+            CircSimulationMapper.MappingResult mapped) {
+        project = loaded;
+        circuit = selected;
+        mapping = mapped;
+        timedSimulation = new TimedSimulation(mapped);
+        controller.attach(mapped, timedSimulation);
+        canvas.setCircuit(selected);
+        recompute();
+        updateRunControls();
     }
 
     private void exportProject() {
@@ -250,17 +319,18 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     }
 
     private void loadUri(Uri uri) {
+        final int generation = beginLoad();
         status.setText(R.string.circ_loading);
         io.execute(() -> {
             try {
-                showProject(store.readProject(uri));
+                showProject(store.readProject(uri), generation);
             } catch (IOException | RuntimeException error) {
-                showError(error);
+                showErrorIfCurrent(error, generation);
             }
         });
     }
 
-    private void showProject(CircProject loaded) {
+    private void showProject(CircProject loaded, int generation) {
         final CircProject.Circuit main;
         final CircSimulationMapper.MappingResult mapped;
         try {
@@ -271,16 +341,14 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
             mapped = SubcircuitExpander.expand(loaded, main.name());
         } catch (IOException | RuntimeException error) {
-            showError(error);
+            showErrorIfCurrent(error, generation);
             return;
         }
         runOnUiThread(() -> {
-            project = loaded;
-            circuit = main;
-            mapping = mapped;
-            timedSimulation = new TimedSimulation(mapped);
-            canvas.setCircuit(main);
-            recompute();
+            if (generation != loadGeneration || !isAlive()) {
+                return;
+            }
+            applyCircuit(loaded, main, mapped);
         });
     }
 
@@ -309,13 +377,78 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         recompute();
     }
 
-    private void recompute() {
-        try {
-            simulation = timedSimulation.simulate().result();
-        } catch (RuntimeException error) {
-            showError(error);
+    private void toggleRun() {
+        if (!controller.hasSimulation()) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
             return;
         }
+        if (controller.isRunning()) {
+            controller.pause();
+        } else {
+            controller.start();
+        }
+        updateRunControls();
+    }
+
+    private void stepSimulation(boolean halfCycle) {
+        if (!controller.hasSimulation()) {
+            return;
+        }
+        controller.pause();
+        try {
+            final TimedSimulation.Snapshot snapshot = halfCycle
+                    ? controller.stepHalfCycle() : controller.stepTick();
+            applyResult(snapshot.result());
+        } catch (RuntimeException error) {
+            showError(error);
+        }
+        updateRunControls();
+    }
+
+    private void resetSimulationTime() {
+        if (!controller.hasSimulation()) {
+            return;
+        }
+        try {
+            final TimedSimulation.Snapshot snapshot = controller.resetTime();
+            applyResult(snapshot.result());
+        } catch (RuntimeException error) {
+            showError(error);
+        }
+        updateRunControls();
+    }
+
+    private void cycleSpeed() {
+        controller.cycleSpeed();
+        updateRunControls();
+    }
+
+    private void updateRunControls() {
+        if (startButton != null) {
+            startButton.setText(controller.isRunning() ? R.string.circ_pause : R.string.circ_start);
+        }
+        if (speedButton != null) {
+            speedButton.setText(getString(R.string.circ_speed, controller.speedLabel()));
+        }
+        updateSimStatus();
+    }
+
+    private void updateSimStatus() {
+        if (simStatus == null) {
+            return;
+        }
+        if (timedSimulation == null || circuit == null) {
+            simStatus.setText(R.string.circ_sim_idle);
+            return;
+        }
+        final String state = getString(controller.isRunning()
+                ? R.string.circ_running : R.string.circ_paused);
+        simStatus.setText(getString(R.string.circ_sim_status, state,
+                timedSimulation.ticks(), timedSimulation.millis(), controller.speedLabel()));
+    }
+
+    private void applyResult(Simulator.Result result) {
+        simulation = result;
         var text = new StringBuilder();
         for (int i = 0; i < circuit.components().size(); i++) {
             String id = "c" + i;
@@ -326,7 +459,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             if (info.kind() == CircSimulationMapper.Kind.INPUT_PIN) {
                 canvas.setComponentValue(i, mapping.pinValue(id));
             } else if (info.kind() == CircSimulationMapper.Kind.OUTPUT_PIN) {
-                var value = mapping.read(simulation, id);
+                var value = mapping.read(result, id);
                 canvas.setComponentValue(i, value);
                 if (text.length() > 0) {
                     text.append("   ");
@@ -336,20 +469,56 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
         }
         status.setText(getString(R.string.circ_status, circuit.name(),
-                circuit.components().size(), circuit.wires().size(), simulation.iterations()));
+                circuit.components().size(), circuit.wires().size(), result.iterations()));
         outputs.setText(text);
+        updateSimStatus();
         canvas.invalidate();
+    }
+
+    private void recompute() {
+        if (timedSimulation == null || circuit == null || mapping == null) {
+            return;
+        }
+        try {
+            applyResult(timedSimulation.simulate().result());
+        } catch (RuntimeException error) {
+            showError(error);
+        }
+    }
+
+    private void showErrorIfCurrent(Exception error, int generation) {
+        if (generation != loadGeneration) {
+            return;
+        }
+        runOnUiThread(() -> {
+            if (generation == loadGeneration && isAlive()) {
+                showError(error);
+            }
+        });
     }
 
     private void showError(Exception error) {
         runOnUiThread(() -> {
+            if (!isAlive()) {
+                return;
+            }
             status.setText(getString(R.string.circ_error, error.getMessage()));
             Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
         });
     }
 
     @Override
+    protected void onPause() {
+        controller.pause();
+        handler.removeCallbacksAndMessages(null);
+        updateRunControls();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        controller.detach();
+        handler.removeCallbacksAndMessages(null);
         io.shutdownNow();
         super.onDestroy();
     }

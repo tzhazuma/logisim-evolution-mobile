@@ -4,8 +4,11 @@
  * Runs a mapped CircProject with TimedSimulation, one tick at a time, and
  * records every Pin's changing value into SignalTrace. All Pin timelines are
  * drawn on one Canvas; the retained samples are bounded so a long run stops
- * automatically with the most recent window kept intact. The CSV export is
- * the SignalTrace text written through the system document picker.
+ * automatically with the most recent window kept intact. A collapsible signal
+ * panel handles per-signal selection and independent label filtering, a
+ * draggable time cursor reports each visible signal's held value at a tick,
+ * and the CSV export writes those visible signals as a wide per-tick table
+ * through the system document picker.
  */
 
 import { common } from '@kit.AbilityKit';
@@ -15,8 +18,15 @@ import { CircFileError, CircFileErrorKind, CircFileStore } from '../core/CircFil
 import { CircProject } from '../core/CircProject';
 import { CircuitMappingResult, MappedComponent, MappedPort, PinBinding } from '../core/CircSimulationMapper';
 import { mapExpandedProject } from '../core/ExpandedProjectMapper';
+import {
+  buildChronogramCsv,
+  ChronogramCsvColumn,
+  matchesFilter,
+  traceValueAtTick,
+  visibleIndices
+} from '../core/ChronogramModel';
 import { SimulationResult } from '../core/Simulator';
-import { SignalTrace, TraceSample } from '../core/SignalTrace';
+import { SignalTrace, TraceSample, TraceTimeRange } from '../core/SignalTrace';
 import { TimedSimulation, TimedSnapshot } from '../core/TimedSimulation';
 import { Value } from '../core/Value';
 
@@ -31,6 +41,7 @@ const ZERO_COLOR: string = '#94a3b8';
 const UNKNOWN_COLOR: string = '#f59e0b';
 const ERROR_COLOR: string = '#f87171';
 const BUS_COLOR: string = '#38bdf8';
+const CURSOR_COLOR: string = '#fbbf24';
 
 const MAX_SAMPLES: number = 10000;
 const MAX_TICKS: number = 20000;
@@ -55,6 +66,38 @@ interface ChronogramRow {
   lastText: string;
 }
 
+/** One row in the signal multi-select panel. */
+class SignalPanelItem {
+  readonly index: number;
+  readonly label: string;
+  readonly width: number;
+  readonly output: boolean;
+  readonly selected: boolean;
+
+  constructor(index: number, label: string, width: number, output: boolean, selected: boolean) {
+    this.index = index;
+    this.label = label;
+    this.width = width;
+    this.output = output;
+    this.selected = selected;
+  }
+}
+
+/** One visible signal's value at the current time cursor. */
+class CursorValueItem {
+  readonly index: number;
+  readonly label: string;
+  readonly value: string;
+  readonly width: number;
+
+  constructor(index: number, label: string, value: string, width: number) {
+    this.index = index;
+    this.label = label;
+    this.value = value;
+    this.width = width;
+  }
+}
+
 /**
  * Embeddable Chronogram view.
  *
@@ -77,6 +120,13 @@ export struct ChronogramPanel {
   @State sampleCount: number = 0;
   @State zoomText: string = DEFAULT_PX_PER_TICK + ' px/tick';
   @State pinCount: number = 0;
+  @State cursorTick: number = -1;
+  @State selectedCount: number = 0;
+  @State visibleCount: number = 0;
+  @State signalItems: SignalPanelItem[] = [];
+  @State cursorItems: CursorValueItem[] = [];
+  @State signalsExpanded: boolean = false;
+  @State filterText: string = '';
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -92,7 +142,9 @@ export struct ChronogramPanel {
   private followLatest: boolean = true;
   private viewEndTick: number = 0;
   private touchActive: boolean = false;
+  private cursorDragActive: boolean = false;
   private lastTouchX: number = 0;
+  private selectedFlags: boolean[] = [];
 
   aboutToAppear(): void {
     this.loadProject(this.project, this.circuitName);
@@ -114,6 +166,13 @@ export struct ChronogramPanel {
     this.latestTick = 0;
     this.sampleCount = 0;
     this.pinCount = 0;
+    this.cursorTick = -1;
+    this.selectedFlags = [];
+    this.filterText = '';
+    this.selectedCount = 0;
+    this.visibleCount = 0;
+    this.signalItems = [];
+    this.cursorItems = [];
     this.followLatest = true;
     this.viewEndTick = 0;
     this.project = project;
@@ -121,6 +180,7 @@ export struct ChronogramPanel {
 
     if (project === null || project === undefined) {
       this.status = '没有可用的电路工程';
+      this.refreshViewState();
       this.redraw();
       return;
     }
@@ -132,8 +192,13 @@ export struct ChronogramPanel {
       this.timedSimulation = timed;
       this.rows = rows;
       this.pinCount = rows.length;
+      this.selectedFlags = [];
+      for (let i: number = 0; i < rows.length; i++) {
+        this.selectedFlags.push(true);
+      }
       if (rows.length === 0) {
         this.status = '电路中没有 Pin，无法记录时序';
+        this.refreshViewState();
         this.redraw();
         return;
       }
@@ -142,10 +207,15 @@ export struct ChronogramPanel {
       this.latestTick = snapshot.ticks;
       this.sampleCount = this.trace.size();
       this.status = '就绪：' + rows.length + ' 个 Pin · 时间 ' + snapshot.millis + ' ms';
+      this.refreshViewState();
     } catch (err) {
       this.mapping = null;
       this.timedSimulation = null;
       this.rows = [];
+      this.selectedFlags = [];
+      this.filterText = '';
+      this.cursorTick = -1;
+      this.refreshViewState();
       this.status = '映射失败：' + ChronogramPanel.describe(err);
     }
     this.redraw();
@@ -228,6 +298,8 @@ export struct ChronogramPanel {
       this.sampleCount = this.trace.size();
       this.followLatest = true;
       this.viewEndTick = 0;
+      this.cursorTick = -1;
+      this.refreshViewState();
       this.status = '已清空，时钟已归零';
     } catch (err) {
       this.status = '重置失败：' + ChronogramPanel.describe(err);
@@ -266,9 +338,37 @@ export struct ChronogramPanel {
       return;
     }
     if (this.trace.size() === 0) {
+      this.status = '没有可导出的样本';
       this.toast('没有可导出的样本');
       return;
     }
+    if (this.rows.length === 0) {
+      this.status = '电路中没有 Pin，无法导出';
+      this.toast('电路中没有 Pin');
+      return;
+    }
+    if (this.selectedCount === 0) {
+      this.status = '未选择任何信号，请先在信号面板中勾选';
+      this.toast('未选择任何信号');
+      return;
+    }
+    const visible: number[] = this.currentVisibleIndices();
+    if (visible.length === 0) {
+      this.status = '当前过滤下没有可见信号，请清空或修改过滤条件';
+      this.toast('当前过滤下没有可见信号');
+      return;
+    }
+    const columns: ChronogramCsvColumn[] = [];
+    for (let i: number = 0; i < visible.length; i++) {
+      const row: ChronogramRow = this.rows[visible[i]];
+      const column: ChronogramCsvColumn = { label: row.label, traceId: row.traceId };
+      columns.push(column);
+    }
+    const range: TraceTimeRange | null = this.trace.timeRange();
+    const startTick: number = range !== null ? range.start : 0;
+    const endTick: number = Math.max(this.latestTick, range !== null ? range.end : 0);
+    const csv: string = buildChronogramCsv(this.trace, columns, startTick, endTick);
+    const rowCount: number = endTick >= startTick ? endTick - startTick + 1 : 0;
     this.busyExport = true;
     try {
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -292,8 +392,8 @@ export struct ChronogramPanel {
         throw err as Error;
       }
       const store: CircFileStore = new CircFileStore(context);
-      await store.writeText(uri, this.trace.toCsv());
-      this.status = '已导出 ' + this.trace.size() + ' 条样本';
+      await store.writeText(uri, csv);
+      this.status = '已导出 ' + columns.length + ' 个可见信号 · ' + rowCount + ' 个 tick';
       this.toast('CSV 已保存');
     } catch (err) {
       if (err instanceof CircFileError &&
@@ -385,13 +485,30 @@ export struct ChronogramPanel {
     const touches: TouchObject[] = event.touches;
     if (event.type === TouchType.Down) {
       if (touches.length === 1) {
+        const tx: number = touches[0].x;
+        const ty: number = touches[0].y;
+        if (this.isInPlot(tx, ty) && this.rows.length > 0 && this.latestTick >= 0) {
+          this.cursorDragActive = true;
+          this.touchActive = false;
+          this.updateCursorFromX(tx);
+        } else {
+          this.touchActive = true;
+          this.cursorDragActive = false;
+          this.lastTouchX = tx;
+        }
+      } else if (touches.length >= 2) {
+        this.cursorDragActive = false;
         this.touchActive = true;
         this.lastTouchX = touches[0].x;
       }
       return;
     }
     if (event.type === TouchType.Move) {
-      if (!this.touchActive || touches.length !== 1) {
+      if (this.cursorDragActive && touches.length >= 1) {
+        this.updateCursorFromX(touches[0].x);
+        return;
+      }
+      if (!this.touchActive || touches.length < 1) {
         return;
       }
       const tx: number = touches[0].x;
@@ -410,10 +527,131 @@ export struct ChronogramPanel {
     }
     if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
       this.touchActive = false;
+      this.cursorDragActive = false;
       if (this.viewEndTick >= this.latestTick) {
         this.followLatest = true;
       }
     }
+  }
+
+  private isInPlot(x: number, y: number): boolean {
+    const w: number = this.canvasCtx.width;
+    return x >= LEFT_WIDTH && x <= Math.max(LEFT_WIDTH + 10, w - RIGHT_PAD) &&
+      y >= TOP_HEIGHT;
+  }
+
+  private viewEndTickNow(): number {
+    return this.followLatest ? this.latestTick :
+      ChronogramPanel.clamp(this.viewEndTick, 0, this.latestTick);
+  }
+
+  private viewStartTickNow(): number {
+    const w: number = this.canvasCtx.width;
+    const plotLeft: number = LEFT_WIDTH;
+    const plotRight: number = Math.max(plotLeft + 10, w - RIGHT_PAD);
+    const plotWidth: number = plotRight - plotLeft;
+    const endTick: number = this.viewEndTickNow();
+    return Math.max(0, endTick - plotWidth / this.pxPerTick);
+  }
+
+  private tickFromX(x: number): number {
+    const tick: number = this.viewStartTickNow() + (x - LEFT_WIDTH) / this.pxPerTick;
+    return Math.round(ChronogramPanel.clamp(tick, 0, Math.max(0, this.latestTick)));
+  }
+
+  private updateCursorFromX(x: number): void {
+    if (this.rows.length === 0) {
+      return;
+    }
+    const tick: number = this.tickFromX(x);
+    if (tick !== this.cursorTick) {
+      this.cursorTick = tick;
+      this.refreshViewState();
+    }
+    this.redraw();
+  }
+
+  private currentVisibleIndices(): number[] {
+    const labels: string[] = [];
+    for (let i: number = 0; i < this.rows.length; i++) {
+      labels.push(this.rows[i].label);
+    }
+    return visibleIndices(labels, this.selectedFlags, this.filterText);
+  }
+
+  private refreshViewState(): void {
+    if (this.rows.length === 0) {
+      this.selectedCount = 0;
+      this.visibleCount = 0;
+      this.signalItems = [];
+      this.cursorItems = [];
+      return;
+    }
+    let selectedCount: number = 0;
+    for (let i: number = 0; i < this.rows.length; i++) {
+      if (i < this.selectedFlags.length && this.selectedFlags[i]) {
+        selectedCount++;
+      }
+    }
+    this.selectedCount = selectedCount;
+    const items: SignalPanelItem[] = [];
+    for (let i: number = 0; i < this.rows.length; i++) {
+      const row: ChronogramRow = this.rows[i];
+      if (matchesFilter(row.label, this.filterText)) {
+        const selected: boolean = i < this.selectedFlags.length && this.selectedFlags[i];
+        items.push(new SignalPanelItem(i, row.label, row.width, row.output, selected));
+      }
+    }
+    this.signalItems = items;
+
+    const visible: number[] = this.currentVisibleIndices();
+    this.visibleCount = visible.length;
+    const cursorValues: CursorValueItem[] = [];
+    if (this.cursorTick >= 0) {
+      for (let i: number = 0; i < visible.length; i++) {
+        const index: number = visible[i];
+        const row: ChronogramRow = this.rows[index];
+        const value: Value | null = traceValueAtTick(this.trace, row.traceId, this.cursorTick);
+        const text: string = value === null ? '-' : value.toBinaryString();
+        cursorValues.push(new CursorValueItem(index, row.label, text, row.width));
+      }
+    }
+    this.cursorItems = cursorValues;
+  }
+
+  private toggleSignal(index: number): void {
+    if (index < 0 || index >= this.selectedFlags.length) {
+      return;
+    }
+    this.selectedFlags[index] = !this.selectedFlags[index];
+    this.refreshViewState();
+    this.redraw();
+  }
+
+  private selectAllSignals(): void {
+    for (let i: number = 0; i < this.selectedFlags.length; i++) {
+      this.selectedFlags[i] = true;
+    }
+    this.refreshViewState();
+    this.redraw();
+  }
+
+  private selectNoSignals(): void {
+    for (let i: number = 0; i < this.selectedFlags.length; i++) {
+      this.selectedFlags[i] = false;
+    }
+    this.refreshViewState();
+    this.redraw();
+  }
+
+  private setFilter(text: string): void {
+    this.filterText = text;
+    this.refreshViewState();
+    this.redraw();
+  }
+
+  private toggleSignalPanel(): void {
+    this.signalsExpanded = !this.signalsExpanded;
   }
 
   private redraw(): void {
@@ -431,12 +669,16 @@ export struct ChronogramPanel {
     ctx.fillRect(0, 0, w, h);
 
     if (this.rows.length === 0) {
-      ctx.fillStyle = MUTED_COLOR;
-      ctx.font = '13px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('没有可显示的 Pin', w / 2, h / 2);
-      ctx.textAlign = 'left';
+      ChronogramPanel.drawEmptyMessage(ctx, '没有可显示的 Pin', w, h);
+      return;
+    }
+    if (this.selectedCount === 0) {
+      ChronogramPanel.drawEmptyMessage(ctx, '未选择任何信号，请在信号面板中勾选', w, h);
+      return;
+    }
+    const visible: number[] = this.currentVisibleIndices();
+    if (visible.length === 0) {
+      ChronogramPanel.drawEmptyMessage(ctx, '没有匹配过滤条件的已选信号', w, h);
       return;
     }
 
@@ -444,9 +686,8 @@ export struct ChronogramPanel {
     const plotRight: number = Math.max(plotLeft + 10, w - RIGHT_PAD);
     const plotWidth: number = plotRight - plotLeft;
     const rowArea: number = Math.max(10, h - TOP_HEIGHT - BOTTOM_PAD);
-    const rowHeight: number = Math.min(34, Math.max(12, rowArea / this.rows.length));
-    const endTick: number = this.followLatest ? this.latestTick :
-      ChronogramPanel.clamp(this.viewEndTick, 0, this.latestTick);
+    const rowHeight: number = Math.min(34, Math.max(12, rowArea / visible.length));
+    const endTick: number = this.viewEndTickNow();
     if (this.followLatest) {
       this.viewEndTick = endTick;
     }
@@ -457,12 +698,17 @@ export struct ChronogramPanel {
     this.drawTimeAxis(ctx, plotLeft, plotRight, TOP_HEIGHT, h - BOTTOM_PAD,
       startTick, endTick, xOf);
 
-    for (let i: number = 0; i < this.rows.length; i++) {
-      const row: ChronogramRow = this.rows[i];
-      const y: number = TOP_HEIGHT + i * rowHeight;
-      ctx.fillStyle = i % 2 === 0 ? ROW_EVEN_COLOR : ROW_ODD_COLOR;
+    for (let vi: number = 0; vi < visible.length; vi++) {
+      const row: ChronogramRow = this.rows[visible[vi]];
+      const y: number = TOP_HEIGHT + vi * rowHeight;
+      ctx.fillStyle = vi % 2 === 0 ? ROW_EVEN_COLOR : ROW_ODD_COLOR;
       ctx.fillRect(0, y, w, rowHeight);
-      this.drawRowLabel(ctx, row, y, rowHeight, plotLeft);
+      let valueText: string = row.lastText;
+      if (this.cursorTick >= 0) {
+        const held: Value | null = traceValueAtTick(this.trace, row.traceId, this.cursorTick);
+        valueText = held === null ? '-' : held.toBinaryString();
+      }
+      this.drawRowLabel(ctx, row, valueText, y, rowHeight, plotLeft);
       this.drawRowWave(ctx, row, y, rowHeight, plotLeft, plotRight,
         startTick, endTick, xOf);
       ctx.strokeStyle = GRID_COLOR;
@@ -479,6 +725,57 @@ export struct ChronogramPanel {
     ctx.moveTo(plotLeft, TOP_HEIGHT);
     ctx.lineTo(plotLeft, h - BOTTOM_PAD);
     ctx.stroke();
+
+    if (this.cursorTick >= 0) {
+      this.drawCursor(ctx, xOf(this.cursorTick), TOP_HEIGHT, h - BOTTOM_PAD,
+        plotLeft, plotRight);
+    }
+  }
+
+  private static drawEmptyMessage(ctx: CanvasRenderingContext2D, message: string,
+    w: number, h: number): void {
+    ctx.fillStyle = MUTED_COLOR;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(message, w / 2, h / 2);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  private drawCursor(ctx: CanvasRenderingContext2D, x: number, top: number,
+    bottom: number, plotLeft: number, plotRight: number): void {
+    if (x < plotLeft - 0.0001 || x > plotRight + 0.0001) {
+      return;
+    }
+    ctx.strokeStyle = CURSOR_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+
+    ctx.fillStyle = CURSOR_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(x, top + 1);
+    ctx.lineTo(x - 4, top - 7);
+    ctx.lineTo(x + 4, top - 7);
+    ctx.closePath();
+    ctx.fill();
+
+    const label: string = 'tick ' + this.cursorTick;
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const labelWidth: number = label.length * 6 + 6;
+    let labelX: number = x + 4;
+    if (labelX + labelWidth > plotRight) {
+      labelX = Math.max(plotLeft, x - 4 - labelWidth);
+    }
+    ctx.fillStyle = '#2a2208';
+    ctx.fillRect(labelX, 7, labelWidth, 12);
+    ctx.fillStyle = CURSOR_COLOR;
+    ctx.fillText(label, labelX + 3, 16);
   }
 
   private drawTimeAxis(ctx: CanvasRenderingContext2D, plotLeft: number, plotRight: number,
@@ -516,7 +813,7 @@ export struct ChronogramPanel {
   }
 
   private drawRowLabel(ctx: CanvasRenderingContext2D, row: ChronogramRow,
-    y: number, rowHeight: number, plotLeft: number): void {
+    valueText: string, y: number, rowHeight: number, plotLeft: number): void {
     const textY: number = y + rowHeight / 2 + 4;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -525,8 +822,8 @@ export struct ChronogramPanel {
     ctx.fillStyle = row.output ? '#7dd3fc' : '#a5b4fc';
     ctx.fillText(marker + ChronogramPanel.trimLabel(row.label, 9), 6, textY);
     ctx.textAlign = 'right';
-    ctx.fillStyle = ChronogramPanel.valueColor(row.width, row.lastText);
-    ctx.fillText(row.lastText.length > 0 ? row.lastText : '-', plotLeft - 6, textY);
+    ctx.fillStyle = ChronogramPanel.valueColor(row.width, valueText);
+    ctx.fillText(valueText.length > 0 ? valueText : '-', plotLeft - 6, textY);
     ctx.textAlign = 'left';
   }
 
@@ -790,6 +1087,130 @@ export struct ChronogramPanel {
         .width('100%')
         .padding({ left: 14, right: 14, bottom: 6 })
 
+      Row({ space: 8 }) {
+        Text('信号选择 · 可见 ' + this.visibleCount + ' / 选中 ' + this.selectedCount +
+          ' / 共 ' + this.pinCount + (this.signalsExpanded ? ' ▴' : ' ▾'))
+          .fontSize(12)
+          .fontColor('#cbd5e1')
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+          .onClick(() => {
+            this.toggleSignalPanel();
+          })
+        if (this.filterText.trim().length > 0) {
+          Text('过滤：' + ChronogramPanel.trimLabel(this.filterText.trim(), 14))
+            .fontSize(11)
+            .fontColor('#7dd3fc')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 6 })
+
+      if (this.signalsExpanded) {
+        Column() {
+          Column() {
+            Row({ space: 6 }) {
+              Text('全选')
+                .fontSize(11)
+                .fontColor('#cbd5e1')
+                .backgroundColor('#16233a')
+                .borderRadius(7)
+                .padding({ left: 9, right: 9, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.selectAllSignals();
+                })
+              Text('全不选')
+                .fontSize(11)
+                .fontColor('#cbd5e1')
+                .backgroundColor('#16233a')
+                .borderRadius(7)
+                .padding({ left: 9, right: 9, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.selectNoSignals();
+                })
+              TextInput({ text: this.filterText, placeholder: '按标签过滤' })
+                .fontSize(12)
+                .fontColor('#e2e8f0')
+                .placeholderColor('#64748b')
+                .backgroundColor('#0b1422')
+                .borderRadius(8)
+                .height(34)
+                .layoutWeight(1)
+                .padding({ left: 8, right: 8 })
+                .onChange((value: string) => {
+                  this.setFilter(value);
+                })
+              Text('清空过滤')
+                .fontSize(11)
+                .fontColor(this.filterText.length > 0 ? '#7dd3fc' : '#475569')
+                .backgroundColor('#16233a')
+                .borderRadius(7)
+                .padding({ left: 9, right: 9, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.setFilter('');
+                })
+            }
+            .width('100%')
+            .padding({ left: 8, right: 8, top: 8, bottom: 6 })
+
+            if (this.rows.length === 0) {
+              Text('电路中没有 Pin')
+                .fontSize(11)
+                .fontColor(MUTED_COLOR)
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 8, bottom: 12 })
+            } else if (this.signalItems.length === 0) {
+              Text('没有匹配「' + this.filterText.trim() + '」的信号，清空过滤可恢复')
+                .fontSize(11)
+                .fontColor(MUTED_COLOR)
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 8, bottom: 12 })
+            } else {
+              Scroll() {
+                Column() {
+                  ForEach(this.signalItems, (item: SignalPanelItem) => {
+                    Row() {
+                      Text(item.selected ? '☑' : '☐')
+                        .fontSize(15)
+                        .fontColor(item.selected ? '#38bdf8' : '#64748b')
+                        .width(22)
+                      Text((item.output ? '▸ ' : '◂ ') + item.label)
+                        .fontSize(12)
+                        .fontColor(item.selected ? '#e2e8f0' : '#94a3b8')
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(item.width + ' bit')
+                        .fontSize(10)
+                        .fontColor('#64748b')
+                    }
+                    .width('100%')
+                    .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                    .backgroundColor(item.selected ? '#111c2e' : '#0b1220')
+                    .onClick(() => {
+                      this.toggleSignal(item.index);
+                    })
+                  }, (item: SignalPanelItem) => item.index.toString() + (item.selected ? 's' : 'n'))
+                }
+                .width('100%')
+              }
+              .scrollBar(BarState.Auto)
+              .width('100%')
+              .height(112)
+            }
+          }
+          .width('100%')
+          .backgroundColor(ROW_ODD_COLOR)
+          .borderRadius(10)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 6 })
+      }
+
       Canvas(this.canvasCtx)
         .width('100%')
         .layoutWeight(1)
@@ -801,6 +1222,47 @@ export struct ChronogramPanel {
         .onTouch((event: TouchEvent) => {
           this.handleTouch(event);
         })
+
+      if (this.cursorTick >= 0) {
+        Column() {
+          Text('时间游标 tick ' + this.cursorTick + ' · ' + this.cursorTick + ' ms')
+            .fontSize(11)
+            .fontColor(CURSOR_COLOR)
+            .width('100%')
+          if (this.cursorItems.length === 0) {
+            Text('当前没有可见信号')
+              .fontSize(11)
+              .fontColor(MUTED_COLOR)
+              .width('100%')
+              .margin({ top: 3 })
+          } else {
+            Scroll() {
+              Row({ space: 6 }) {
+                ForEach(this.cursorItems, (item: CursorValueItem) => {
+                  Text(item.label + ' = ' + item.value)
+                    .fontSize(11)
+                    .fontColor(ChronogramPanel.valueColor(item.width, item.value))
+                    .backgroundColor('#111c2e')
+                    .borderRadius(6)
+                    .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                }, (item: CursorValueItem) => item.index.toString() + ':' + item.value)
+              }
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+            .margin({ top: 4 })
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 4, bottom: 2 })
+      } else {
+        Text('点击或拖动波形区域可设置时间游标')
+          .fontSize(10)
+          .fontColor('#64748b')
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 2, bottom: 2 })
+      }
 
       Row({ space: 6 }) {
         this.controlButton(this.running ? '暂停' : '开始', 0)

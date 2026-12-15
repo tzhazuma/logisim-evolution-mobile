@@ -73,6 +73,8 @@ export class CircuitCanvas {
   };
   onChanged: () => void = () => {
   };
+  onSelection: () => void = () => {
+  };
   onZoom: (value: number) => void = (value: number) => {
   };
 
@@ -174,6 +176,127 @@ export class CircuitCanvas {
 
   /* ---------------- editing ---------------- */
 
+  /** Updates the selection id and notifies the page only when it changes. */
+  private select(id: string): void {
+    if (this.selectedId === id) {
+      return;
+    }
+    this.selectedId = id;
+    this.onSelection();
+  }
+
+  clearSelection(): void {
+    this.select('');
+  }
+
+  selectedComponent(): Component | undefined {
+    if (this.selectedId.length === 0) {
+      return undefined;
+    }
+    return this.engine.findById(this.selectedId);
+  }
+
+  hasClipboard(): boolean {
+    return this.engine.hasClipboard();
+  }
+
+  /** Renames the selected component; one history entry, rejected if empty. */
+  renameSelected(label: string): boolean {
+    const comp: Component | undefined = this.selectedComponent();
+    if (comp === undefined) {
+      this.onStatus('请先在画布上选择元件');
+      return false;
+    }
+    const cleaned: string = label.trim();
+    if (cleaned.length === 0) {
+      this.onStatus('标签不能为空');
+      return false;
+    }
+    if (!this.engine.renameComponent(comp.id, cleaned)) {
+      this.onStatus('标签未修改');
+      return false;
+    }
+    this.onStatus('已将标签改为 ' + cleaned);
+    this.onChanged();
+    this.redraw();
+    return true;
+  }
+
+  copySelected(): boolean {
+    const comp: Component | undefined = this.selectedComponent();
+    if (comp === undefined) {
+      this.onStatus('请先选择要复制的元件');
+      return false;
+    }
+    this.engine.copyComponent(comp.id);
+    this.onStatus('已复制 ' + comp.label + '，可点按粘贴或创建副本');
+    this.onChanged();
+    return true;
+  }
+
+  pasteClipboard(): boolean {
+    if (!this.engine.hasClipboard()) {
+      this.onStatus('剪贴板为空，请先复制元件');
+      return false;
+    }
+    const comp: Component | null = this.engine.pasteClipboard();
+    if (comp === null) {
+      return false;
+    }
+    this.selectedId = comp.id;
+    this.onStatus('已粘贴 ' + comp.label + '（' + comp.id + '）');
+    this.onSelection();
+    this.onChanged();
+    this.redraw();
+    this.ensureVisible(comp);
+    return true;
+  }
+
+  duplicateSelected(): boolean {
+    const source: Component | undefined = this.selectedComponent();
+    if (source === undefined) {
+      this.onStatus('请先选择要创建副本的元件');
+      return false;
+    }
+    const comp: Component | null = this.engine.duplicateComponent(source.id);
+    if (comp === null) {
+      return false;
+    }
+    this.selectedId = comp.id;
+    this.onStatus('已创建副本 ' + comp.label + '（' + comp.id + '）');
+    this.onSelection();
+    this.onChanged();
+    this.redraw();
+    this.ensureVisible(comp);
+    return true;
+  }
+
+  /** Pans just enough to keep a freshly created component inside the viewport. */
+  private ensureVisible(comp: Component): void {
+    if (!this.ready) {
+      return;
+    }
+    const w: number = this.ctx.width;
+    const h: number = this.ctx.height;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    const margin: number = 24;
+    const sx: number = comp.x * this.zoom + this.panX;
+    const sy: number = comp.y * this.zoom + this.panY;
+    if (sx > w - margin) {
+      this.panX -= sx - (w - margin);
+    } else if (sx < margin) {
+      this.panX += margin - sx;
+    }
+    if (sy > h - margin) {
+      this.panY -= sy - (h - margin);
+    } else if (sy < margin) {
+      this.panY += margin - sy;
+    }
+    this.redraw();
+  }
+
   addAtCenter(type: CompType): void {
     const w: number = this.ctx.width;
     const h: number = this.ctx.height;
@@ -185,6 +308,7 @@ export class CircuitCanvas {
       center.y + (n % 3) * 26 - 26
     );
     this.selectedId = comp.id;
+    this.onSelection();
     this.onStatus('已添加' + typeTitle(type) + '：' + comp.label);
     this.onChanged();
     this.redraw();
@@ -199,6 +323,7 @@ export class CircuitCanvas {
     if (this.selectedId.length > 0 && this.engine.findById(this.selectedId) === undefined) {
       this.selectedId = '';
     }
+    this.onSelection();
     this.onStatus(message);
     this.onChanged();
     this.onZoom(this.zoom);
@@ -382,11 +507,11 @@ export class CircuitCanvas {
   private tapSelect(p: Point): void {
     const comp: Component | null = this.hitComponent(p.x, p.y);
     if (comp === null) {
-      this.selectedId = '';
+      this.select('');
       this.redraw();
       return;
     }
-    this.selectedId = comp.id;
+    this.select(comp.id);
     if (comp.type === 'input') {
       this.engine.toggleInput(comp.id);
       this.onStatus(comp.label + ' = ' + sigText(this.engine.sim.signalOf(comp.id)));
@@ -412,7 +537,7 @@ export class CircuitCanvas {
         return;
       }
       this.pendingSource = comp.id;
-      this.selectedId = comp.id;
+      this.select(comp.id);
       this.onStatus('连线源：' + comp.label + '，请点按目标元件的输入端口');
       this.redraw();
       return;
@@ -448,7 +573,7 @@ export class CircuitCanvas {
       const name: string = comp.label;
       this.engine.removeComponent(comp.id);
       if (this.selectedId === comp.id) {
-        this.selectedId = '';
+        this.select('');
       }
       if (this.pendingSource === comp.id) {
         this.pendingSource = '';

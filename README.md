@@ -6,21 +6,23 @@
 
 ## 当前范围
 
-- 输入、输出、AND、OR、XOR、NOT、NAND、NOR 组件
-- `0`、`1`、`X`（未连接/未知）、`E`（冲突/错误）信号
-- 实时迭代传播、振荡检测和多驱动冲突检测
-- 半加器示例、触控切换输入、组件编辑与连线
-- 电路移动、缩放、保存和恢复
-- Android 与 HarmonyOS 共用 JSON 电路格式
+- 原生读取、写出和仿真 Logisim Evolution `.circ` 工程，保留未知 XML、工具栏和选项。
+- 上游目录中的 198 个可放置器件均可在两端建立默认仿真模型；逐器件属性变体和行为验收仍在继续。
+- 64 位四态信号、确定性事件传播、多比特总线、分线器、多驱动冲突和振荡检测。
+- 时序与存储器件、32/64 位浮点、TTL、受限 HDL/Tcl 和 SoC 模型。
+- 多电路切换、子电路展开、独立实例状态、Clock/POR 时间步进。
+- 真值表、布尔表达式与 Quine-McCluskey 最小化、1–4 变量 Karnaugh 图、带信号过滤和时间游标的 Chronogram、CSV 导出。
+- 触控编辑、标签、复制/粘贴、组件移动、撤销/重做、仿真速度与时间控制、保存恢复、完整电路 PNG 导出。
+- Android SAF 与 HarmonyOS 系统文件选择器。
 
-共享格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，示例见 [`shared/circuits/half-adder.json`](shared/circuits/half-adder.json)。
+共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准。
 
 ## 工程
 
 - `android/`：原生 Java、Android View/Canvas、AGP 工程
 - `harmony/`：ArkTS、ArkUI Canvas、Stage 模型工程
 
-各目录包含对应平台的构建与操作说明。完整桌面器件库、子电路、时序器件、VHDL、Chronogram 和硬件板卡支持将在核心移动版本稳定后逐步迁移。
+各目录包含对应平台的构建与操作说明。完整编辑器、组合分析扩展、外部语言工具链、FPGA 下载和板卡工作流仍在持续迁移。
 
 ## 许可
 

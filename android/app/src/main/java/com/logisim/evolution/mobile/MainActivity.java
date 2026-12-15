@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -17,12 +18,17 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     private CircuitView circuitView;
     private TextView statusText;
     private TextView hintText;
+    private TextView selectedText;
 
     private Button selectButton;
     private Button wireButton;
     private Button deleteButton;
     private Button undoButton;
     private Button redoButton;
+    private Button editLabelButton;
+    private Button copyButton;
+    private Button pasteButton;
+    private Button duplicateButton;
     private Button[] addButtons;
     private final ComponentType[] addTypes = {
             ComponentType.INPUT,
@@ -52,6 +58,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         circuitView = findViewById(R.id.circuit_view);
         statusText = findViewById(R.id.status_text);
         hintText = findViewById(R.id.hint_text);
+        selectedText = findViewById(R.id.selected_text);
 
         setupButtons();
         circuitView.setListener(this);
@@ -78,6 +85,19 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         redoButton = findViewById(R.id.btn_redo);
         undoButton.setOnClickListener(view -> circuitView.undo());
         redoButton.setOnClickListener(view -> circuitView.redo());
+
+        editLabelButton = findViewById(R.id.btn_edit_label);
+        copyButton = findViewById(R.id.btn_copy);
+        pasteButton = findViewById(R.id.btn_paste);
+        duplicateButton = findViewById(R.id.btn_duplicate);
+        editLabelButton.setOnClickListener(view -> editSelectedLabel());
+        copyButton.setOnClickListener(view -> copySelected());
+        pasteButton.setOnClickListener(view -> pasteClipboard());
+        duplicateButton.setOnClickListener(view -> duplicateSelected());
+        setActionEnabled(editLabelButton, false);
+        setActionEnabled(copyButton, false);
+        setActionEnabled(duplicateButton, false);
+        setActionEnabled(pasteButton, false);
 
         findViewById(R.id.btn_fit).setOnClickListener(view -> circuitView.fitToContent());
         findViewById(R.id.btn_clear).setOnClickListener(view -> confirmClear());
@@ -222,6 +242,100 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     }
 
     private void setHistoryButtonEnabled(Button button, boolean enabled) {
+        if (button == null) {
+            return;
+        }
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.4f);
+    }
+
+    private void editSelectedLabel() {
+        CircuitComponent selected = circuitView.getSelectedComponent();
+        if (selected == null) {
+            Toast.makeText(this, R.string.toast_no_selection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(selected.type.displayName());
+        input.setText(selected.label == null ? "" : selected.label);
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.dialog_label_title, selected.type.displayName()))
+                .setMessage(R.string.dialog_label_empty_policy)
+                .setView(input)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .setPositiveButton(R.string.dialog_confirm, (dialog, which) ->
+                        circuitView.updateSelectedLabel(input.getText().toString()))
+                .show();
+    }
+
+    private void copySelected() {
+        CircuitComponent selected = circuitView.getSelectedComponent();
+        if (selected == null) {
+            Toast.makeText(this, R.string.toast_no_selection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (circuitView.copySelected()) {
+            Toast.makeText(this, getString(R.string.toast_copied, selected.displayName()),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void pasteClipboard() {
+        if (!circuitView.hasClipboard()) {
+            Toast.makeText(this, R.string.toast_clipboard_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (circuitView.pasteClipboard()) {
+            CircuitComponent pasted = circuitView.getSelectedComponent();
+            Toast.makeText(this,
+                    getString(R.string.toast_pasted,
+                            pasted == null ? "" : pasted.displayName()),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void duplicateSelected() {
+        if (circuitView.getSelectedComponent() == null) {
+            Toast.makeText(this, R.string.toast_no_selection, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (circuitView.duplicateSelected()) {
+            CircuitComponent copy = circuitView.getSelectedComponent();
+            Toast.makeText(this,
+                    getString(R.string.toast_duplicated,
+                            copy == null ? "" : copy.displayName()),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onSelectionChanged(CircuitComponent selected) {
+        if (selectedText == null) {
+            return;
+        }
+        if (selected == null) {
+            selectedText.setText(R.string.selected_none);
+        } else {
+            selectedText.setText(getString(R.string.selected_format,
+                    selected.displayName(), selected.type.displayName()));
+        }
+        boolean hasSelection = selected != null;
+        setActionEnabled(editLabelButton, hasSelection);
+        setActionEnabled(copyButton, hasSelection);
+        setActionEnabled(duplicateButton, hasSelection);
+        if (pasteButton != null && circuitView != null) {
+            setActionEnabled(pasteButton, circuitView.hasClipboard());
+        }
+    }
+
+    @Override
+    public void onClipboardChanged(boolean hasClipboard) {
+        setActionEnabled(pasteButton, hasClipboard);
+    }
+
+    private void setActionEnabled(Button button, boolean enabled) {
         if (button == null) {
             return;
         }

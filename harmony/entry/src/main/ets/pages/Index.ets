@@ -35,6 +35,10 @@ struct Index {
   @State undoEnabled: boolean = false;
   @State redoEnabled: boolean = false;
   @State zoomText: string = '100%';
+  @State selectedId: string = '';
+  @State selectedLabel: string = '';
+  @State editLabel: string = '';
+  @State clipboardReady: boolean = false;
   @State showCirc: boolean = false;
   private migrationProject: CircProject | null = null;
 
@@ -44,6 +48,9 @@ struct Index {
     };
     this.canvas.onChanged = (): void => {
       this.refreshInfo();
+    };
+    this.canvas.onSelection = (): void => {
+      this.syncSelection(true);
     };
     this.canvas.onZoom = (value: number): void => {
       this.zoomText = Math.round(value * 100) + '%';
@@ -65,7 +72,18 @@ struct Index {
     }
   }
 
+  private syncSelection(resetInput: boolean): void {
+    const comp = this.canvas.selectedComponent();
+    this.selectedId = comp === undefined ? '' : comp.id;
+    this.selectedLabel = comp === undefined ? '' : comp.label;
+    if (resetInput) {
+      this.editLabel = comp === undefined ? '' : comp.label;
+    }
+    this.clipboardReady = this.canvas.hasClipboard();
+  }
+
   private refreshInfo(): void {
+    this.syncSelection(false);
     const engine = this.canvas.engine;
     this.compCount = engine.circuit.components.length;
     this.connCount = engine.circuit.connections.length;
@@ -126,7 +144,7 @@ struct Index {
       return;
     }
     this.status = '已读取：' + this.canvas.engine.circuit.name;
-    this.canvas.selectedId = '';
+    this.canvas.clearSelection();
     this.canvas.pendingSource = '';
     this.canvas.fitView();
     this.canvas.redraw();
@@ -135,7 +153,7 @@ struct Index {
 
   private loadSample(): void {
     this.canvas.engine.resetSample();
-    this.canvas.selectedId = '';
+    this.canvas.clearSelection();
     this.canvas.pendingSource = '';
     this.status = '已加载默认半加器：A、B 为输入，S 为和，C 为进位';
     this.canvas.fitView();
@@ -149,6 +167,7 @@ struct Index {
       return;
     }
     this.canvas.afterHistoryChange('已撤销上一步编辑');
+    this.syncSelection(true);
   }
 
   private redoAction(): void {
@@ -157,6 +176,47 @@ struct Index {
       return;
     }
     this.canvas.afterHistoryChange('已重做编辑');
+    this.syncSelection(true);
+  }
+
+  private applyLabelEdit(): void {
+    if (this.selectedId.length === 0) {
+      this.toast('请先在画布上选择元件');
+      return;
+    }
+    const text: string = this.editLabel.trim();
+    if (text.length === 0) {
+      this.toast('标签不能为空');
+      return;
+    }
+    if (this.canvas.renameSelected(text)) {
+      this.editLabel = text;
+      this.syncSelection(true);
+      this.refreshInfo();
+    } else {
+      this.editLabel = this.selectedLabel;
+      this.toast(this.selectedLabel === text ? '标签未修改' : '标签无法修改');
+    }
+  }
+
+  private copySelected(): void {
+    if (!this.canvas.copySelected()) {
+      this.toast('请先选择要复制的元件');
+      return;
+    }
+    this.clipboardReady = this.canvas.hasClipboard();
+  }
+
+  private pasteClipboard(): void {
+    if (!this.canvas.pasteClipboard()) {
+      this.toast('剪贴板为空，请先复制元件');
+    }
+  }
+
+  private duplicateSelected(): void {
+    if (!this.canvas.duplicateSelected()) {
+      this.toast('请先选择要创建副本的元件');
+    }
   }
 
   private clearCircuit(): void {
@@ -173,7 +233,7 @@ struct Index {
         fontColor: '#ef4444',
         action: () => {
           this.canvas.engine.clear();
-          this.canvas.selectedId = '';
+          this.canvas.clearSelection();
           this.canvas.pendingSource = '';
           this.status = '画布已清空，点按下方元件按钮开始搭建';
           this.canvas.redraw();
@@ -231,6 +291,36 @@ struct Index {
       .margin({ right: 8 })
       .onClick(() => {
         this.canvas.addAtCenter(item.type);
+      })
+  }
+
+  private onOpAction(actionId: number): void {
+    if (actionId === 0) {
+      this.applyLabelEdit();
+    } else if (actionId === 1) {
+      this.copySelected();
+    } else if (actionId === 2) {
+      this.pasteClipboard();
+    } else {
+      this.duplicateSelected();
+    }
+  }
+
+  @Builder
+  opButton(label: string, actionId: number, enabled: boolean) {
+    Text(label)
+      .fontSize(12)
+      .fontColor(enabled ? '#dbeafe' : '#475569')
+      .textAlign(TextAlign.Center)
+      .layoutWeight(1)
+      .padding({ top: 8, bottom: 8 })
+      .backgroundColor(enabled ? '#152238' : '#0a1322')
+      .border({ width: 1, color: enabled ? '#23334d' : '#101a2b' })
+      .borderRadius(9)
+      .onClick(() => {
+        if (enabled) {
+          this.onOpAction(actionId);
+        }
       })
   }
 
@@ -357,6 +447,35 @@ struct Index {
       }
       .width('100%')
       .layoutWeight(1)
+
+      Row({ space: 6 }) {
+        TextInput({ text: this.editLabel, placeholder: this.selectedId.length > 0 ? '元件标签' : '先选择元件再编辑标签' })
+          .fontSize(13)
+          .fontColor('#e2e8f0')
+          .placeholderColor('#64748b')
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .height(36)
+          .layoutWeight(1)
+          .enabled(this.selectedId.length > 0)
+          .onChange((value: string) => {
+            this.editLabel = value;
+          })
+          .onSubmit(() => {
+            this.applyLabelEdit();
+          })
+        this.opButton('应用标签', 0, this.selectedId.length > 0)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 6, bottom: 4 })
+
+      Row({ space: 6 }) {
+        this.opButton('复制', 1, this.selectedId.length > 0)
+        this.opButton('粘贴', 2, this.clipboardReady)
+        this.opButton('创建副本', 3, this.selectedId.length > 0)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 4 })
 
       Row({ space: 8 }) {
         this.modeButton('选择', MODE_SELECT)
