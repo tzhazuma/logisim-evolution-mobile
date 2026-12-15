@@ -538,8 +538,8 @@ export struct VerilogWorkbenchPanel {
   actionButton(label: string, accent: boolean, actionId: number) {
     Text(label)
       .fontSize(12)
-      .fontColor(accent ? '#0b1220' : ACCENT)
-      .backgroundColor(accent ? ACCENT : '#16233a')
+      .fontColor(accent ? this.palette().onAccent : ACCENT)
+      .backgroundColor(accent ? ACCENT : this.palette().controlBg)
       .borderRadius(8)
       .padding({ left: 10, right: 10, top: 8, bottom: 8 })
       .onClick(() => {
@@ -577,7 +577,7 @@ export struct VerilogWorkbenchPanel {
 
         Text(this.t('返回', 'Back'))
           .fontSize(13)
-          .fontColor('#cbd5e1')
+          .fontColor(this.palette().label)
           .backgroundColor(this.palette().card)
           .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
@@ -605,7 +605,7 @@ export struct VerilogWorkbenchPanel {
         .fontSize(12)
         .fontFamily('monospace')
         .fontColor(this.palette().text)
-        .placeholderColor('#64748b')
+        .placeholderColor(this.palette().placeholder)
         .backgroundColor(this.palette().panel)
         .border({ width: 1, color: this.palette().border })
         .borderRadius(8)
@@ -622,7 +622,7 @@ export struct VerilogWorkbenchPanel {
         TextInput({ text: this.stimulusText, placeholder: 'a=3,b=1,clk=1（逗号分隔）' })
           .fontSize(12)
           .fontColor(this.palette().text)
-          .placeholderColor('#64748b')
+          .placeholderColor(this.palette().placeholder)
           .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .height(32)
@@ -633,8 +633,8 @@ export struct VerilogWorkbenchPanel {
           })
         Text(this.clockOn ? '时钟上升沿：开' : '时钟上升沿：关')
           .fontSize(11)
-          .fontColor(this.clockOn ? '#0b1220' : '#cbd5e1')
-          .backgroundColor(this.clockOn ? ACCENT : '#16233a')
+          .fontColor(this.clockOn ? this.palette().onAccent : this.palette().label)
+          .backgroundColor(this.clockOn ? ACCENT : this.palette().controlBg)
           .borderRadius(8)
           .padding({ left: 8, right: 8, top: 7, bottom: 7 })
           .onClick(() => {
@@ -647,7 +647,7 @@ export struct VerilogWorkbenchPanel {
         Text(this.resultText)
           .fontSize(11)
           .fontFamily('monospace')
-          .fontColor(this.resultError ? ERROR_TEXT : '#cbd5e1')
+          .fontColor(this.resultError ? ERROR_TEXT : this.palette().label)
           .width('100%')
       }
       .scrollable(ScrollDirection.Vertical)

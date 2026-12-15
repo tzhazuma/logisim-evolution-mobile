@@ -189,11 +189,11 @@ export struct TclConsolePanel {
   actionButton(label: string, enabled: boolean, actionId: number) {
     Text(label)
       .fontSize(12)
-      .fontColor(enabled ? '#cbd5e1' : '#475569')
+      .fontColor(enabled ? this.palette().label : this.palette().placeholder)
       .textAlign(TextAlign.Center)
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(enabled ? this.palette().card : '#0a1322')
-      .border({ width: 1, color: enabled ? this.palette().border : '#101a2b' })
+      .backgroundColor(enabled ? this.palette().card : this.palette().panel)
+      .border({ width: 1, color: enabled ? this.palette().border : this.palette().border })
       .borderRadius(9)
       .onClick(() => {
         if (actionId === 0) {
@@ -237,7 +237,7 @@ export struct TclConsolePanel {
 
         Text(this.t('返回', 'Back'))
           .fontSize(13)
-          .fontColor('#cbd5e1')
+          .fontColor(this.palette().label)
           .backgroundColor(this.palette().card)
           .border({ width: 1, color: this.palette().border })
           .borderRadius(9)
@@ -271,7 +271,7 @@ export struct TclConsolePanel {
         .fontSize(12)
         .fontFamily('monospace')
         .fontColor(this.palette().text)
-        .placeholderColor('#64748b')
+        .placeholderColor(this.palette().placeholder)
         .backgroundColor(this.palette().panel)
         .border({ width: 1, color: this.palette().border })
         .borderRadius(8)
@@ -290,7 +290,7 @@ export struct TclConsolePanel {
         Text(this.hasResult ? this.outputText : '运行结果与 puts 输出显示在此处')
           .fontSize(11)
           .fontFamily('monospace')
-          .fontColor(this.hasResult ? (this.outputError ? ERROR_TEXT : '#cbd5e1') : '#64748b')
+          .fontColor(this.hasResult ? (this.outputError ? ERROR_TEXT : this.palette().label) : this.palette().placeholder)
           .width('100%')
       }
       .scrollable(ScrollDirection.Vertical)

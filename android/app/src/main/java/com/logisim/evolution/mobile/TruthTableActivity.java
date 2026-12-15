@@ -246,7 +246,7 @@ public final class TruthTableActivity extends Activity {
         for (int i = 0; i < names.length; i++) {
             names[i] = project.circuits().get(i).name();
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle("选择电路")
                 .setItems(names, (dialog, which) -> startCircuit(names[which]))
                 .show();
@@ -690,7 +690,7 @@ public final class TruthTableActivity extends Activity {
             }
             final String message = getString(R.string.truth_import_failed) + "（" + name
                     + "）：" + detail;
-            new AlertDialog.Builder(this)
+            PreferenceApplier.dialogBuilder(this, preferences)
                     .setTitle(R.string.truth_import_failed)
                     .setMessage(message)
                     .setPositiveButton(android.R.string.ok, null)
@@ -727,7 +727,7 @@ public final class TruthTableActivity extends Activity {
                 getString(R.string.truth_export_txt),
                 getString(R.string.truth_export_latex)
         };
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.truth_export_title)
                 .setItems(items, (dialog, which) -> startExport(ExportFormat.values()[which]))
                 .show();
@@ -909,7 +909,7 @@ public final class TruthTableActivity extends Activity {
         if (isFinishing() || isDestroyed()) {
             return;
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.truth_action_error)
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok, null)

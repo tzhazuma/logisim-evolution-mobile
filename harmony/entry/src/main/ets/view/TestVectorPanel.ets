@@ -331,7 +331,7 @@ export struct TestVectorPanel {
           Text('<set> ' + report.set)
             .fontSize(10)
             .fontColor('#94a3b8')
-            .backgroundColor('#16233a')
+            .backgroundColor(this.palette().controlBg)
             .borderRadius(5)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .margin({ left: 6 })
@@ -340,7 +340,7 @@ export struct TestVectorPanel {
           Text('<seq> ' + report.seq)
             .fontSize(10)
             .fontColor('#94a3b8')
-            .backgroundColor('#16233a')
+            .backgroundColor(this.palette().controlBg)
             .borderRadius(5)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .margin({ left: 4 })
@@ -392,7 +392,7 @@ export struct TestVectorPanel {
             }
             .width(78)
             .padding({ left: 4, right: 4, top: 5, bottom: 5 })
-            .backgroundColor('#0e1728')
+            .backgroundColor(this.palette().inputBg)
             .borderRadius(6)
           }, (cell: TestVectorCellReport, index: number) =>
             index + ':' + cell.columnName + ':' + cell.expected + ':' +
@@ -461,7 +461,7 @@ export struct TestVectorPanel {
 
         Text(this.t('返回', 'Back'))
           .fontSize(13)
-          .fontColor('#cbd5e1')
+          .fontColor(this.palette().label)
           .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })

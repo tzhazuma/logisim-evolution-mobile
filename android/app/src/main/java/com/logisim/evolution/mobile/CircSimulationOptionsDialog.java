@@ -31,6 +31,7 @@ public final class CircSimulationOptionsDialog {
 
     public static void show(Context context, SimulationOptions.Config current,
             OnApply onApply) {
+        final PreferencesStore store = new PreferencesStore(context);
         final SimulationOptions.Config initial = current == null
                 ? SimulationOptions.defaults() : current;
         final LinearLayout form = new LinearLayout(context);
@@ -38,19 +39,25 @@ public final class CircSimulationOptionsDialog {
         final int padding = dp(context, 16);
         form.setPadding(padding, dp(context, 8), padding, 0);
 
-        addLabel(context, form, context.getString(R.string.sim_options_limit));
+        addLabel(context, form, PreferenceApplier.tr(context, store,
+                R.string.sim_options_limit, "Propagation step limit (simlimit, 1-1000000)"));
         final EditText limitInput = new EditText(context);
         limitInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         limitInput.setText(Integer.toString(initial.simulationLimit()));
         form.addView(limitInput);
 
-        addLabel(context, form, context.getString(R.string.sim_options_policy));
+        addLabel(context, form, PreferenceApplier.tr(context, store,
+                R.string.sim_options_policy, "Undefined input policy"));
         final Spinner policySpinner = new Spinner(context);
         final String[] policyLabels = {
-            context.getString(R.string.sim_options_policy_propagate),
-            context.getString(R.string.sim_options_policy_zero),
-            context.getString(R.string.sim_options_policy_one),
-            context.getString(R.string.sim_options_policy_error)
+            PreferenceApplier.tr(context, store, R.string.sim_options_policy_propagate,
+                    "Propagate (propagate)"),
+            PreferenceApplier.tr(context, store, R.string.sim_options_policy_zero,
+                    "Treat as 0 (zero)"),
+            PreferenceApplier.tr(context, store, R.string.sim_options_policy_one,
+                    "Treat as 1 (one)"),
+            PreferenceApplier.tr(context, store, R.string.sim_options_policy_error,
+                    "Error (error)")
         };
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(context,
                 android.R.layout.simple_spinner_item, policyLabels);
@@ -60,7 +67,8 @@ public final class CircSimulationOptionsDialog {
         form.addView(policySpinner, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        addLabel(context, form, context.getString(R.string.sim_options_seed));
+        addLabel(context, form, PreferenceApplier.tr(context, store,
+                R.string.sim_options_seed, "Random seed (randomSeed)"));
         final EditText seedInput = new EditText(context);
         seedInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
                 | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
@@ -68,12 +76,14 @@ public final class CircSimulationOptionsDialog {
         form.addView(seedInput);
 
         final CheckBox deterministicBox = new CheckBox(context);
-        deterministicBox.setText(R.string.sim_options_deterministic);
+        deterministicBox.setText(PreferenceApplier.tr(context, store,
+                R.string.sim_options_deterministic, "Deterministic random (deterministicRandom)"));
         deterministicBox.setChecked(initial.deterministicRandomization());
         form.addView(deterministicBox);
 
         final CheckBox memoryBox = new CheckBox(context);
-        memoryBox.setText(R.string.sim_options_memory_unknown);
+        memoryBox.setText(PreferenceApplier.tr(context, store,
+                R.string.sim_options_memory_unknown, "Memory initial value unknown (memStartUnknown)"));
         memoryBox.setChecked(initial.memoryInitialUnknown());
         form.addView(memoryBox);
 
@@ -83,14 +93,16 @@ public final class CircSimulationOptionsDialog {
         errorView.setVisibility(TextView.GONE);
         form.addView(errorView);
 
-        final AlertDialog dialog = new AlertDialog.Builder(context)
-                .setTitle(R.string.sim_options_title)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(context, store)
+                .setTitle(PreferenceApplier.tr(context, store, R.string.sim_options_title,
+                        "Simulation options"))
                 .setView(form)
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .setNeutralButton(R.string.sim_options_defaults, null)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
         dialog.setOnShowListener(ignored -> {
+            PreferenceApplier.themeDialog(dialog, null);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
                 final SimulationOptions.Config defaults = SimulationOptions.defaults();
                 limitInput.setText(Integer.toString(defaults.simulationLimit()));

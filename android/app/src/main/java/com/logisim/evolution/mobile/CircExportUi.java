@@ -141,8 +141,10 @@ final class CircExportUi {
 
         final ScrollView scroll = new ScrollView(activity);
         scroll.addView(content);
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.circ_export_options_title)
+        final PreferencesStore store = new PreferencesStore(activity);
+        PreferenceApplier.dialogBuilder(activity, store)
+                .setTitle(PreferenceApplier.tr(activity, store,
+                        R.string.circ_export_options_title, "Export options"))
                 .setView(scroll)
                 .setPositiveButton(R.string.circ_export_options_apply, (dialog, which) -> {
                     final RadioButton scaleButton = (RadioButton) scaleGroup.findViewById(
@@ -171,6 +173,7 @@ final class CircExportUi {
     /** Shows the generated print-ready PDF preview with print/share/save actions. */
     static void showPrinterPreviewDialog(Activity activity, Bitmap previewBitmap,
             String infoText, final PrinterPreviewListener listener) {
+        final PreferencesStore store = new PreferencesStore(activity);
         final LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -201,10 +204,12 @@ final class CircExportUi {
                 R.string.circ_print_preview_save,
                 R.string.circ_print_preview_close
         };
+        final String[] buttonLabelEn = {"Print", "Share", "Save", "Close"};
         final AlertDialog[] holder = new AlertDialog[1];
         for (int i = 0; i < buttonLabelRes.length; i++) {
             final Button button = new Button(activity);
-            button.setText(buttonLabelRes[i]);
+            button.setText(PreferenceApplier.tr(activity, store, buttonLabelRes[i],
+                    buttonLabelEn[i]));
             button.setAllCaps(false);
             final int action = i;
             button.setOnClickListener(view -> {
@@ -233,8 +238,9 @@ final class CircExportUi {
         content.addView(buttons, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(R.string.circ_print_preview_title)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(activity, store)
+                .setTitle(PreferenceApplier.tr(activity, store,
+                        R.string.circ_print_preview_title, "Print preview / printer view"))
                 .setView(content)
                 .create();
         holder[0] = dialog;

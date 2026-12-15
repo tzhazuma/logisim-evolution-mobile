@@ -1,12 +1,17 @@
 package com.logisim.evolution.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.Button;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * Resolves theme palette and localized labels from {@link PreferencesStore} so the
@@ -36,9 +41,16 @@ public final class PreferenceApplier {
         public final int textPrimary;
         public final int textSecondary;
         public final int canvas;
+        /** Dialog/sheet surface. Mirrors {@link #panel} for stock AlertDialog styling. */
+        public final int dialogBackground;
+        /** Tint for dialog action buttons and inputs on the dialog surface. */
+        public final int dialogButton;
+        /** Accent used for selections/links inside dialogs. */
+        public final int accent;
 
         private Palette(boolean light, int background, int panel, int border,
-                int textPrimary, int textSecondary, int canvas) {
+                int textPrimary, int textSecondary, int canvas,
+                int dialogBackground, int dialogButton, int accent) {
             this.light = light;
             this.background = background;
             this.panel = panel;
@@ -46,6 +58,9 @@ public final class PreferenceApplier {
             this.textPrimary = textPrimary;
             this.textSecondary = textSecondary;
             this.canvas = canvas;
+            this.dialogBackground = dialogBackground;
+            this.dialogButton = dialogButton;
+            this.accent = accent;
         }
     }
 
@@ -59,10 +74,12 @@ public final class PreferenceApplier {
         final boolean light = PreferencesStore.THEME_LIGHT.equals(theme);
         if (light) {
             return new Palette(true, LIGHT_BACKGROUND, LIGHT_PANEL, LIGHT_BORDER,
-                    LIGHT_TEXT_PRIMARY, LIGHT_TEXT_SECONDARY, LIGHT_CANVAS);
+                    LIGHT_TEXT_PRIMARY, LIGHT_TEXT_SECONDARY, LIGHT_CANVAS,
+                    0xFFFFFFFF, 0xFF0284C7, 0xFF0284C7);
         }
         return new Palette(false, DARK_BACKGROUND, DARK_PANEL, DARK_BORDER,
-                DARK_TEXT_PRIMARY, DARK_TEXT_SECONDARY, DARK_CANVAS);
+                DARK_TEXT_PRIMARY, DARK_TEXT_SECONDARY, DARK_CANVAS,
+                0xFF111C2E, 0xFF38BDF8, 0xFF38BDF8);
     }
 
     /** Pixel spacing used by the canvas grid and snap operations. */
@@ -211,5 +228,159 @@ public final class PreferenceApplier {
         Palette palette = resolvePalette(activity, store);
         applyActivityTheme(activity, palette);
         return palette;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Localized string / toast helpers
+
+    /** Returns the English string when English is active, else the Chinese string resource. */
+    public static String tr(Context context, PreferencesStore store, int zhRes, String english) {
+        if (context == null) {
+            return english == null ? "" : english;
+        }
+        if (store != null && isEnglish(store)) {
+            return english == null ? context.getString(zhRes) : english;
+        }
+        return context.getString(zhRes);
+    }
+
+    /** Inline bilingual selection; never returns null. */
+    public static String tr(Context context, PreferencesStore store, String zh, String english) {
+        String chosen = store != null && isEnglish(store) ? english : zh;
+        return chosen == null ? "" : chosen;
+    }
+
+    /** Shows a short toast localized via {@link #tr(Context, PreferencesStore, int, String)}. */
+    public static void toast(Activity activity, PreferencesStore store, int zhRes,
+            String english) {
+        if (activity == null) {
+            return;
+        }
+        Toast.makeText(activity, tr(activity, store, zhRes, english), Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Creates an AlertDialog.Builder whose dialog is automatically themed (surface, text,
+     * button colors) and has default Chinese action labels localized when English is active.
+     * Callers that later install their own {@code setOnShowListener} on the created dialog
+     * should call {@link #themeDialog(AlertDialog, PreferencesStore)} there as well.
+     */
+    public static AlertDialog.Builder dialogBuilder(Context context, PreferencesStore store) {
+        final PreferencesStore effective = store != null || context == null
+                ? store : new PreferencesStore(context);
+        final Palette palette = resolvePalette(context, effective);
+        return new ThemedDialogBuilder(context, palette, effective);
+    }
+
+    private static final class ThemedDialogBuilder extends AlertDialog.Builder {
+        private final Palette palette;
+        private final PreferencesStore store;
+
+        ThemedDialogBuilder(Context context, Palette palette, PreferencesStore store) {
+            super(context);
+            this.palette = palette;
+            this.store = store;
+        }
+
+        @Override
+        public AlertDialog create() {
+            final AlertDialog dialog = super.create();
+            dialog.setOnShowListener(shown -> themeDialog(dialog, palette, store));
+            return dialog;
+        }
+    }
+
+    /** Themes an already-created AlertDialog and localizes default action button labels. */
+    public static void themeDialog(AlertDialog dialog, PreferencesStore store) {
+        if (dialog == null) {
+            return;
+        }
+        final PreferencesStore effective = store != null
+                ? store : new PreferencesStore(dialog.getContext());
+        themeDialog(dialog, resolvePalette(dialog.getContext(), effective), effective);
+    }
+
+    /** Applies the active palette to a dialog window, its content tree and its action buttons. */
+    public static void themeDialog(AlertDialog dialog, Palette palette, PreferencesStore store) {
+        if (dialog == null || palette == null) {
+            return;
+        }
+        final Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(palette.dialogBackground));
+            tintTree(window.getDecorView(), palette);
+        } else {
+            tintTree(dialog.getListView(), palette);
+        }
+        final int[] buttonIds = {
+            AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL
+        };
+        for (int id : buttonIds) {
+            Button button = dialog.getButton(id);
+            if (button == null) {
+                continue;
+            }
+            button.setTextColor(palette.dialogButton);
+            if (store != null && isEnglish(store)) {
+                button.setText(localizeDefaultButtonLabel(button.getText()));
+            }
+        }
+    }
+
+    /** Maps the default Chinese dialog button captions to their English equivalents. */
+    public static String localizeDefaultButtonLabel(CharSequence label) {
+        if (label == null) {
+            return "";
+        }
+        switch (label.toString().trim()) {
+            case "确定":
+                return "OK";
+            case "取消":
+                return "Cancel";
+            case "关闭":
+                return "Close";
+            case "保存":
+                return "Save";
+            case "删除":
+                return "Delete";
+            case "重置":
+                return "Reset";
+            case "恢复":
+                return "Restore";
+            case "恢复默认":
+                return "Restore defaults";
+            case "丢弃":
+                return "Discard";
+            case "重试":
+                return "Retry";
+            case "应用":
+                return "Apply";
+            case "清除":
+                return "Clear";
+            case "导出":
+                return "Export";
+            case "打开":
+                return "Open";
+            default:
+                return label.toString();
+        }
+    }
+
+    /** Applies palette colors to a programmatically built input/field inside a dialog or row. */
+    public static void tintField(TextView view, Palette palette) {
+        if (view == null || palette == null) {
+            return;
+        }
+        view.setTextColor(palette.textPrimary);
+        view.setHintTextColor(palette.textSecondary);
+    }
+
+    /** Applies the panel surface and primary text to a sheet/overlay container and its children. */
+    public static void themeSurface(View surface, Palette palette) {
+        if (surface == null || palette == null) {
+            return;
+        }
+        surface.setBackgroundColor(palette.dialogBackground);
+        tintTree(surface, palette);
     }
 }

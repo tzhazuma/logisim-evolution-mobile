@@ -482,9 +482,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 : getString(R.string.recovery_unknown_time);
         final String name = draft.circuitName().isEmpty()
                 ? findDraftCircuitName(draft.project()) : draft.circuitName();
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.recovery_title)
-                .setMessage(getString(R.string.recovery_message, name, when))
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.recovery_title, "Unsaved draft found"))
+                .setMessage(PreferenceApplier.tr(this, preferences, getString(R.string.recovery_message, name, when),
+                        "The app did not finish saving \"" + name + "\" last time (" + when
+                                + "). Restore this draft?"))
                 .setCancelable(false)
                 .setPositiveButton(R.string.recovery_restore,
                         (dialog, which) -> restoreDraft(draft))
@@ -503,9 +505,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void showCorruptDraftDialog(String message) {
         recoveryPromptActive = true;
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.recovery_corrupt_title)
-                .setMessage(getString(R.string.recovery_corrupt_message, message))
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.recovery_corrupt_title, "Draft cannot be restored"))
+                .setMessage(PreferenceApplier.tr(this, preferences, getString(R.string.recovery_corrupt_message, message),
+                        "The unsaved draft is corrupted: " + message))
                 .setCancelable(false)
                 .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
                     clearDraftState(true);
@@ -763,8 +766,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             labels[i] = getString(R.string.recent_item_format, entry.title(),
                     getString(R.string.recent_kind_uri), status, time);
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.recent_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.recent_title, "Recent projects"))
                 .setItems(labels, (dialog, which) -> handleRecentClick(entries.get(which)))
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .show();
@@ -829,9 +832,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 : status == RECENT_MISSING
                         ? R.string.recent_missing_message
                         : R.string.recent_invalid_message;
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.recent_unavailable_title)
-                .setMessage(getString(messageRes, entry.title()))
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.recent_unavailable_title, "Project unavailable"))
+                .setMessage(PreferenceApplier.tr(this, preferences, getString(messageRes, entry.title()),
+                        "Unable to open \"" + entry.title() + "\"."))
                 .setPositiveButton(R.string.recent_retry,
                         (dialog, which) -> handleRecentClick(entry))
                 .setNeutralButton(R.string.recent_remove, (dialog, which) -> {
@@ -871,15 +875,15 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void chooseCircuit() {
         if (project == null || project.circuits().isEmpty()) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         String[] names = new String[project.circuits().size()];
         for (int i = 0; i < names.length; i++) {
             names[i] = project.circuits().get(i).name();
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.circ_select)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_select, "Switch circuit"))
                 .setItems(names, (dialog, which) -> selectCircuit(names[which]))
                 .show();
     }
@@ -914,8 +918,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             labels.add(line.toString());
             selectable.add(node);
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.workflow_tree_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.workflow_tree_title, "Circuit and subcircuit hierarchy"))
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                     final CircuitTree.Node node = selectable.get(which);
                     if (circuit == null || !node.name().equals(circuit.name())) {
@@ -928,7 +932,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void showLibraryManager() {
         if (project == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final List<ProjectLibraryManager.LibraryInfo> libs =
@@ -946,8 +950,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         final String mainName = project.mainCircuitName() == null
                 ? "-" : project.mainCircuitName();
         status.setText(getString(R.string.workflow_libs_status_format, libs.size(), mainName));
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.workflow_libs_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.workflow_libs_title, "Project library manager"))
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                     if (which < libs.size()) {
                         showLibraryItemActions(libs.get(which));
@@ -969,7 +973,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             status.setText(blocked);
             return;
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(getString(R.string.workflow_libs_actions_title, info.desc(),
                         info.name()))
                 .setMessage(getString(R.string.workflow_libs_remove_confirm, info.desc(),
@@ -1010,8 +1014,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
             labels[i] = exists ? getString(R.string.workflow_libs_add_exists, name) : name;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.workflow_libs_add_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.workflow_libs_add_title, "Choose a standard library to add"))
                 .setItems(labels, (dialog, which) -> {
                     try {
                         final String id = ProjectLibraryManager.nextLibraryId(project);
@@ -1042,8 +1046,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             names[i] = name.equals(project.mainCircuitName())
                     ? name + " " + getString(R.string.workflow_tree_mark_main) : name;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.workflow_libs_set_main_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.workflow_libs_set_main_title, "Set main circuit"))
                 .setItems(names, (dialog, which) -> {
                     final String name = project.circuits().get(which).name();
                     try {
@@ -1066,7 +1070,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void showWorkflowError(Throwable error) {
         final String message = error.getMessage() == null
                 ? error.getClass().getSimpleName() : error.getMessage();
-        final String text = getString(R.string.workflow_libs_error, message);
+        final String text = PreferenceApplier.tr(this, preferences,
+                getString(R.string.workflow_libs_error, message),
+                "Library operation failed: " + message);
         status.setText(text);
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
@@ -1313,7 +1319,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             final String value = CircPokeSupport.describe(mapping, target, simulation);
             labels[i] = target.label() + (value.isEmpty() ? "" : " = " + value);
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(getString(R.string.annotation_instance_title, instance.name()))
                 .setItems(labels, (dialog, which) -> {
                     final CircPokeSupport.Target target = targets.get(which);
@@ -1356,13 +1362,15 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         addLabeledField(form, getString(R.string.annotation_field_color), colorInput);
         addLabeledField(form, getString(R.string.annotation_field_halign), halignInput);
         addLabeledField(form, getString(R.string.annotation_field_valign), valignInput);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.annotation_dialog_text_title)
                 .setView(new ScrollView(this) {{ addView(form); }})
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        dialog.setOnShowListener(shown -> {
+            PreferenceApplier.themeDialog(dialog, preferences);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     final String color = colorInput.getText().toString();
                     if (!CircAnnotations.isValidColor(color)) {
@@ -1390,7 +1398,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         Toast.makeText(this, getString(R.string.annotation_added,
                                 CircAnnotations.TEXT), Toast.LENGTH_SHORT).show();
                     }
-                }));
+                });
+        });
         dialog.show();
     }
 
@@ -1418,13 +1427,15 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         addLabeledField(form, getString(R.string.annotation_field_image_width), widthInput);
         addLabeledField(form, getString(R.string.annotation_field_image_height), heightInput);
         addLabeledField(form, getString(R.string.annotation_field_image_scale), scaleInput);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.annotation_dialog_image_title)
                 .setView(new ScrollView(this) {{ addView(form); }})
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        dialog.setOnShowListener(shown -> {
+            PreferenceApplier.themeDialog(dialog, preferences);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     final int width = parseAnnotationDimension(widthInput.getText().toString());
                     final int height = parseAnnotationDimension(heightInput.getText().toString());
@@ -1452,7 +1463,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         Toast.makeText(this, getString(R.string.annotation_added,
                                 CircAnnotations.IMAGE), Toast.LENGTH_SHORT).show();
                     }
-                }));
+                });
+        });
         dialog.show();
     }
 
@@ -1506,14 +1518,16 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             addLabeledField(form, getString(R.string.annotation_field_image_height), thirdInput);
             addLabeledField(form, getString(R.string.annotation_field_image_scale), fourthInput);
         }
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(isText ? R.string.annotation_dialog_text_title
                         : R.string.annotation_dialog_image_title)
                 .setView(new ScrollView(this) {{ addView(form); }})
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        dialog.setOnShowListener(shown -> {
+            PreferenceApplier.themeDialog(dialog, preferences);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     final Map<String, String> updates;
                     if (isText) {
@@ -1555,7 +1569,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         Toast.makeText(this, R.string.annotation_updated,
                                 Toast.LENGTH_SHORT).show();
                     }
-                }));
+                });
+        });
         dialog.show();
     }
 
@@ -1600,7 +1615,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void toggleMultiSelectTool() {
         if (!editMode || project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         editTool = editTool == CircDocumentView.EditTool.MULTI
@@ -1610,7 +1625,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void toggleWireTool() {
         if (!editMode || project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         editTool = editTool == CircDocumentView.EditTool.WIRE
@@ -1947,7 +1962,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void deleteSelected() {
         if (!editMode || project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (editTool == CircDocumentView.EditTool.WIRE
@@ -2008,7 +2023,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void showAlignDialog() {
         if (!editMode || project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final int[] selection = normalizedSelection();
@@ -2026,8 +2041,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 getString(R.string.circ_distribute_h),
                 getString(R.string.circ_distribute_v)
         };
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.circ_align_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_align_title, "Align and distribute"))
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
                         case 0 -> applyAlign(selection, CircSelectionOps.AlignMode.LEFT);
@@ -2101,7 +2116,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void splitSelectedWire() {
         if (!editMode || project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (selectedWireIndex < 0 || selectedWireIndex >= circuit.wires().size()) {
@@ -2159,7 +2174,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void simplifyWires() {
         if (!editMode || project == null || circuit == null || history == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final int before = circuit.wires().size();
@@ -2186,7 +2201,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void runWireDiagnostics() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final List<WireEdit.WireIssue> issues;
@@ -2235,8 +2250,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             details.append('\n').append(getString(R.string.circ_wire_diag_more,
                     issues.size() - limit));
         }
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.circ_wire_diag_title, issues.size()))
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, getString(R.string.circ_wire_diag_title, issues.size()),
+                        "Wire diagnostics (" + issues.size() + ")"))
                 .setMessage(details.toString())
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .show();
@@ -2276,13 +2292,16 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         addLabeledField(form, getString(R.string.circ_prop_facing), facingInput);
         addLabeledField(form, getString(R.string.circ_prop_width), widthInput);
         addLabeledField(form, getString(R.string.circ_prop_inputs), inputsInput);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.circ_props_title, component.name()))
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, getString(R.string.circ_props_title, component.name()),
+                        "Edit properties (" + component.name() + ")"))
                 .setView(form)
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        dialog.setOnShowListener(shown -> {
+            PreferenceApplier.themeDialog(dialog, preferences);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     final String label = labelInput.getText().toString();
                     final String facing = facingInput.getText().toString()
@@ -2329,7 +2348,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         return;
                     }
                     applyEdit(edited, getString(R.string.editor_hist_edit_properties));
-                }));
+                });
+        });
         dialog.show();
     }
 
@@ -2351,13 +2371,17 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 labelPrefixInput);
         addLabeledField(form, getString(R.string.circ_prop_width), widthInput);
         addLabeledField(form, getString(R.string.circ_prop_inputs), inputsInput);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.circ_batch_props_title, selection.length))
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences,
+                        getString(R.string.circ_batch_props_title, selection.length),
+                        "Batch edit properties (" + selection.length + " components)"))
                 .setView(form)
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        dialog.setOnShowListener(shown -> {
+            PreferenceApplier.themeDialog(dialog, preferences);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     final String facing = facingInput.getText().toString()
                             .trim().toLowerCase(Locale.ROOT);
@@ -2403,13 +2427,14 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         Toast.makeText(this, R.string.circ_batch_props_none,
                                 Toast.LENGTH_SHORT).show();
                     }
-                }));
+                });
+        });
         dialog.show();
     }
 
     private void openCatalog() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (!editMode) {
@@ -2538,8 +2563,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
         });
         refresh.run();
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.circ_catalog_title)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_catalog_title, "Choose component"))
                 .setView(root)
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .create();
@@ -2711,7 +2736,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void reorderSelection(boolean front) {
         if (!editMode || project == null || circuit == null || history == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final int[] selection = normalizedSelection();
@@ -2742,14 +2767,14 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void showHistoryDialog() {
         if (project == null || circuit == null || history == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final List<String> undoLabels = historyLog.undoLabels();
         final List<String> redoLabels = historyLog.redoLabels();
         final ScrollView scroll = new ScrollView(this);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.editor_history_title)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.editor_history_title, "Undo/redo history"))
                 .setView(scroll)
                 .setNeutralButton(R.string.editor_history_clear,
                         (d, which) -> confirmClearHistory())
@@ -2846,9 +2871,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         if (history == null) {
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.editor_history_clear_title)
-                .setMessage(R.string.editor_history_clear_message)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.editor_history_clear_title, "Clear edit history"))
+                .setMessage(PreferenceApplier.tr(this, preferences, R.string.editor_history_clear_message,
+                        "Undo/redo history will be cleared. The current circuit and auto-save state stay unchanged."))
                 .setPositiveButton(R.string.editor_history_clear, (dialog, which) -> {
                     if (history != null && project != null) {
                         history.reset(project);
@@ -2870,7 +2896,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void showAppearanceDialog(boolean keepDraft) {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final CircuitAppearance.State state = CircuitAppearance.read(circuit);
@@ -3020,8 +3046,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             for (int i = 0; i < labels.length; i++) {
                 labels[i] = CircuitAppearance.SHAPE_KINDS[i];
             }
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.appear_editor_add_title)
+            PreferenceApplier.dialogBuilder(this, preferences)
+                    .setTitle(PreferenceApplier.tr(this, preferences, R.string.appear_editor_add_title, "Choose shape type"))
                     .setItems(labels, (choiceDialog, which) -> {
                         draft.add(CircuitAppearance.defaultShape(
                                 CircuitAppearance.SHAPE_KINDS[which]));
@@ -3178,8 +3204,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         scroll.setBackgroundColor(panelColor);
         scroll.addView(root);
 
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.appearance_title)
+        final AlertDialog dialog = PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.appearance_title, "Appearance and layout"))
                 .setView(scroll)
                 .setNegativeButton(R.string.appearance_close, null)
                 .create();
@@ -3451,13 +3477,15 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         final ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
-        final AlertDialog editor = new AlertDialog.Builder(this)
+        final AlertDialog editor = PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(getString(R.string.appear_editor_edit_title, index + 1, shape.kind))
                 .setView(scroll)
                 .setPositiveButton(R.string.appear_editor_save, null)
                 .setNegativeButton(R.string.appear_editor_cancel, null)
                 .create();
-        editor.setOnShowListener(d -> editor.getButton(AlertDialog.BUTTON_POSITIVE)
+        editor.setOnShowListener(shown -> {
+            PreferenceApplier.themeDialog(editor, preferences);
+        editor.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(v -> {
                     final CircuitAppearance.Shape edited = shape.copy();
                     try {
@@ -3581,13 +3609,14 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                                         error.getMessage() == null ? "" : error.getMessage()),
                                 Toast.LENGTH_SHORT).show();
                     }
-                }));
+                });
+        });
         editor.show();
     }
 
     private void showStatisticsDialog() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final CircuitStatistics.Stats stats;
@@ -3616,8 +3645,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 stats.typeRows().isEmpty() ? none : joinRows(stats.typeRows()))).append('\n');
         text.append(getString(R.string.editor_stats_project, stats.projectCircuitCount(),
                 stats.projectComponentCount(), stats.projectWireCount()));
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.editor_stats_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.editor_stats_title, "Circuit statistics"))
                 .setMessage(text.toString())
                 .setPositiveButton(R.string.dialog_confirm, null)
                 .show();
@@ -3766,7 +3795,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private boolean requireSelection() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return false;
         }
         if (normalizedSelection().length == 0) {
@@ -3821,7 +3850,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             if (!isAlive()) {
                 return;
             }
-            final String text = getString(R.string.circ_edit_failed, message);
+            final String text = PreferenceApplier.tr(this, preferences,
+                    getString(R.string.circ_edit_failed, message),
+                    "Edit failed: " + message);
             status.setText(text);
             Toast.makeText(this, text, Toast.LENGTH_LONG).show();
         });
@@ -3832,7 +3863,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void mergeProject() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -3843,7 +3874,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void exportSubcircuit() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -3879,8 +3910,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             names[i] = source.circuits().get(i).name();
             checked[i] = true;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.circ_merge_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_merge_title, "Choose circuit to merge"))
                 .setMultiChoiceItems(names, checked,
                         (dialog, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton(R.string.circ_merge_confirm,
@@ -3902,7 +3933,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         final CircProject target = project;
         if (target == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         io.execute(() -> {
@@ -3914,7 +3945,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         return;
                     }
                     if (project != target) {
-                        Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+                        PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
                         return;
                     }
                     if (applyEdit(result.project(), getString(R.string.editor_hist_merge_project))) {
@@ -3940,8 +3971,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 return;
             }
             status.setText(getString(R.string.circ_merge_failed, message));
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.circ_merge)
+            PreferenceApplier.dialogBuilder(this, preferences)
+                    .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_merge, "Merge"))
                     .setMessage(getString(R.string.circ_merge_failed, message))
                     .setPositiveButton(R.string.dialog_confirm, null)
                     .show();
@@ -3969,8 +4000,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                         return;
                     }
                     status.setText(getString(R.string.circ_export_sub_error, message));
-                    new AlertDialog.Builder(this)
-                            .setTitle(R.string.circ_export_sub)
+                    PreferenceApplier.dialogBuilder(this, preferences)
+                            .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_export_sub, "Export subcircuit"))
                             .setMessage(getString(R.string.circ_export_sub_error, message))
                             .setPositiveButton(R.string.dialog_confirm, null)
                             .show();
@@ -3981,7 +4012,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void exportProject() {
         if (project == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -3993,11 +4024,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private boolean requireExportableCircuit() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return false;
         }
         if (circuit.components().isEmpty() && circuit.wires().isEmpty()) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return false;
         }
         return true;
@@ -4071,8 +4102,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         content.addView(grayscale);
         final ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.circ_print_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_print_title, "Print circuit"))
                 .setView(scroll)
                 .setPositiveButton(R.string.circ_print_action, (dialog, which) -> {
                     final int paperIndex = paperGroup.indexOfChild(
@@ -4130,7 +4161,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport(
                 CircExportHelper.PDF_MAX_BITMAP_SIDE, CircExportHelper.PDF_MAX_BITMAP_PIXELS);
         if (snapshot == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final String circuitName = circuit.name();
@@ -4254,7 +4285,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void copyPendingPrintPdf(Uri uri) {
         final File source = pendingPrintPdfFile;
         if (source == null || !source.exists()) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         io.execute(() -> {
@@ -4361,7 +4392,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void chooseBatchExport() {
         if (project == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (!hasExportableCircuit(project)) {
@@ -4369,8 +4400,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.circ_batch_title)
+        PreferenceApplier.dialogBuilder(this, preferences)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_batch_title, "Batch export project circuits"))
                 .setItems(new CharSequence[] {
                         getString(R.string.circ_batch_jpeg),
                         getString(R.string.circ_batch_gif),
@@ -4397,7 +4428,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void startBatchExport(boolean gif) {
         if (project == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (!hasExportableCircuit(project)) {
@@ -4418,7 +4449,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void startBatchDirectoryExport(CircExportHelper.BatchOutputFormat format) {
         if (project == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (!hasExportableCircuit(project)) {
@@ -4468,7 +4499,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void writeSvg(Uri uri) {
         final CircProject.Circuit exportCircuit = circuit;
         if (exportCircuit == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final Map<Integer, String> values = exportComponentValues();
@@ -4491,7 +4522,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void writeTikz(Uri uri) {
         final CircProject.Circuit exportCircuit = circuit;
         if (exportCircuit == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final Map<Integer, String> values = exportComponentValues();
@@ -4514,7 +4545,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void writeJpeg(Uri uri) {
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
         if (snapshot == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final float scale = exportScale;
@@ -4557,7 +4588,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
         if (snapshot == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final float scale = exportScale;
@@ -4597,11 +4628,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         final CircProject exportProject = project;
         final CircProject.Circuit exportCircuit = circuit;
         if (exportProject == null || exportCircuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (exportCircuit.components().isEmpty() && exportCircuit.wires().isEmpty()) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final List<CircProjectEditor.PinSnapshot> pins = mapping == null
@@ -4753,7 +4784,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void writeBatchZip(Uri uri) {
         final CircProject exportProject = project;
         if (exportProject == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final boolean gif = batchZipGif;
@@ -4798,7 +4829,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void writeBatchDirectory(Uri treeUri) {
         final CircProject exportProject = project;
         if (exportProject == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final CircExportHelper.BatchOutputFormat format = batchDirectoryFormat;
@@ -4845,7 +4876,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 CircExportHelper.PDF_MAX_BITMAP_SIDE,
                 CircExportHelper.PDF_MAX_BITMAP_PIXELS);
         if (snapshot == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final float scale = exportScale;
@@ -4887,7 +4918,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         final String circuitName = circuit.name();
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
         if (snapshot == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final android.content.Context appContext = getApplicationContext();
@@ -4939,6 +4970,43 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         }
     }
 
+    private String exportErrorPrefix(int messageFormat) {
+        if (messageFormat == R.string.circ_print_error) {
+            return "Unable to print: ";
+        }
+        if (messageFormat == R.string.circ_print_save_error) {
+            return "Unable to save print PDF: ";
+        }
+        if (messageFormat == R.string.circ_print_failed) {
+            return "Print failed: ";
+        }
+        if (messageFormat == R.string.circ_image_error) {
+            return "Unable to export image: ";
+        }
+        if (messageFormat == R.string.circ_gif_error) {
+            return "Unable to export GIF: ";
+        }
+        if (messageFormat == R.string.circ_export_sub_error) {
+            return "Unable to export subcircuit: ";
+        }
+        if (messageFormat == R.string.circ_share_error) {
+            return "Unable to share image: ";
+        }
+        if (messageFormat == R.string.circ_batch_directory_error) {
+            return "Unable to export to folder: ";
+        }
+        if (messageFormat == R.string.circ_catalog_error) {
+            return "Unable to read component catalog: ";
+        }
+        if (messageFormat == R.string.circ_merge_failed) {
+            return "Merge failed: ";
+        }
+        if (messageFormat == R.string.circ_error) {
+            return "Unable to read project: ";
+        }
+        return null;
+    }
+
     private void showExportError(int messageFormat, Throwable error, boolean updateStatus) {
         final String message = error.getMessage() == null
                 ? error.getClass().getSimpleName() : error.getMessage();
@@ -4946,7 +5014,11 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             if (!isAlive()) {
                 return;
             }
-            final String text = getString(messageFormat, message);
+            final String englishPrefix = exportErrorPrefix(messageFormat);
+            final String text = englishPrefix != null
+                    ? PreferenceApplier.tr(this, preferences, getString(messageFormat, message),
+                            englishPrefix + message)
+                    : getString(messageFormat, message);
             if (updateStatus) {
                 status.setText(text);
             }
@@ -4957,7 +5029,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private void writeImage(Uri uri) {
         final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
         if (snapshot == null) {
-            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_no_content, "Nothing to export in the current circuit");
             return;
         }
         final float scale = exportScale;
@@ -5123,7 +5195,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void openSimulationOptions() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final String circuitName = circuit.name();
@@ -5151,7 +5223,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void openFpgaCommander() {
         if (project == null || circuit == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         try {
@@ -5163,7 +5235,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void openPlaEditor() {
         if (project == null || circuit == null || mapping == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final var indices = new ArrayList<Integer>();
@@ -5195,7 +5267,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle(R.string.circ_select_pla)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_select_pla, "Choose PLA component"))
                 .setItems(labels.toArray(new String[0]), (dialog, which) ->
                         PlaEditorActivity.open(this, project, circuitName, indices.get(which),
                                 updated -> runOnUiThread(() -> {
@@ -5208,7 +5280,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void openHexEditor() {
         if (mapping == null) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         final var ids = new ArrayList<String>();
@@ -5233,7 +5305,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle(R.string.circ_select_memory)
+                .setTitle(PreferenceApplier.tr(this, preferences, R.string.circ_select_memory, "Choose memory"))
                 .setItems(labels.toArray(new String[0]), (dialog, which) ->
                         HexEditorActivity.open(this, mapping.memoryDefinition(ids.get(which)),
                                 labels.get(which)))
@@ -5273,7 +5345,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void toggleRun() {
         if (!controller.hasSimulation()) {
-            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            PreferenceApplier.toast(this, preferences, R.string.circ_none, "Open a project first");
             return;
         }
         if (controller.isRunning()) {

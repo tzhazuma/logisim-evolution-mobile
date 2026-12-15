@@ -660,7 +660,7 @@ public final class FpgaBoardEditorActivity extends Activity {
     private void promptRenameComponent(int componentIndex, String currentLabel) {
         final EditText input = makeInput(currentLabel,
                 getString(R.string.fpga_editor_rename_component_hint));
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_rename_component_title)
                 .setView(inputContainer(input))
                 .setPositiveButton(R.string.fpga_editor_btn_apply, (dialog, which) -> {
@@ -685,7 +685,7 @@ public final class FpgaBoardEditorActivity extends Activity {
         final EditText labelInput = makeInput("",
                 getString(R.string.fpga_editor_add_component_label));
         container.addView(labelInput);
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_add_component_title)
                 .setView(container)
                 .setPositiveButton(R.string.fpga_editor_btn_add, (dialog, which) -> {
@@ -716,7 +716,7 @@ public final class FpgaBoardEditorActivity extends Activity {
             final Spinner directionSpinner = new Spinner(this);
             setupSpinner(directionSpinner, Arrays.asList(DIRECTION_VALUES));
             container.addView(directionSpinner);
-            new AlertDialog.Builder(this)
+            PreferenceApplier.dialogBuilder(this, preferences)
                     .setTitle(R.string.fpga_editor_add_pin_title)
                     .setView(container)
                     .setPositiveButton(R.string.fpga_editor_btn_add, (dialog, which) -> {
@@ -746,7 +746,7 @@ public final class FpgaBoardEditorActivity extends Activity {
             final Spinner directionSpinner = new Spinner(this);
             setupSpinner(directionSpinner, Arrays.asList(DIRECTION_VALUES));
             container.addView(directionSpinner);
-            new AlertDialog.Builder(this)
+            PreferenceApplier.dialogBuilder(this, preferences)
                     .setTitle(R.string.fpga_editor_bulk_title)
                     .setView(container)
                     .setPositiveButton(R.string.fpga_editor_btn_add, (dialog, which) -> {
@@ -791,7 +791,7 @@ public final class FpgaBoardEditorActivity extends Activity {
                     ? getString(R.string.fpga_editor_component_unlabeled) : component.label;
             labels[i] = (i + 1) + ". " + component.tag + " · " + label;
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_choose_component)
                 .setItems(labels, (dialog, which) -> choice.onChosen(which))
                 .setNegativeButton(R.string.fpga_editor_btn_cancel, null)
@@ -809,7 +809,7 @@ public final class FpgaBoardEditorActivity extends Activity {
             getString(R.string.fpga_editor_btn_clock),
             getString(R.string.fpga_editor_btn_remove)
         };
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(getString(R.string.fpga_editor_pin_actions_title, pinName))
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
@@ -832,7 +832,7 @@ public final class FpgaBoardEditorActivity extends Activity {
     private void promptRenamePin(String pinName) {
         final EditText input = makeInput(pinName,
                 getString(R.string.fpga_editor_pin_rename_hint));
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(getString(R.string.fpga_editor_pin_rename_title))
                 .setView(inputContainer(input))
                 .setPositiveButton(R.string.fpga_editor_btn_apply, (dialog, which) -> {
@@ -852,7 +852,7 @@ public final class FpgaBoardEditorActivity extends Activity {
     }
 
     private void choosePinDirection(String pinName) {
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_pin_direction_title)
                 .setItems(DIRECTION_VALUES, (dialog, which) -> {
                     applyFields();
@@ -873,7 +873,7 @@ public final class FpgaBoardEditorActivity extends Activity {
 
     private void choosePinIoStandard(String pinName) {
         final String[] options = toArray(FpgaBoardEditor.IO_STANDARDS);
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_pin_io_title)
                 .setItems(options, (dialog, which) -> {
                     applyFields();
@@ -885,7 +885,7 @@ public final class FpgaBoardEditorActivity extends Activity {
 
     private void choosePinPullBehavior(String pinName) {
         final String[] options = toArray(FpgaBoardEditor.PULL_BEHAVIORS);
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_pin_pull_title)
                 .setItems(options, (dialog, which) -> {
                     applyFields();
@@ -901,7 +901,7 @@ public final class FpgaBoardEditorActivity extends Activity {
         for (int i = 0; i < FpgaBoardEditor.ACTIVITY_LEVELS.size(); i++) {
             options[i + 1] = FpgaBoardEditor.ACTIVITY_LEVELS.get(i);
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_pin_activity_title)
                 .setItems(options, (dialog, which) -> {
                     applyFields();
@@ -914,7 +914,7 @@ public final class FpgaBoardEditorActivity extends Activity {
 
     private void choosePinDriveStrength(String pinName) {
         final String[] options = toArray(FpgaBoardEditor.DRIVE_STRENGTHS);
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_editor_pin_drive_title)
                 .setItems(options, (dialog, which) -> {
                     applyFields();

@@ -930,30 +930,27 @@ public final class CircDocumentView extends View {
                     annotationBounds[3]);
             return;
         }
-        final boolean pin = cache != null && index >= 0 && index < cache.pin.length
-                ? cache.pin[index] : "Pin".equals(component.name());
-        final float halfWidth = pin ? 30f : 40f;
-        final float halfHeight = pin ? 15f : 25f;
-        float centerX = pointX;
-        float centerY = pointY;
-        String facing = component.attribute("facing");
-        if (pin && cache != null && index >= 0 && index < cache.pinPositions.length) {
-            final String override = cache.pinPositions[index];
-            if (override != null && !override.isEmpty()) {
-                facing = override;
+        final CircDeviceGeometry.Geometry geo = geometryFor(cache, component, index);
+        out.set(pointX + (float) geo.left, pointY + (float) geo.top,
+                pointX + (float) geo.right, pointY + (float) geo.bottom);
+    }
+
+    private static CircDeviceGeometry.Geometry geometryFor(RenderCache cache,
+            CircProject.Component component, int index) {
+        final boolean pin = "Pin".equals(component.name());
+        String override = null;
+        boolean outputOverride = false;
+        if (cache != null && index >= 0 && index < cache.pinPositions.length) {
+            final String pos = cache.pinPositions[index];
+            if (pin && pos != null && !pos.isEmpty()) {
+                override = pos;
+            }
+            if (pin && index < cache.outputPin.length) {
+                outputOverride = cache.outputPin[index];
             }
         }
-        if ("east".equals(facing) || facing == null) {
-            centerX -= halfWidth;
-        } else if ("west".equals(facing)) {
-            centerX += halfWidth;
-        } else if ("south".equals(facing)) {
-            centerY -= halfHeight;
-        } else if ("north".equals(facing)) {
-            centerY += halfHeight;
-        }
-        out.set(centerX - halfWidth, centerY - halfHeight,
-                centerX + halfWidth, centerY + halfHeight);
+        return CircDeviceGeometry.forComponent(component.name(), component.attributes(),
+                override, outputOverride);
     }
 
     private static Bitmap annotationBitmap(String source) {
@@ -1135,22 +1132,20 @@ public final class CircDocumentView extends View {
         } else {
             fill = outputPin ? 0xff172554 : pin ? 0xff14532d : 0xff1e293b;
         }
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(fill);
-        final float corner = evolution ? 7f : 2f;
-        canvas.drawRoundRect(bounds, corner, corner, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(selected ? 3f : 2f);
         final int stroke = lightTheme ? 0xff64748b : 0xff94a3b8;
-        paint.setColor(selected ? 0xff38bdf8 : (evolution ? 0xff38bdf8 : stroke));
-        canvas.drawRoundRect(bounds, corner, corner, paint);
-        paint.setStrokeWidth(2f);
-        final String label = cache.labelFor(index, labelOverride, value, showPinValues);
-        text.setTextSize(pin ? 12f : 10f);
-        canvas.drawText(label, bounds.centerX(), bounds.centerY() + 4f, text);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff38bdf8);
-        canvas.drawCircle(pointX, pointY, 3f, paint);
+        final int accent = 0xff38bdf8;
+        final int baseStroke = evolution ? accent : stroke;
+        final int muted = lightTheme ? 0xff475569 : 0xffcbd5e1;
+        final int bg = lightTheme ? 0xfff8fafc : 0xff0f172a;
+        final CircDeviceGeometry.Geometry geo = geometryFor(cache, component, index);
+        final String explicitLabel = component.attribute("label");
+        final String caption = labelOverride != null && !labelOverride.isEmpty() ? labelOverride
+                : (explicitLabel == null || explicitLabel.isEmpty() ? "" : explicitLabel);
+        final String valueText = value != null ? value.toHexString() : "";
+        final boolean showValue = showPinValues || !pin;
+        CircDevicePainter.draw(canvas, paint, text, geo, pointX, pointY, bounds, selected,
+                evolution, lightTheme, fill, baseStroke, muted, accent, bg, caption,
+                valueText, showValue, outputPin);
     }
 
     @Override

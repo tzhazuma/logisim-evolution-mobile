@@ -53,11 +53,11 @@ function policyFromToken(token: string): UndefinedInputPolicy {
 function parseSeedText(raw: string): number {
   const text: string = raw.trim();
   if (text.length === 0 || !/^[+-]?\d+$/.test(text)) {
-    throw new Error('randomSeed 必须是 64 位安全整数');
+    throw new Error('randomSeed 必须是安全整数 / must be a safe integer');
   }
   const value: number = Number(text);
   if (!Number.isSafeInteger(value)) {
-    throw new Error('randomSeed 必须是 64 位安全整数');
+    throw new Error('randomSeed 必须是安全整数 / must be a safe integer');
   }
   return value;
 }
@@ -126,7 +126,7 @@ export struct SimulationOptionsPanel {
         this.deterministic, this.memoryUnknown);
       const error: string = validateSimulationOptions(config);
       if (error.length > 0) {
-        this.errorText = '仿真选项无效：' + error;
+        this.errorText = this.t('仿真选项无效：', 'Invalid simulation options: ') + String(error);
         return;
       }
       this.errorText = '';
@@ -136,7 +136,7 @@ export struct SimulationOptionsPanel {
       const message: string = error !== null && error !== undefined &&
         error.message !== undefined && error.message.length > 0 ?
         error.message : String(err);
-      this.errorText = '仿真选项无效：' + message;
+      this.errorText = this.t('仿真选项无效：', 'Invalid simulation options: ') + message;
     }
   }
 
@@ -144,9 +144,9 @@ export struct SimulationOptionsPanel {
   policyChip(label: string, value: string) {
     Text(label)
       .fontSize(12)
-      .fontColor(this.policy === value ? '#0b1220' : '#cbd5e1')
+      .fontColor(this.policy === value ? this.palette().onAccent : this.palette().label)
       .fontWeight(this.policy === value ? 700 : 400)
-      .backgroundColor(this.policy === value ? ACCENT : '#16233a')
+      .backgroundColor(this.policy === value ? ACCENT : this.palette().controlBg)
       .borderRadius(8)
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .onClick(() => {
@@ -185,7 +185,7 @@ export struct SimulationOptionsPanel {
           .layoutWeight(1)
         Text(this.t('返回', 'Back'))
           .fontSize(12)
-          .fontColor('#cbd5e1')
+          .fontColor(this.palette().label)
           .backgroundColor(this.palette().panel)
           .borderRadius(8)
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -198,8 +198,9 @@ export struct SimulationOptionsPanel {
 
       Scroll() {
         Column() {
-          Text('传播步数上限（simlimit，' + MIN_SIMULATION_LIMIT + '–' +
-            MAX_SIMULATION_LIMIT + '）')
+          Text(this.t('传播步数上限（simlimit，' + MIN_SIMULATION_LIMIT + '–' +
+            MAX_SIMULATION_LIMIT + '）', 'Propagation step limit (simlimit, ' +
+            MIN_SIMULATION_LIMIT + '–' + MAX_SIMULATION_LIMIT + ')'))
             .fontSize(12)
             .fontColor(this.palette().muted)
             .width('100%')
@@ -221,15 +222,15 @@ export struct SimulationOptionsPanel {
             .fontColor(this.palette().muted)
             .width('100%')
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
-            this.policyChip('传播', 'propagate')
-            this.policyChip('视为 0', 'zero')
-            this.policyChip('视为 1', 'one')
-            this.policyChip('报错', 'error')
+            this.policyChip(this.t('传播', 'Propagate'), 'propagate')
+            this.policyChip(this.t('视为 0', 'Treat as 0'), 'zero')
+            this.policyChip(this.t('视为 1', 'Treat as 1'), 'one')
+            this.policyChip(this.t('报错', 'Error'), 'error')
           }
           .width('100%')
           .padding({ top: 4, bottom: 10 })
 
-          Text('随机种子（randomSeed）')
+          Text(this.t('随机种子（randomSeed）', 'Random seed (randomSeed)'))
             .fontSize(12)
             .fontColor(this.palette().muted)
             .width('100%')
@@ -245,12 +246,16 @@ export struct SimulationOptionsPanel {
               this.seedText = value;
             })
 
-          this.toggleRow('确定性随机（deterministicRandom）',
-            this.deterministic ? '开启' : '关闭', this.deterministic, (): void => {
+          this.toggleRow(
+            this.t('确定性随机（deterministicRandom）', 'Deterministic random (deterministicRandom)'),
+            this.deterministic ? this.t('开启', 'On') : this.t('关闭', 'Off'),
+            this.deterministic, (): void => {
               this.deterministic = !this.deterministic;
             })
-          this.toggleRow('存储器初值未知（memStartUnknown）',
-            this.memoryUnknown ? '开启' : '关闭', this.memoryUnknown, (): void => {
+          this.toggleRow(
+            this.t('存储器初值未知（memStartUnknown）', 'Memory initial value unknown (memStartUnknown)'),
+            this.memoryUnknown ? this.t('开启', 'On') : this.t('关闭', 'Off'),
+            this.memoryUnknown, (): void => {
               this.memoryUnknown = !this.memoryUnknown;
             })
 
@@ -265,7 +270,7 @@ export struct SimulationOptionsPanel {
           Row({ space: 10 }) {
             Text(this.t('恢复默认', 'Restore defaults'))
               .fontSize(13)
-              .fontColor('#cbd5e1')
+              .fontColor(this.palette().label)
               .backgroundColor(this.palette().panel)
               .borderRadius(9)
               .padding({ left: 14, right: 14, top: 9, bottom: 9 })
@@ -275,7 +280,7 @@ export struct SimulationOptionsPanel {
             Blank()
             Text(this.t('取消', 'Cancel'))
               .fontSize(13)
-              .fontColor('#cbd5e1')
+              .fontColor(this.palette().label)
               .backgroundColor(this.palette().panel)
               .borderRadius(9)
               .padding({ left: 14, right: 14, top: 9, bottom: 9 })
@@ -285,8 +290,8 @@ export struct SimulationOptionsPanel {
             Text(this.t('应用', 'Apply'))
               .fontSize(13)
               .fontWeight(700)
-              .fontColor('#0b1220')
-              .backgroundColor(ACCENT)
+              .fontColor(this.palette().onAccent)
+              .backgroundColor(this.palette().accent)
               .borderRadius(9)
               .padding({ left: 16, right: 16, top: 9, bottom: 9 })
               .onClick(() => {
@@ -306,6 +311,6 @@ export struct SimulationOptionsPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#0b1220')
+    .backgroundColor(this.palette().dialogBg)
   }
 }

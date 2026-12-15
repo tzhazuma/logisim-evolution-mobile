@@ -310,6 +310,8 @@ public final class HexEditorActivity extends Activity {
             valueInput.setText(document.formatWord(value));
             renderAll();
             toast("已写入 " + document.formatAddress(address) + " = "
+                    + document.formatWord(value),
+                    "Wrote " + document.formatAddress(address) + " = "
                     + document.formatWord(value));
         } catch (IllegalArgumentException error) {
             toast(error.getMessage());
@@ -332,18 +334,18 @@ public final class HexEditorActivity extends Activity {
         if (document == null) {
             return;
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle("清空内存")
                 .setMessage("将把真实内存内容全部清零，确定继续吗？")
                 .setPositiveButton("清空", (dialog, which) -> {
                     try {
                         document.clear();
                     } catch (RuntimeException error) {
-                        toast("清空失败: " + error.getMessage());
+                        toast("清空失败: " + error.getMessage(), "Clear failed: " + error.getMessage());
                         return;
                     }
                     renderAll();
-                    toast("内存已清空");
+                    toast("内存已清空", "Memory cleared");
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -401,7 +403,7 @@ public final class HexEditorActivity extends Activity {
             }
             text = builder.toString();
         } catch (IOException | RuntimeException error) {
-            runOnUiThread(() -> toast("打开镜像失败: " + error.getMessage()));
+            runOnUiThread(() -> toast("打开镜像失败: " + error.getMessage(), "Open image failed: " + error.getMessage()));
             return;
         }
         runOnUiThread(() -> {
@@ -412,9 +414,10 @@ public final class HexEditorActivity extends Activity {
                 document.loadHex(text, name);
                 pageStart = 0;
                 renderAll();
-                toast("已载入镜像 " + name + "（" + document.loadedWordCount() + " 条记录）");
+                toast("已载入镜像 " + name + "（" + document.loadedWordCount() + " 条记录）",
+                        "Loaded image " + name + " (" + document.loadedWordCount() + " records)");
             } catch (RuntimeException error) {
-                toast("HEX 解析失败: " + error.getMessage());
+                toast("HEX 解析失败: " + error.getMessage(), "HEX parse failed: " + error.getMessage());
             }
         });
     }
@@ -427,7 +430,7 @@ public final class HexEditorActivity extends Activity {
         try {
             text = document.exportHex();
         } catch (RuntimeException error) {
-            runOnUiThread(() -> toast("生成 HEX 失败: " + error.getMessage()));
+            runOnUiThread(() -> toast("生成 HEX 失败: " + error.getMessage(), "Generate HEX failed: " + error.getMessage()));
             return;
         }
         try (OutputStream output = getContentResolver().openOutputStream(uri)) {
@@ -437,7 +440,7 @@ public final class HexEditorActivity extends Activity {
             output.write(text.getBytes(StandardCharsets.UTF_8));
             output.flush();
         } catch (IOException | RuntimeException error) {
-            runOnUiThread(() -> toast("保存镜像失败: " + error.getMessage()));
+            runOnUiThread(() -> toast("保存镜像失败: " + error.getMessage(), "Save image failed: " + error.getMessage()));
             return;
         }
         runOnUiThread(() -> {
@@ -446,7 +449,7 @@ public final class HexEditorActivity extends Activity {
             }
             document.markSaved(name);
             updateStatus();
-            toast("镜像已保存: " + name);
+            toast("镜像已保存: " + name, "Image saved: " + name);
         });
     }
 
@@ -464,7 +467,7 @@ public final class HexEditorActivity extends Activity {
             finish();
             return;
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle("未保存修改")
                 .setMessage("内存内容已修改但尚未保存镜像，确定离开吗？")
                 .setPositiveButton("离开", (dialog, which) -> finish())
@@ -474,6 +477,11 @@ public final class HexEditorActivity extends Activity {
 
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void toast(String zh, String en) {
+        Toast.makeText(this, PreferenceApplier.tr(this, preferences, zh, en),
+                Toast.LENGTH_SHORT).show();
     }
 
     @Override

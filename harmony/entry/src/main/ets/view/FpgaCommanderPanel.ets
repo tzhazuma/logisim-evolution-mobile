@@ -1123,7 +1123,7 @@ export struct FpgaCommanderPanel {
           Row({ space: 10 }) {
         Text(this.t('← 返回', '← Back'))
           .fontSize(13)
-          .fontColor('#cbd5e1')
+          .fontColor(this.palette().label)
           .backgroundColor(this.palette().card)
           .borderRadius(9)
           .padding(8)
@@ -1225,7 +1225,7 @@ export struct FpgaCommanderPanel {
             if (this.selectedBoardId.length > 0) {
               Text(this.boardSummary)
                 .fontSize(11)
-                .fontColor('#cbd5e1')
+                .fontColor(this.palette().label)
                 .width('100%')
                 .lineHeight(16)
             } else {
@@ -1356,7 +1356,7 @@ export struct FpgaCommanderPanel {
                   Column({ space: 4 }) {
                     Text(this.t('编辑', 'Edit'))
                       .fontSize(11)
-                      .fontColor('#cbd5e1')
+                      .fontColor(this.palette().label)
                       .backgroundColor(this.palette().panel)
                       .borderRadius(8)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
@@ -1386,7 +1386,7 @@ export struct FpgaCommanderPanel {
                     TextInput({ text: this.editingText, placeholder: '引脚1, 引脚2, …' })
                       .fontSize(13)
                       .fontColor(this.palette().text)
-                      .placeholderColor('#64748b')
+                      .placeholderColor(this.palette().placeholder)
                       .backgroundColor(this.palette().panel)
                       .borderRadius(8)
                       .height(36)
@@ -1397,7 +1397,7 @@ export struct FpgaCommanderPanel {
                     Row({ space: 6 }) {
                       Text(this.t('保存', 'Save'))
                         .fontSize(12)
-                        .fontColor('#0b1220')
+                        .fontColor(this.palette().onAccent)
                         .fontWeight(600)
                         .backgroundColor(ACCENT)
                         .borderRadius(8)
@@ -1407,7 +1407,7 @@ export struct FpgaCommanderPanel {
                         })
                       Text(this.t('取消', 'Cancel'))
                         .fontSize(12)
-                        .fontColor('#cbd5e1')
+                        .fontColor(this.palette().label)
                         .backgroundColor(this.palette().panel)
                         .borderRadius(8)
                         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -1447,7 +1447,7 @@ export struct FpgaCommanderPanel {
               .width('100%')
               Text(this.drcText)
                 .fontSize(11)
-                .fontColor('#cbd5e1')
+                .fontColor(this.palette().label)
                 .fontFamily('monospace')
                 .width('100%')
             }
@@ -1466,7 +1466,7 @@ export struct FpgaCommanderPanel {
                 .width('100%')
               Text(this.hdlText)
                 .fontSize(11)
-                .fontColor('#cbd5e1')
+                .fontColor(this.palette().label)
                 .fontFamily('monospace')
                 .width('100%')
             }
@@ -1497,7 +1497,7 @@ export struct FpgaCommanderPanel {
                 } else {
                   Text(this.t('刷新报告', 'Refresh report'))
                     .fontSize(11)
-                    .fontColor('#cbd5e1')
+                    .fontColor(this.palette().label)
                     .backgroundColor(this.palette().card)
                     .borderRadius(8)
                     .padding({ left: 9, right: 9, top: 5, bottom: 5 })
@@ -1507,7 +1507,7 @@ export struct FpgaCommanderPanel {
                     })
                   Text(this.t('导出报告', 'Export report'))
                     .fontSize(11)
-                    .fontColor('#0b1220')
+                    .fontColor(this.palette().onAccent)
                     .fontWeight(600)
                     .backgroundColor(ACCENT)
                     .borderRadius(8)
@@ -1528,7 +1528,7 @@ export struct FpgaCommanderPanel {
               if (this.reportText.length > 0) {
                 Text(this.reportText)
                   .fontSize(11)
-                  .fontColor('#cbd5e1')
+                  .fontColor(this.palette().label)
                   .fontFamily('monospace')
                   .width('100%')
               }

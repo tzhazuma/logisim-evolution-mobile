@@ -437,7 +437,7 @@ public final class FpgaCommanderActivity extends Activity {
             labels[i] = getString(R.string.fpga_board_item_format, board.id(), board.name(),
                     board.uniquePinCount());
         }
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_board_select_title)
                 .setItems(labels, (dialog, which) -> {
                     if (which >= 0 && which < boards.size()) {
@@ -727,7 +727,7 @@ public final class FpgaCommanderActivity extends Activity {
         container.setPadding(dp(20), dp(8), dp(20), 0);
         container.addView(input);
 
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(getString(R.string.fpga_edit_title, port.name()))
                 .setMessage(getString(R.string.fpga_edit_message, port.name(),
                         directionText(port.direction()), port.width()))
@@ -1026,7 +1026,7 @@ public final class FpgaCommanderActivity extends Activity {
         final String lastConstraintsSnapshot = lastConstraintExportName;
         final String lastReportSnapshot = lastReportExportName;
 
-        final AlertDialog progress = new AlertDialog.Builder(this)
+        final AlertDialog progress = PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_report_title)
                 .setMessage(R.string.fpga_report_generating)
                 .setNegativeButton(R.string.fpga_report_cancel,
@@ -1427,7 +1427,7 @@ public final class FpgaCommanderActivity extends Activity {
         view.setTextIsSelectable(true);
         view.setPadding(dp(12), dp(8), dp(12), dp(8));
         scroll.addView(view);
-        new AlertDialog.Builder(this)
+        PreferenceApplier.dialogBuilder(this, preferences)
                 .setTitle(R.string.fpga_report_title)
                 .setView(scroll)
                 .setPositiveButton(R.string.fpga_report_close, null)

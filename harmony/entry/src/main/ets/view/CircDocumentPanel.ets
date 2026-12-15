@@ -166,11 +166,17 @@ import {
   EDIT_GRID,
   EditBox,
   defaultComponentAttributes,
-  editComponentBox,
   loadComponentCatalog,
   pointInEditBox
 } from './CircEditSupport';
 import { CircPropertyPanel } from './CircEditPanel';
+import {
+  DeviceGeometry,
+  computeDeviceEditBox,
+  computeDeviceGeometry
+} from './CircDeviceGeometry';
+import { paintDevice } from './CircDevicePainter';
+import type { DevicePaintOptions } from './CircDevicePainter';
 import { FavoritesCatalogPanel, CircLibraryManagerPanel } from './CircWorkflowPanels';
 import { ComponentFavoritesStore } from '../store/ComponentFavoritesStore';
 import {
@@ -1596,6 +1602,17 @@ export struct CircDocumentPanel {
     this.redraw();
   }
 
+  private componentGeometry(component: CircComponent, index: number): DeviceGeometry {
+    const facingOverride: string = component.name === 'Pin' ? this.pinFacing(component, index) : '';
+    return computeDeviceGeometry(component, facingOverride, false);
+  }
+
+  private componentEditBox(component: CircComponent, loc: CircPoint,
+    index: number): EditBox {
+    const facingOverride: string = component.name === 'Pin' ? this.pinFacing(component, index) : '';
+    return computeDeviceEditBox(component, loc, facingOverride, false);
+  }
+
   private hitComponent(point: CircPoint): number {
     const circuit: CircCircuit | null = this.circuit;
     if (circuit === null) {
@@ -1612,11 +1629,7 @@ export struct CircDocumentPanel {
         }
         continue;
       }
-      let box: EditBox = editComponentBox(component, component.loc);
-      if (component.name === 'Pin') {
-        const pinBox: Box = this.pinBoxAt(component, component.loc, i);
-        box = { x: pinBox.x, y: pinBox.y, w: pinBox.w, h: pinBox.h };
-      }
+      const box: EditBox = this.componentEditBox(component, component.loc, i);
       if (pointInEditBox(point, box)) {
         return i;
       }
@@ -3670,7 +3683,7 @@ export struct CircDocumentPanel {
         }
         continue;
       }
-      const box: EditBox = editComponentBox(component, component.loc);
+      const box: EditBox = this.componentEditBox(component, component.loc, i);
       if (pointInEditBox(point, box)) {
         if (isPokeableComponentName(component.name)) {
           this.applyPokeMapped('c' + String(i), component);
@@ -5560,11 +5573,7 @@ export struct CircDocumentPanel {
         }
         continue;
       }
-      let box: EditBox = editComponentBox(component, loc);
-      if (component.name === 'Pin') {
-        const pinBox: Box = this.pinBoxAt(component, loc, indices[i]);
-        box = { x: pinBox.x, y: pinBox.y, w: pinBox.w, h: pinBox.h };
-      }
+      const box: EditBox = this.componentEditBox(component, loc, indices[i]);
       this.roundRect(ctx, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 6);
       ctx.stroke();
     }
@@ -6003,11 +6012,14 @@ export struct CircDocumentPanel {
   private drawComponents(ctx: CanvasRenderer, circuit: CircCircuit,
     viewport: WorldRect | null): void {
     const components: CircComponent[] = circuit.components;
+    const evolution: boolean =
+      effectiveAppearanceMode(circuit) === APPEARANCE_EVOLUTION;
+    const baseStroke: string = evolution ? '#38bdf8' : (this.lightMode ? '#64748b' : '#94a3b8');
     for (let i: number = 0; i < components.length; i++) {
       const component: CircComponent = components[i];
       const loc: CircPoint = this.displayLoc(component, i);
-      if (viewport !== null) {
-        if (isAnnotationComponent(component)) {
+      if (isAnnotationComponent(component)) {
+        if (viewport !== null) {
           const annotationBox: AnnotationBounds | null =
             annotationBounds(component, loc.x, loc.y);
           if (annotationBox !== null &&
@@ -6015,31 +6027,43 @@ export struct CircDocumentPanel {
               annotationBox.maxY < viewport.minY - 8 || annotationBox.minY > viewport.maxY + 8)) {
             continue;
           }
-        } else {
-          let extent: number = 140;
-          if (component.name === 'Probe') {
-            extent = 150;
-          } else if (component.name !== 'Pin') {
-            const sizeText: string = CircDocumentPanel.attr(component, 'size', '50');
-            const parsedSize: number = Number(sizeText);
-            const size: number = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 50;
-            extent = size + 160;
-          }
-          if (loc.x + extent < viewport.minX || loc.x - extent > viewport.maxX ||
-            loc.y + extent < viewport.minY || loc.y - extent > viewport.maxY) {
-            continue;
-          }
         }
-      }
-      if (isAnnotationComponent(component)) {
         this.drawAnnotation(ctx, component, loc);
-      } else if (component.name === 'Pin') {
-        this.drawPin(ctx, component, i, loc);
-      } else if (component.name === 'Probe') {
-        this.drawProbe(ctx, component, i, loc);
-      } else {
-        this.drawGate(ctx, component, i, loc);
+        continue;
       }
+      const geo: DeviceGeometry = this.componentGeometry(component, i);
+      if (viewport !== null &&
+        (loc.x + geo.right < viewport.minX - 12 || loc.x + geo.left > viewport.maxX + 12 ||
+          loc.y + geo.bottom < viewport.minY - 12 || loc.y + geo.top > viewport.maxY + 12)) {
+        continue;
+      }
+      const isPin: boolean = component.name === 'Pin';
+      const valueText: string = this.componentValueText(i);
+      let fill: string = this.componentFillColor();
+      if (isPin && this.showPinValues && valueText.indexOf('1') >= 0) {
+        fill = this.lightMode ? '#dcfce7' : '#123a25';
+      }
+      const override: string = isPin && this.circuit !== null ?
+        pinLabelOverride(this.circuit, i) : '';
+      const labelAttr: string = CircDocumentPanel.attr(component, 'label', '');
+      const labelText: string = override.length > 0 ? override : labelAttr;
+      const pinOutput: boolean = CircDocumentPanel.attr(component, 'output', 'false') === 'true' ||
+        CircDocumentPanel.attr(component, 'type', 'input') === 'output';
+      const options: DevicePaintOptions = {
+        fillColor: fill,
+        baseStrokeColor: baseStroke,
+        mutedColor: this.mutedColor(),
+        accentColor: '#38bdf8',
+        bgColor: this.canvasBgColor(),
+        labelText: labelText,
+        valueText: valueText,
+        showValue: isPin ? this.showPinValues : true,
+        pinOutput: pinOutput,
+        selected: false,
+        evolution: evolution,
+        lightMode: this.lightMode
+      };
+      paintDevice(ctx, geo, loc, options);
     }
   }
 
