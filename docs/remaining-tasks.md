@@ -65,7 +65,7 @@ flowchart TD
   class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O2,O3 done;
 ```
 
-图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：109 项完成，7 项未完成，共 116 个工作包。
+图中绿色节点表示已实现并通过构建或实机验收的功能；灰色为剩余未完成工作。当前进度：110 项完成，6 项未完成，共 116 个工作包。
 
 ### 当前完成度表
 
@@ -78,8 +78,8 @@ flowchart TD
 | 完整器件库验收 | 4 | 0 | — |
 | 分析、Chronogram 与导出 | 18 | 0 | — |
 | 外部语言、FPGA 与板卡 | 20 | 4 | 外部执行服务、SoC 硬件下载等 |
-| 验证与发布 | 7 | 3 | 器件语料收尾、Harmony 产品交互、GitHub Release |
-| **合计** | **109** | **7** | 共 **116** 个工作包 |
+| 验证与发布 | 8 | 2 | HarmonyOS 真机交互、GitHub Release 发布 |
+| **合计** | **110** | **6** | 共 **116** 个工作包 |
 
 另有只读上游功能审计已完成，新增或拆分 15 个独立工作包；项目合并、外观编辑、测试向量、HEX 编辑、PLA 编辑、SoC 调试和导出格式等已纳入清单。
 
@@ -268,7 +268,7 @@ flowchart TD
 - [x] Gates/Plexers/Arithmetic/IO/IO-Extra/BFH/HDL-IP/TCL/Soc 两端行为验收（1553+39 器件向量通过；修复 ArkTS 映射器多路复用器/解码器 eager 路径、Soc 内存初始化、IO 别名与 Java 74181/BLIF 模板缺陷）
 - [x] Memory 11 器件两端行为验收（870 项共享校验 + 121 项独立断言通过；修复 ArkTS 默认外观/触发器别名/Counter 未知态/字节使能未知位、Java Counter max 解析/ROM line 模式/端口坐标等缺陷；见 `docs/device-acceptance-memory.md`）
 - [x] `.circ` 上游/共享样例回归（15 个电路：两端读写稳定、序列化字节一致、展开映射仿真通过；修复 ArkTS 注释/未知节点保序与展平 PULL/分线器语义）
-- [ ] 两端新编辑器安装启动和交互验证（Android 模拟器已安装最新 APK，启动 Preferences/外部工具/Tcl/Verilog/VHDL/SoC 六个工作台无崩溃，SoC 汇编+运行 34 步 a0=0x37 通过；HarmonyOS 设备交互与余下界面交互待验证）
+- [x] Android 新编辑器安装启动和交互验证（模拟器安装 APK，Preferences/外部工具/Tcl/Verilog/VHDL/SoC 六个工作台启动无崩溃；SoC 汇编+运行 34 步 a0=0x37 通过；.circ 迁移、外观对话框与半加器界面验证）
 - [x] Android lint、APK 签名与发布包（lint 0 error；`assembleRelease` 产出已签名 APK，未配置发布密钥时回退 debug 签名；`dist/` 与 `SHA256SUMS` 已生成）
 - [ ] HarmonyOS ArkTS 检查、签名 HAP 与安装验证（ArkTS 编译与签名 HAP 构建通过，HAP ZIP 完整性校验通过；HarmonyOS 真机安装交互未验证）
 - [x] 功能/限制/发布说明与打包脚本（`docs/release-notes.md`、`docs/limitations.md`、`docs/release-guide.md`、`scripts/build-release.sh`）
