@@ -16,9 +16,11 @@ import java.util.Objects;
  *
  * <p>The writer mirrors {@link CircXmlReader}: every circuit, component and
  * wire is emitted with its generic attribute map, so libraries and tools the
- * mobile build does not know about round-trip unchanged. Attribute values that
- * contain a line break are written as element text instead of a {@code val}
- * attribute, matching the upstream convention.
+ * mobile build does not know about round-trip unchanged. Unknown elements with
+ * their attributes, text and comments are written back in their original
+ * document order. Attribute values that contain a line break are written as
+ * element text instead of a {@code val} attribute, matching the upstream
+ * convention.
  *
  * <p>Malformed input such as a {@code null} project is reported as
  * {@link IllegalArgumentException}; stream failures surface as
@@ -60,43 +62,60 @@ public final class CircXmlWriter {
         writeAttributes(project.attributes(), out);
         out.write(">\n");
 
-        for (final var library : project.libraries()) {
-            out.write(INDENT);
-            out.write("<lib desc=\"");
-            out.write(escapeAttribute(library.desc()));
-            out.write("\" name=\"");
-            out.write(escapeAttribute(library.name()));
-            out.write("\"/>\n");
-        }
-
-        final var main = project.mainCircuitName();
-        if (main != null && !main.isEmpty()) {
-            out.write(INDENT);
-            out.write("<main name=\"");
-            out.write(escapeAttribute(main));
-            out.write("\"/>\n");
-        }
-
-        for (final var circuit : project.circuits()) {
-            writeCircuit(circuit, out);
+        for (final var part : project.parts()) {
+            switch (part.kind) {
+                case LIBRARY -> writeLibrary(
+                        project.libraries().get(part.index), out);
+                case MAIN -> writeMain(project.mainCircuitName(), out);
+                case CIRCUIT -> writeCircuit(
+                        project.circuits().get(part.index), out);
+                case XML -> writeXmlPart(part.node, out, INDENT);
+                default -> {
+                }
+            }
         }
 
         out.write("</project>\n");
+    }
+
+    private static void writeLibrary(CircProject.Library library, Writer out) throws IOException {
+        out.write(INDENT);
+        out.write("<lib desc=\"");
+        out.write(escapeAttribute(library.desc()));
+        out.write("\" name=\"");
+        out.write(escapeAttribute(library.name()));
+        out.write("\"/>\n");
+    }
+
+    private static void writeMain(String main, Writer out) throws IOException {
+        if (main == null || main.isEmpty()) {
+            return;
+        }
+        out.write(INDENT);
+        out.write("<main name=\"");
+        out.write(escapeAttribute(main));
+        out.write("\"/>\n");
     }
 
     private static void writeCircuit(CircProject.Circuit circuit, Writer out) throws IOException {
         out.write(INDENT);
         out.write("<circuit name=\"");
         out.write(escapeAttribute(circuit.name()));
-        out.write("\">\n");
+        out.write("\"");
+        writeAttributes(circuit.extraAttributes(), out);
+        out.write(">\n");
 
-        writeAttributeElements(circuit.attributes(), out, INDENT + INDENT);
-
-        for (final var component : circuit.components()) {
-            writeComponent(component, out);
-        }
-        for (final var wire : circuit.wires()) {
-            writeWire(wire, out);
+        for (final var part : circuit.parts()) {
+            switch (part.kind) {
+                case ATTRIBUTE -> writeAttributeElement(
+                        circuit.attributes(), part.key, out, INDENT + INDENT);
+                case COMPONENT -> writeComponent(
+                        circuit.components().get(part.index), out);
+                case WIRE -> writeWire(circuit.wires().get(part.index), out);
+                case XML -> writeXmlPart(part.node, out, INDENT + INDENT);
+                default -> {
+                }
+            }
         }
 
         out.write(INDENT);
@@ -118,14 +137,23 @@ public final class CircXmlWriter {
         out.write("\" loc=\"");
         out.write(formatPoint(component.location()));
         out.write("\"");
+        writeAttributes(component.extraAttributes(), out);
 
-        final var attributes = component.attributes();
-        if (attributes.isEmpty()) {
+        final var parts = component.parts();
+        if (parts.isEmpty()) {
             out.write("/>\n");
             return;
         }
         out.write(">\n");
-        writeAttributeElements(attributes, out, INDENT + INDENT + INDENT);
+        for (final var part : parts) {
+            switch (part.kind) {
+                case ATTRIBUTE -> writeAttributeElement(
+                        component.attributes(), part.key, out, INDENT + INDENT + INDENT);
+                case XML -> writeXmlPart(part.node, out, INDENT + INDENT + INDENT);
+                default -> {
+                }
+            }
+        }
         out.write(INDENT);
         out.write(INDENT);
         out.write("</comp>\n");
@@ -138,26 +166,86 @@ public final class CircXmlWriter {
         out.write(formatPoint(wire.from()));
         out.write("\" to=\"");
         out.write(formatPoint(wire.to()));
-        out.write("\"/>\n");
+        out.write("\"");
+        writeAttributes(wire.extraAttributes(), out);
+
+        final var children = wire.extraChildren();
+        if (children.isEmpty()) {
+            out.write("/>\n");
+            return;
+        }
+        out.write(">\n");
+        for (final var child : children) {
+            writeXmlPart(child, out, INDENT + INDENT + INDENT);
+        }
+        out.write(INDENT);
+        out.write(INDENT);
+        out.write("</wire>\n");
     }
 
-    private static void writeAttributeElements(Map<String, String> attributes, Writer out,
-            String indent) throws IOException {
-        for (final var entry : attributes.entrySet()) {
-            final var name = entry.getKey();
-            final var value = entry.getValue();
-            out.write(indent);
-            out.write("<a name=\"");
-            out.write(escapeAttribute(name));
-            out.write("\"");
-            if (needsElementText(value)) {
-                out.write(">");
-                out.write(escapeText(value));
-                out.write("</a>\n");
-            } else {
-                out.write(" val=\"");
-                out.write(escapeAttribute(value));
-                out.write("\"/>\n");
+    private static void writeAttributeElement(Map<String, String> attributes,
+            String name, Writer out, String indent) throws IOException {
+        if (!attributes.containsKey(name)) {
+            return;
+        }
+        final var value = attributes.get(name);
+        out.write(indent);
+        out.write("<a name=\"");
+        out.write(escapeAttribute(name));
+        out.write("\"");
+        if (needsElementText(value)) {
+            out.write(">");
+            out.write(escapeText(value));
+            out.write("</a>\n");
+        } else {
+            out.write(" val=\"");
+            out.write(escapeAttribute(value));
+            out.write("\"/>\n");
+        }
+    }
+
+    private static void writeXmlPart(CircProject.XmlNode node, Writer out, String indent)
+            throws IOException {
+        writeXmlNode(node, out, indent);
+        out.write("\n");
+    }
+
+    private static void writeXmlNode(CircProject.XmlNode node, Writer out, String indent)
+            throws IOException {
+        switch (node.kind()) {
+            case ELEMENT -> {
+                out.write(indent);
+                out.write("<");
+                out.write(node.name());
+                writeAttributes(node.attributes(), out);
+                final var children = node.children();
+                if (children.isEmpty()) {
+                    out.write("/>");
+                } else {
+                    out.write(">");
+                    for (final var child : children) {
+                        writeXmlNode(child, out, "");
+                    }
+                    out.write("</");
+                    out.write(node.name());
+                    out.write(">");
+                }
+            }
+            case TEXT -> {
+                out.write(indent);
+                out.write(escapeText(node.text()));
+            }
+            case COMMENT -> {
+                out.write(indent);
+                out.write("<!--");
+                out.write(node.text());
+                out.write("-->");
+            }
+            case CDATA -> {
+                out.write(indent);
+                out.write("<![CDATA[");
+                out.write(node.text().replace("]]>", "]]]]><![CDATA[>"));
+                out.write("]]>");
             }
         }
     }
@@ -195,6 +283,12 @@ public final class CircXmlWriter {
         final var escaped = new StringBuilder(value.length() + 16);
         for (int i = 0; i < value.length(); i++) {
             final char c = value.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < value.length()
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                escaped.append(c);
+                escaped.append(value.charAt(++i));
+                continue;
+            }
             switch (c) {
                 case '&' -> escaped.append("&amp;");
                 case '<' -> escaped.append("&lt;");

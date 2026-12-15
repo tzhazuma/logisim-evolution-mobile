@@ -12,6 +12,7 @@ import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.Simulator;
+import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TimedSimulation;
 
 import java.io.IOException;
@@ -67,6 +68,16 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             }
         });
         findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
+        findViewById(R.id.btn_circ_truth).setOnClickListener(view -> {
+            if (project != null && circuit != null) {
+                TruthTableActivity.open(this, project, circuit.name());
+            }
+        });
+        findViewById(R.id.btn_circ_wave).setOnClickListener(view -> {
+            if (project != null && circuit != null) {
+                ChronogramActivity.open(this, project, circuit.name());
+            }
+        });
         final CircProject pending = pendingProject;
         pendingProject = null;
         if (pending != null) {
@@ -116,7 +127,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             try {
                 final CircProject.Circuit selected = loaded.circuit(name);
                 final CircSimulationMapper.MappingResult mapped =
-                        CircSimulationMapper.map(loaded, name);
+                        SubcircuitExpander.expand(loaded, name);
                 runOnUiThread(() -> {
                     circuit = selected;
                     mapping = mapped;
@@ -186,7 +197,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             if (main == null) {
                 throw new IOException("Project has no main circuit");
             }
-            mapped = CircSimulationMapper.map(loaded, main.name());
+            mapped = SubcircuitExpander.expand(loaded, main.name());
         } catch (IOException | RuntimeException error) {
             showError(error);
             return;
@@ -211,6 +222,10 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             return;
         }
         String id = "c" + index;
+        var info = mapping.info(id);
+        if (info == null || info.kind() != CircSimulationMapper.Kind.INPUT_PIN) {
+            return;
+        }
         var value = mapping.pinValue(id);
         long next = 0;
         for (int bit = 0; bit < value.width(); bit++) {
@@ -233,6 +248,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         for (int i = 0; i < circuit.components().size(); i++) {
             String id = "c" + i;
             var info = mapping.info(id);
+            if (info == null) {
+                continue;
+            }
             if (info.kind() == CircSimulationMapper.Kind.INPUT_PIN) {
                 canvas.setComponentValue(i, mapping.pinValue(id));
             } else if (info.kind() == CircSimulationMapper.Kind.OUTPUT_PIN) {

@@ -66,6 +66,20 @@
             android:text="@string/circ_select" />
 
         <Button
+            android:id="@+id/btn_circ_truth"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/circ_truth" />
+
+        <Button
+            android:id="@+id/btn_circ_wave"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/circ_wave" />
+
+        <Button
             android:id="@+id/btn_circ_back"
             style="@style/Widget.LogisimMobile.Button"
             android:layout_width="0dp"

@@ -6,14 +6,17 @@ import type { CircCircuit, CircComponent, CircPoint, CircWire } from '../core/Ci
 import { CircXmlReader } from '../core/CircXmlReader';
 import {
   CircuitMappingResult,
-  CircuitSimulationMapper,
   MappedComponent,
   PinBinding,
   ProbeBinding
 } from '../core/CircSimulationMapper';
+import { mapExpandedProject } from '../core/ExpandedProjectMapper';
 import type { Point } from '../core/Net';
 import { Simulator, SimulationResult } from '../core/Simulator';
+import { TimedSimulation } from '../core/TimedSimulation';
 import { Value } from '../core/Value';
+import { ChronogramPanel } from './ChronogramPanel';
+import { TruthTablePanel } from './TruthTablePanel';
 
 const EXAMPLE_FILE: string = 'half-adder.circ';
 const UTF8: string = 'utf-8';
@@ -41,6 +44,7 @@ export struct CircDocumentPanel {
   @State simText: string = '未仿真';
   @State circuitNames: string[] = [];
   @State circuitChooser: boolean = false;
+  @State analysisMode: string = '';
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -48,6 +52,7 @@ export struct CircDocumentPanel {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private store: CircFileStore | null = null;
+  private timedSimulation: TimedSimulation | null = null;
 
   project: CircProject | null = null;
   circuit: CircCircuit | null = null;
@@ -57,6 +62,7 @@ export struct CircDocumentPanel {
 
   private wireNetIds: number[] = [];
   private ready: boolean = false;
+  private viewFitted: boolean = false;
   private busy: boolean = false;
 
   private zoom: number = 1;
@@ -81,6 +87,24 @@ export struct CircDocumentPanel {
     } else {
       this.loadExample();
     }
+  }
+
+  aboutToDisappear(): void {
+    this.analysisMode = '';
+  }
+
+  private currentCircuitName(): string {
+    const circuit: CircCircuit | null = this.circuit;
+    return circuit !== null ? circuit.name : '';
+  }
+
+  private openAnalysis(mode: string): void {
+    if (this.project === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    this.circuitChooser = false;
+    this.analysisMode = mode;
   }
 
   /** Loads the bundled rawfile example, parses it, maps it and simulates. */
@@ -277,7 +301,8 @@ export struct CircDocumentPanel {
       return;
     }
     try {
-      const result: SimulationResult = simulator.run();
+      const result: SimulationResult = this.timedSimulation !== null ?
+        this.timedSimulation.simulate().result : simulator.run();
       this.simulation = result;
       let text: string = '';
       for (let i: number = 0; i < mapping.probes.length; i++) {
@@ -336,8 +361,7 @@ export struct CircDocumentPanel {
 
   private applyProject(project: CircProject, circuitName: string, okMessage: string): void {
     try {
-      const mapping: CircuitMappingResult =
-        CircuitSimulationMapper.mapProject(project, circuitName);
+      const mapping: CircuitMappingResult = mapExpandedProject(project, circuitName);
       const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
       this.project = project;
       this.circuitNames = project.circuitNames();
@@ -348,6 +372,7 @@ export struct CircDocumentPanel {
       }
       this.mapping = mapping;
       this.simulator = simulator;
+      this.timedSimulation = new TimedSimulation(mapping);
       this.computeWireNets();
       this.simulation = null;
       this.runSimulation();
@@ -802,6 +827,23 @@ export struct CircDocumentPanel {
   }
 
   build() {
+    if (this.analysisMode === 'truth' && this.project !== null) {
+      TruthTablePanel({
+        project: this.project,
+        circuitName: this.currentCircuitName(),
+        onBack: (): void => {
+          this.analysisMode = '';
+        }
+      })
+    } else if (this.analysisMode === 'chrono' && this.project !== null) {
+      ChronogramPanel({
+        project: this.project as CircProject,
+        circuitName: this.currentCircuitName(),
+        onBack: (): void => {
+          this.analysisMode = '';
+        }
+      })
+    } else {
     Column() {
       Row() {
         Column() {
@@ -860,7 +902,10 @@ export struct CircDocumentPanel {
           .backgroundColor(BACKGROUND_COLOR)
           .onReady(() => {
             this.ready = true;
-            this.fitView();
+            if (!this.viewFitted) {
+              this.viewFitted = true;
+              this.fitView();
+            }
             this.redraw();
           })
           .onTouch((event: TouchEvent) => {
@@ -902,6 +947,21 @@ export struct CircDocumentPanel {
           .onClick(() => {
             this.fitView();
           })
+        Text('步进')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .padding({ top: 9, bottom: 9 })
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .onClick(() => {
+            if (this.timedSimulation !== null) {
+              this.timedSimulation.advanceTime(1, 1);
+              this.runSimulation();
+              this.redraw();
+            }
+          })
         Text('电路')
           .fontSize(13)
           .fontColor('#cbd5e1')
@@ -926,10 +986,38 @@ export struct CircDocumentPanel {
           })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 12 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+
+      Row({ space: 8 }) {
+        Text('真值表')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .padding({ top: 9, bottom: 9 })
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .onClick(() => {
+            this.openAnalysis('truth');
+          })
+        Text('波形')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .padding({ top: 9, bottom: 9 })
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .onClick(() => {
+            this.openAnalysis('chrono');
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 12 })
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#0b1220')
+    }
   }
 }

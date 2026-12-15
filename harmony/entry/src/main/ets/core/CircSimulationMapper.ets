@@ -13,6 +13,11 @@
  * Supported components:
  *   Wiring    Pin, Probe, Power, Ground, Constant, Splitter, Tunnel,
  *             Pull Resistor, Bit Extender
+ *   Wiring-State  Clock, POR, Transistor, Transmission Gate, Do not connect
+ *   BFH       Binary to BCD, BCD to seven segment
+ *   Advanced I/O  LED Matrix, TTY, Port I/O, Reptar Local Bus, Telnet,
+ *             Real-Time Clock, Matrix Keypad, RGB Video, PLA (PlaRom),
+ *             Digital oscilloscope, NE555
  *   Gates     NOT Gate, Buffer, AND/OR/XOR/NAND/NOR/XNOR Gate, Odd/Even
  *             Parity, Controlled Buffer, Controlled Inverter, PLA
  *   Plexers   Multiplexer, Demultiplexer, Decoder, Priority Encoder,
@@ -22,6 +27,13 @@
  *             Bit Adder, Bit Finder
  *   Memory    D/T/J-K/S-R Flip-Flop, Register, Counter, Shift Register,
  *             Random Generator, RAM, ROM, Dual Port RAM
+ *   TTL       All 85 TTL 74-series components (54 combinational and 31
+ *             sequential), including VccGndPorts and inout ports
+ *   HDL-IP    VHDL Entity, BLIF Component
+ *   TCL       TCL REDS console, TCL generic
+ *   Soc       RISC-V IM simulator, Nios2s simulator, SoC bus simulator,
+ *             Memory simulator, Parallel I/O expander, VGA screen, DMA engine,
+ *             JTAG UART
  *   I/O       Button, Dip switch, Joystick, Keyboard, LED, LED Bar, RGB LED,
  *             7-Segment Display, Hex Digit Display, Switch, Buzzer, Slider,
  *             Two-Way Switch, 2-Pin LED
@@ -44,13 +56,49 @@ import { createPlexerComponent } from './PlexerComponents';
 import type { Definition as PlexerDefinition, PlexerConfig, PlexerPort } from './PlexerComponents';
 import { createArithmeticComponent } from './ArithmeticComponents';
 import type { ArithmeticDefinition, ArithmeticOptions, ArithmeticPortDefinition } from './ArithmeticComponents';
+import { createFloatingPointComponent } from './FloatingPointComponents';
+import type { FPDefinition, FPPortDefinition, FloatingPointAttributes } from './FloatingPointComponents';
 import { createMemoryComponent } from './MemoryComponents';
 import type { MemoryDefinition, MemoryPortDefinition } from './MemoryComponents';
 import { createIoComponent } from './IoComponents';
 import type { IoDefinition, IoPortDefinition, IoStateController } from './IoComponents';
+import { createAdvancedIoComponent } from './AdvancedIoComponents';
+import type { AdvancedIoDefinition, AdvancedIoPortDefinition, AdvancedIoState } from './AdvancedIoComponents';
+import { ClockState, createWiringStateComponent, PorState } from './WiringStateComponents';
+import type { WiringDefinition, WiringPortDefinition, WiringState } from './WiringStateComponents';
+import { createTtlCombinational, TTL_PORT_INOUT, TTL_PORT_INPUT, TTL_PORT_OUTPUT } from './TtlCombinationalComponents';
+import type { TtlCombinationalDefinition, TtlPortDefinition } from './TtlCombinationalComponents';
+import { createTtlSequential } from './TtlSequentialComponents';
+import type { TtlSequentialDefinition, TtlSequentialPortDefinition } from './TtlSequentialComponents';
+import { BlifComponentState, createHdlTclComponent, HdlTclDefinition, HdlTclPortDefinition, HdlTclState, TclComponentState, VhdlEntityState } from './HdlTclComponents';
+import { createSocComponent, Nios2State, PioState, Rv32imState, SocBusState, SocComponentDefinition, SocDmaState, SocJtagUartState, SocMemoryState, SocPortDefinition, SocState, SocVgaState } from './SocComponents';
 
 const MAX_GATE_INPUTS: number = 64;
 const MAX_SELECT_WIDTH: number = 6;
+
+const TTL_COMBINATIONAL_IDS: string[] = [
+  '7400', '7402', '7404', '7405', '7408', '7410', '7411', '7413', '7414',
+  '7418', '7419', '7420', '7421', '7424', '7427', '7430', '7432', '7434',
+  '7436', '7438', '7442', '7443', '7444', '7447', '7451', '7454', '7458',
+  '7464', '7485', '7486', '7487', '74132', '74138', '74139', '74148',
+  '74151', '74153', '74157', '74158', '74181', '74182', '74240', '74241',
+  '74244', '74245', '74257', '74266', '74283', '74365', '74541', '74640',
+  '74688', '744075', '747266'
+];
+
+const TTL_SEQUENTIAL_IDS: string[] = [
+  '7474', '7476', '7493', '74107', '74123', '74125', '74161', '74163',
+  '74164', '74165', '74166', '74173', '74175', '74190', '74192', '74193',
+  '74194', '74259', '74273', '74299', '74374', '74377', '74381', '74393',
+  '74390', '74594', '74595', '74670', '744017', '744060', '744094'
+];
+
+const TTL_ATTRIBUTE_NAMES: string[] = [
+  'facing', 'label', 'labelfont', 'labelloc', 'appearance',
+  'vccgndports', 'vccgnd', 'vcc_gnd_ports', 'showvccgnd',
+  'startupunknown', 'memstartunknown', 'startunknown',
+  '1rext', 'rext1', '1cext', 'cext1', '2rext', 'rext2', '2cext', 'cext2'
+];
 
 /** A port description before absolute coordinates and nets are resolved. */
 interface PortDef {
@@ -522,6 +570,464 @@ export class MappedMemory {
   }
 }
 
+/** A mapped advanced I/O / BFH component with its live AdvancedIoDefinition. */
+export class MappedAdvancedIo {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly label: string;
+  readonly definition: AdvancedIoDefinition;
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    label: string, definition: AdvancedIoDefinition) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.label = label;
+    this.definition = definition;
+  }
+
+  stateController(): AdvancedIoState {
+    return this.definition.state;
+  }
+
+  state(): AdvancedIoState {
+    return this.definition.state;
+  }
+}
+
+/** A mapped stateful wiring component (Clock, POR, Transistor, Transmission Gate, Do not connect). */
+export class MappedWiringState {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly label: string;
+  readonly definition: WiringDefinition;
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    label: string, definition: WiringDefinition) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.label = label;
+    this.definition = definition;
+  }
+
+  stateController(): WiringState {
+    return this.definition.state;
+  }
+
+  state(): WiringState {
+    return this.definition.state;
+  }
+
+  /** Clock state (simulator ticks) or null for the other wiring components. */
+  clockState(): ClockState | null {
+    return this.definition.state instanceof ClockState ? this.definition.state : null;
+  }
+
+  /** POR state (elapsed milliseconds) or null for the other wiring components. */
+  porState(): PorState | null {
+    return this.definition.state instanceof PorState ? this.definition.state : null;
+  }
+
+  tick(time: number): boolean {
+    return this.definition.tick(time);
+  }
+
+  advance(deltaTime: number): boolean {
+    return this.definition.advance(deltaTime);
+  }
+
+  reset(): void {
+    this.definition.reset();
+  }
+
+  getValue(): Value {
+    return this.definition.getValue();
+  }
+
+  timeUnit(): string {
+    return this.definition.state.timeUnit();
+  }
+}
+
+/** A mapped TTL 74-series component with its combinational or sequential definition. */
+export class MappedTtl {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly label: string;
+  readonly node: ComponentNode;
+  readonly combinational: TtlCombinationalDefinition | null;
+  readonly sequential: TtlSequentialDefinition | null;
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    label: string, node: ComponentNode,
+    combinational: TtlCombinationalDefinition | null,
+    sequential: TtlSequentialDefinition | null) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.label = label;
+    this.node = node;
+    this.combinational = combinational;
+    this.sequential = sequential;
+  }
+
+  isCombinational(): boolean {
+    return this.combinational !== null;
+  }
+
+  isSequential(): boolean {
+    return this.sequential !== null;
+  }
+
+  definition(): TtlCombinationalDefinition | TtlSequentialDefinition {
+    if (this.combinational !== null) {
+      return this.combinational;
+    }
+    if (this.sequential !== null) {
+      return this.sequential;
+    }
+    throw new Error('TTL component "' + this.componentId + '" has no definition');
+  }
+
+  /** The retained definition object owning the component's port metadata and live state. */
+  state(): TtlCombinationalDefinition | TtlSequentialDefinition {
+    return this.definition();
+  }
+}
+
+/** A mapped HDL-IP / TCL component with its HdlTclDefinition and live state. */
+export class MappedHdlTcl {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly label: string;
+  readonly library: string;
+  readonly category: string;
+  readonly requiresGlobalClock: boolean;
+  readonly clockPortName: string;
+  readonly node: ComponentNode;
+  readonly definition: HdlTclDefinition;
+  readonly attributes: Record<string, string>;
+  readonly ports: HdlTclPortDefinition[];
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    label: string, definition: HdlTclDefinition) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.label = label;
+    this.library = definition.library;
+    this.category = definition.category;
+    this.requiresGlobalClock = definition.requiresGlobalClock;
+    this.clockPortName = definition.clockPortName;
+    this.node = definition.node;
+    this.definition = definition;
+    this.attributes = definition.attributes;
+    this.ports = MappedHdlTcl.normalizePorts(definition.ports);
+  }
+
+  private static normalizePorts(ports: HdlTclPortDefinition[]): HdlTclPortDefinition[] {
+    const out: HdlTclPortDefinition[] = new Array<HdlTclPortDefinition>(ports.length);
+    let inputIndex: number = 0;
+    let outputIndex: number = 0;
+    for (let i: number = 0; i < ports.length; i++) {
+      const port: HdlTclPortDefinition = ports[i];
+      const nodeIndex: number = port.isOutput ? outputIndex++ : inputIndex++;
+      out[i] = new HdlTclPortDefinition(port.name, port.direction, port.width,
+        port.dx, port.dy, port.index, nodeIndex, port.delay);
+    }
+    return out;
+  }
+
+  state(): HdlTclState {
+    return this.definition.state;
+  }
+
+  content(): string {
+    return this.definition.content();
+  }
+
+  serializedAttributes(): Record<string, string> {
+    return this.definition.serializedAttributes();
+  }
+
+  inputPorts(): HdlTclPortDefinition[] {
+    const out: HdlTclPortDefinition[] = [];
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].isInput) {
+        out.push(this.ports[i]);
+      }
+    }
+    return out;
+  }
+
+  outputPorts(): HdlTclPortDefinition[] {
+    const out: HdlTclPortDefinition[] = [];
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].isOutput) {
+        out.push(this.ports[i]);
+      }
+    }
+    return out;
+  }
+
+  port(name: string): HdlTclPortDefinition | null {
+    const lower: string = name.toLowerCase();
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].name === name || this.ports[i].name.toLowerCase() === lower) {
+        return this.ports[i];
+      }
+    }
+    return null;
+  }
+
+  portByUpstream(upstreamIndex: number): HdlTclPortDefinition | null {
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].upstreamIndex === upstreamIndex) {
+        return this.ports[i];
+      }
+    }
+    return null;
+  }
+
+  attribute(name: string): string | undefined {
+    const direct: string | undefined = this.attributes[name];
+    if (direct !== undefined) {
+      return direct;
+    }
+    const lower: string = name.toLowerCase();
+    const keys: string[] = Object.keys(this.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === lower) {
+        return this.attributes[keys[i]];
+      }
+    }
+    return undefined;
+  }
+
+  lastError(): string | null {
+    return this.definition.state.lastError;
+  }
+
+  evaluate(inputs: Value[]): Value[] {
+    return this.definition.evaluate(inputs);
+  }
+
+  vhdlState(): VhdlEntityState | null {
+    return this.definition.state instanceof VhdlEntityState ?
+      this.definition.state : null;
+  }
+
+  blifState(): BlifComponentState | null {
+    return this.definition.state instanceof BlifComponentState ?
+      this.definition.state : null;
+  }
+
+  tclState(): TclComponentState | null {
+    return this.definition.state instanceof TclComponentState ?
+      this.definition.state : null;
+  }
+}
+
+/** A mapped SoC component with its SocComponentDefinition, ports and live state. */
+export class MappedSoc {
+  readonly componentIndex: number;
+  readonly componentId: string;
+  readonly componentName: string;
+  readonly canonicalName: string;
+  readonly label: string;
+  readonly library: string = 'Soc';
+  readonly category: string = 'System On a Chip';
+  readonly node: ComponentNode;
+  readonly definition: SocComponentDefinition;
+  readonly attributes: Record<string, string>;
+  readonly ports: SocPortDefinition[];
+
+  constructor(componentIndex: number, componentId: string, componentName: string,
+    canonicalName: string, label: string, definition: SocComponentDefinition) {
+    this.componentIndex = componentIndex;
+    this.componentId = componentId;
+    this.componentName = componentName;
+    this.canonicalName = canonicalName;
+    this.label = label;
+    this.node = definition.node;
+    this.definition = definition;
+    this.attributes = definition.attributes;
+    this.ports = definition.ports.slice();
+  }
+
+  state(): SocState {
+    return this.definition.state;
+  }
+
+  connectBus(bus: SocBusState | null): void {
+    this.definition.connectBus(bus);
+  }
+
+  inputPorts(): SocPortDefinition[] {
+    const out: SocPortDefinition[] = [];
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].isInput) {
+        out.push(this.ports[i]);
+      }
+    }
+    return out;
+  }
+
+  outputPorts(): SocPortDefinition[] {
+    const out: SocPortDefinition[] = [];
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].isOutput) {
+        out.push(this.ports[i]);
+      }
+    }
+    return out;
+  }
+
+  bidirectionalPorts(): SocPortDefinition[] {
+    const out: SocPortDefinition[] = [];
+    for (let i: number = 0; i < this.ports.length; i++) {
+      if (this.ports[i].isBidirectional) {
+        out.push(this.ports[i]);
+      }
+    }
+    return out;
+  }
+
+  port(name: string): SocPortDefinition | null {
+    const direct: SocPortDefinition | null = this.definition.port(name);
+    if (direct !== null) {
+      return direct;
+    }
+    const alias: string = MappedSoc.portAlias(this.canonicalName, name);
+    if (alias.length === 0) {
+      return null;
+    }
+    return this.definition.port(alias);
+  }
+
+  private static portAlias(canonicalName: string, name: string): string {
+    const lower: string = name.trim().toLowerCase();
+    if (canonicalName === 'Risc V IM simulator') {
+      if (lower === 'reset') {
+        return 'reset';
+      }
+      if (lower === 'clock' || lower === 'clk') {
+        return 'clock';
+      }
+      if (lower.startsWith('irq') && lower.length > 3) {
+        return 'IRQ' + lower.substring(3);
+      }
+    } else if (canonicalName === 'Nios2s simulator') {
+      if (lower === 'clk') {
+        return 'clock';
+      }
+      if (lower.startsWith('irq') && lower.length > 3) {
+        return 'IRQ' + lower.substring(3);
+      }
+    } else if (canonicalName === 'Parallel input/output expander') {
+      if (lower === 'irq') {
+        return 'IRQ';
+      }
+      if (lower.startsWith('input') && lower.length > 5) {
+        return 'in' + lower.substring(5);
+      }
+      if (lower.startsWith('inpin') && lower.length > 5) {
+        return 'in' + lower.substring(5);
+      }
+      if (lower.startsWith('output') && lower.length > 6) {
+        return 'out' + lower.substring(6);
+      }
+      if (lower.startsWith('bidir') && lower.length > 5) {
+        return 'io' + lower.substring(5);
+      }
+      if (lower.startsWith('pin') && lower.length > 3) {
+        return 'out' + lower.substring(3);
+      }
+    } else if (canonicalName === 'JTAG UART') {
+      if (lower === 'clk') {
+        return 'clock';
+      }
+      if (lower === 'irq') {
+        return 'IRQ';
+      }
+      if (lower === 'keyboardreadenable') {
+        return 'read_enable';
+      }
+      if (lower === 'clearkeyb') {
+        return 'clear_keyboard';
+      }
+      if (lower === 'keybavailable') {
+        return 'available';
+      }
+      if (lower === 'keybdata') {
+        return 'data_in';
+      }
+      if (lower === 'ttydata') {
+        return 'data_out';
+      }
+      if (lower === 'ttywrite') {
+        return 'write';
+      }
+      if (lower === 'cleartty') {
+        return 'clear_tty';
+      }
+    }
+    return '';
+  }
+
+  attribute(name: string): string | undefined {
+    const direct: string | undefined = this.attributes[name];
+    if (direct !== undefined) {
+      return direct;
+    }
+    const lower: string = name.toLowerCase();
+    const keys: string[] = Object.keys(this.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === lower) {
+        return this.attributes[keys[i]];
+      }
+    }
+    return undefined;
+  }
+
+  rv32imState(): Rv32imState | null {
+    return this.definition.state instanceof Rv32imState ? this.definition.state : null;
+  }
+
+  nios2State(): Nios2State | null {
+    return this.definition.state instanceof Nios2State ? this.definition.state : null;
+  }
+
+  busState(): SocBusState | null {
+    return this.definition.state instanceof SocBusState ? this.definition.state : null;
+  }
+
+  memoryState(): SocMemoryState | null {
+    return this.definition.state instanceof SocMemoryState ? this.definition.state : null;
+  }
+
+  pioState(): PioState | null {
+    return this.definition.state instanceof PioState ? this.definition.state : null;
+  }
+
+  vgaState(): SocVgaState | null {
+    return this.definition.state instanceof SocVgaState ? this.definition.state : null;
+  }
+
+  dmaState(): SocDmaState | null {
+    return this.definition.state instanceof SocDmaState ? this.definition.state : null;
+  }
+
+  jtagUartState(): SocJtagUartState | null {
+    return this.definition.state instanceof SocJtagUartState ? this.definition.state : null;
+  }
+}
+
 /** A mapped I/O component with its live IoDefinition state object. */
 export class MappedIo {
   readonly componentIndex: number;
@@ -557,16 +1063,29 @@ export class CircuitMappingResult {
   readonly probes: ProbeBinding[];
   readonly memories: MappedMemory[];
   readonly ios: MappedIo[];
+  readonly advancedIos: MappedAdvancedIo[];
+  readonly wiringStates: MappedWiringState[];
+  readonly ttls: MappedTtl[];
+  readonly hdlTcls: MappedHdlTcl[];
+  readonly socs: MappedSoc[];
 
   constructor(nets: Net[], components: MappedComponent[],
     pins: PinBinding[], probes: ProbeBinding[],
-    memories: MappedMemory[] = [], ios: MappedIo[] = []) {
+    memories: MappedMemory[] = [], ios: MappedIo[] = [],
+    advancedIos: MappedAdvancedIo[] = [], wiringStates: MappedWiringState[] = [],
+    ttls: MappedTtl[] = [], hdlTcls: MappedHdlTcl[] = [],
+    socs: MappedSoc[] = []) {
     this.nets = nets.slice();
     this.components = components.slice();
     this.pins = pins.slice();
     this.probes = probes.slice();
     this.memories = memories.slice();
     this.ios = ios.slice();
+    this.advancedIos = advancedIos.slice();
+    this.wiringStates = wiringStates.slice();
+    this.ttls = ttls.slice();
+    this.hdlTcls = hdlTcls.slice();
+    this.socs = socs.slice();
   }
 
   nodes(): ComponentNode[] {
@@ -655,6 +1174,422 @@ export class CircuitMappingResult {
     const state: MemoryDefinition | IoDefinition | null = this.stateById(componentId);
     if (state === null) {
       throw new Error('No Memory or I/O component with id "' + componentId + '"');
+    }
+    return state;
+  }
+
+  /** Finds the advanced I/O / BFH entry for a component id such as "c0". */
+  advancedIoById(componentId: string): MappedAdvancedIo | null {
+    for (let i: number = 0; i < this.advancedIos.length; i++) {
+      if (this.advancedIos[i].componentId === componentId) {
+        return this.advancedIos[i];
+      }
+    }
+    return null;
+  }
+
+  requireAdvancedIoById(componentId: string): MappedAdvancedIo {
+    const entry: MappedAdvancedIo | null = this.advancedIoById(componentId);
+    if (entry === null) {
+      throw new Error('No advanced I/O component with id "' + componentId + '"');
+    }
+    return entry;
+  }
+
+  advancedIoStateById(componentId: string): AdvancedIoState | null {
+    const entry: MappedAdvancedIo | null = this.advancedIoById(componentId);
+    return entry === null ? null : entry.definition.state;
+  }
+
+  requireAdvancedIoStateById(componentId: string): AdvancedIoState {
+    return this.requireAdvancedIoById(componentId).definition.state;
+  }
+
+  /** Finds the stateful wiring entry for a component id such as "c0". */
+  wiringStateById(componentId: string): MappedWiringState | null {
+    for (let i: number = 0; i < this.wiringStates.length; i++) {
+      if (this.wiringStates[i].componentId === componentId) {
+        return this.wiringStates[i];
+      }
+    }
+    return null;
+  }
+
+  requireWiringStateById(componentId: string): MappedWiringState {
+    const entry: MappedWiringState | null = this.wiringStateById(componentId);
+    if (entry === null) {
+      throw new Error('No stateful wiring component with id "' + componentId + '"');
+    }
+    return entry;
+  }
+
+  /** Returns the live ClockState for a Clock component id. */
+  clockStateById(componentId: string): ClockState | null {
+    const entry: MappedWiringState | null = this.wiringStateById(componentId);
+    return entry === null ? null : entry.clockState();
+  }
+
+  requireClockStateById(componentId: string): ClockState {
+    const entry: MappedWiringState = this.requireWiringStateById(componentId);
+    const clock: ClockState | null = entry.clockState();
+    if (clock === null) {
+      throw new Error('Component "' + componentId + '" is not a Clock');
+    }
+    return clock;
+  }
+
+  /** Returns the live PorState for a POR component id. */
+  porStateById(componentId: string): PorState | null {
+    const entry: MappedWiringState | null = this.wiringStateById(componentId);
+    return entry === null ? null : entry.porState();
+  }
+
+  requirePorStateById(componentId: string): PorState {
+    const entry: MappedWiringState = this.requireWiringStateById(componentId);
+    const por: PorState | null = entry.porState();
+    if (por === null) {
+      throw new Error('Component "' + componentId + '" is not a POR');
+    }
+    return por;
+  }
+
+  /** Finds the TTL entry for a component id such as "c0". */
+  ttlById(componentId: string): MappedTtl | null {
+    for (let i: number = 0; i < this.ttls.length; i++) {
+      if (this.ttls[i].componentId === componentId) {
+        return this.ttls[i];
+      }
+    }
+    return null;
+  }
+
+  requireTtlById(componentId: string): MappedTtl {
+    const entry: MappedTtl | null = this.ttlById(componentId);
+    if (entry === null) {
+      throw new Error('No TTL component with id "' + componentId + '"');
+    }
+    return entry;
+  }
+
+  /** Ids of mapped TTL components, in circuit order. */
+  ttlIds(): string[] {
+    const out: string[] = new Array<string>(this.ttls.length);
+    for (let i: number = 0; i < this.ttls.length; i++) {
+      out[i] = this.ttls[i].componentId;
+    }
+    return out;
+  }
+
+  /** Returns the combinational or sequential TTL definition for a component id. */
+  ttlDefinitionById(componentId: string): TtlCombinationalDefinition | TtlSequentialDefinition | null {
+    const entry: MappedTtl | null = this.ttlById(componentId);
+    return entry === null ? null : entry.definition();
+  }
+
+  requireTtlDefinitionById(componentId: string): TtlCombinationalDefinition | TtlSequentialDefinition {
+    return this.requireTtlById(componentId).definition();
+  }
+
+  /** Returns the live TTL definition/state object for a component id. */
+  ttlStateById(componentId: string): TtlCombinationalDefinition | TtlSequentialDefinition | null {
+    return this.ttlDefinitionById(componentId);
+  }
+
+  requireTtlStateById(componentId: string): TtlCombinationalDefinition | TtlSequentialDefinition {
+    return this.requireTtlDefinitionById(componentId);
+  }
+
+  ttlCombinationalDefinitionById(componentId: string): TtlCombinationalDefinition | null {
+    const entry: MappedTtl | null = this.ttlById(componentId);
+    return entry === null ? null : entry.combinational;
+  }
+
+  requireTtlCombinationalDefinitionById(componentId: string): TtlCombinationalDefinition {
+    const entry: MappedTtl = this.requireTtlById(componentId);
+    if (entry.combinational === null) {
+      throw new Error('Component "' + componentId + '" is not a combinational TTL component');
+    }
+    return entry.combinational;
+  }
+
+  ttlSequentialDefinitionById(componentId: string): TtlSequentialDefinition | null {
+    const entry: MappedTtl | null = this.ttlById(componentId);
+    return entry === null ? null : entry.sequential;
+  }
+
+  requireTtlSequentialDefinitionById(componentId: string): TtlSequentialDefinition {
+    const entry: MappedTtl = this.requireTtlById(componentId);
+    if (entry.sequential === null) {
+      throw new Error('Component "' + componentId + '" is not a sequential TTL component');
+    }
+    return entry.sequential;
+  }
+
+  /** Finds the HDL-IP / TCL entry for a component id such as "c0". */
+  hdlTclById(componentId: string): MappedHdlTcl | null {
+    for (let i: number = 0; i < this.hdlTcls.length; i++) {
+      if (this.hdlTcls[i].componentId === componentId) {
+        return this.hdlTcls[i];
+      }
+    }
+    return null;
+  }
+
+  requireHdlTclById(componentId: string): MappedHdlTcl {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    if (entry === null) {
+      throw new Error('No HDL-IP or TCL component with id "' + componentId + '"');
+    }
+    return entry;
+  }
+
+  /** Ids of mapped HDL-IP / TCL components, in circuit order. */
+  hdlTclIds(): string[] {
+    const out: string[] = new Array<string>(this.hdlTcls.length);
+    for (let i: number = 0; i < this.hdlTcls.length; i++) {
+      out[i] = this.hdlTcls[i].componentId;
+    }
+    return out;
+  }
+
+  hdlTclDefinitionById(componentId: string): HdlTclDefinition | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.definition;
+  }
+
+  requireHdlTclDefinitionById(componentId: string): HdlTclDefinition {
+    return this.requireHdlTclById(componentId).definition;
+  }
+
+  hdlTclStateById(componentId: string): HdlTclState | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.definition.state;
+  }
+
+  requireHdlTclStateById(componentId: string): HdlTclState {
+    return this.requireHdlTclById(componentId).definition.state;
+  }
+
+  hdlTclAttributesById(componentId: string): Record<string, string> | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.attributes;
+  }
+
+  hdlTclPortById(componentId: string, portName: string): HdlTclPortDefinition | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.port(portName);
+  }
+
+  vhdlStateById(componentId: string): VhdlEntityState | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.vhdlState();
+  }
+
+  requireVhdlStateById(componentId: string): VhdlEntityState {
+    const state: VhdlEntityState | null = this.vhdlStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a VHDL Entity');
+    }
+    return state;
+  }
+
+  blifStateById(componentId: string): BlifComponentState | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.blifState();
+  }
+
+  requireBlifStateById(componentId: string): BlifComponentState {
+    const state: BlifComponentState | null = this.blifStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a BLIF Component');
+    }
+    return state;
+  }
+
+  tclStateById(componentId: string): TclComponentState | null {
+    const entry: MappedHdlTcl | null = this.hdlTclById(componentId);
+    return entry === null ? null : entry.tclState();
+  }
+
+  requireTclStateById(componentId: string): TclComponentState {
+    const state: TclComponentState | null = this.tclStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a TCL component');
+    }
+    return state;
+  }
+
+  /** Finds the SoC entry for a component id such as "c0". */
+  socById(componentId: string): MappedSoc | null {
+    for (let i: number = 0; i < this.socs.length; i++) {
+      if (this.socs[i].componentId === componentId) {
+        return this.socs[i];
+      }
+    }
+    return null;
+  }
+
+  requireSocById(componentId: string): MappedSoc {
+    const entry: MappedSoc | null = this.socById(componentId);
+    if (entry === null) {
+      throw new Error('No SoC component with id "' + componentId + '"');
+    }
+    return entry;
+  }
+
+  /** Ids of mapped SoC components, in circuit order. */
+  socIds(): string[] {
+    const out: string[] = new Array<string>(this.socs.length);
+    for (let i: number = 0; i < this.socs.length; i++) {
+      out[i] = this.socs[i].componentId;
+    }
+    return out;
+  }
+
+  socDefinition(componentId: string): SocComponentDefinition | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.definition;
+  }
+
+  socDefinitionById(componentId: string): SocComponentDefinition | null {
+    return this.socDefinition(componentId);
+  }
+
+  requireSocDefinitionById(componentId: string): SocComponentDefinition {
+    return this.requireSocById(componentId).definition;
+  }
+
+  socState(componentId: string): SocState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.definition.state;
+  }
+
+  socStateById(componentId: string): SocState | null {
+    return this.socState(componentId);
+  }
+
+  requireSocStateById(componentId: string): SocState {
+    return this.requireSocById(componentId).definition.state;
+  }
+
+  socAttributes(componentId: string): Record<string, string> | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.attributes;
+  }
+
+  socAttributesById(componentId: string): Record<string, string> | null {
+    return this.socAttributes(componentId);
+  }
+
+  socPort(componentId: string, portName: string): SocPortDefinition | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.port(portName);
+  }
+
+  socPortById(componentId: string, portName: string): SocPortDefinition | null {
+    return this.socPort(componentId, portName);
+  }
+
+  rv32imStateById(componentId: string): Rv32imState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.rv32imState();
+  }
+
+  requireRv32imStateById(componentId: string): Rv32imState {
+    const state: Rv32imState | null = this.rv32imStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a Risc V IM simulator');
+    }
+    return state;
+  }
+
+  nios2StateById(componentId: string): Nios2State | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.nios2State();
+  }
+
+  requireNios2StateById(componentId: string): Nios2State {
+    const state: Nios2State | null = this.nios2StateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a Nios2s simulator');
+    }
+    return state;
+  }
+
+  busStateById(componentId: string): SocBusState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.busState();
+  }
+
+  requireBusStateById(componentId: string): SocBusState {
+    const state: SocBusState | null = this.busStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a SoC bus simulator');
+    }
+    return state;
+  }
+
+  socMemoryStateById(componentId: string): SocMemoryState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.memoryState();
+  }
+
+  requireSocMemoryStateById(componentId: string): SocMemoryState {
+    const state: SocMemoryState | null = this.socMemoryStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a Memory simulator');
+    }
+    return state;
+  }
+
+  pioStateById(componentId: string): PioState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.pioState();
+  }
+
+  requirePioStateById(componentId: string): PioState {
+    const state: PioState | null = this.pioStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a Parallel input/output expander');
+    }
+    return state;
+  }
+
+  vgaStateById(componentId: string): SocVgaState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.vgaState();
+  }
+
+  requireVgaStateById(componentId: string): SocVgaState {
+    const state: SocVgaState | null = this.vgaStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a VGA screen');
+    }
+    return state;
+  }
+
+  dmaStateById(componentId: string): SocDmaState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.dmaState();
+  }
+
+  requireDmaStateById(componentId: string): SocDmaState {
+    const state: SocDmaState | null = this.dmaStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a DMA engine');
+    }
+    return state;
+  }
+
+  jtagUartStateById(componentId: string): SocJtagUartState | null {
+    const entry: MappedSoc | null = this.socById(componentId);
+    return entry === null ? null : entry.jtagUartState();
+  }
+
+  requireJtagUartStateById(componentId: string): SocJtagUartState {
+    const state: SocJtagUartState | null = this.jtagUartStateById(componentId);
+    if (state === null) {
+      throw new Error('Component "' + componentId + '" is not a JTAG UART');
     }
     return state;
   }
@@ -798,6 +1733,11 @@ export class CircuitSimulationMapper {
     const probes: ProbeBinding[] = [];
     const memories: MappedMemory[] = [];
     const ios: MappedIo[] = [];
+    const advancedIos: MappedAdvancedIo[] = [];
+    const wiringStates: MappedWiringState[] = [];
+    const ttls: MappedTtl[] = [];
+    const hdlTcls: MappedHdlTcl[] = [];
+    const socs: MappedSoc[] = [];
     const built: BuiltComponent[] = new Array<BuiltComponent>(circuit.components.length);
     for (let i: number = 0; i < circuit.components.length; i++) {
       const component: CircComponent = circuit.components[i];
@@ -805,7 +1745,7 @@ export class CircuitSimulationMapper {
         throw new Error('Circuit "' + circuit.name + '" component ' + i + ' is missing');
       }
       built[i] = CircuitSimulationMapper.mapComponent(component, i, pins, probes,
-        memories, ios);
+        memories, ios, advancedIos, wiringStates, ttls, hdlTcls, socs);
     }
 
     const flat: FlatPort[] = [];
@@ -1166,7 +2106,7 @@ export class CircuitSimulationMapper {
     }
 
     return new CircuitMappingResult(nets, mappedComponents, pins, probes,
-      memories, ios);
+      memories, ios, advancedIos, wiringStates, ttls, hdlTcls, socs);
   }
 
   /** Maps a circuit from a project by name; defaults to the main circuit. */
@@ -1184,13 +2124,36 @@ export class CircuitSimulationMapper {
 
   private static mapComponent(component: CircComponent, index: number,
     pins: PinBinding[], probes: ProbeBinding[], memories: MappedMemory[],
-    ios: MappedIo[]): BuiltComponent {
+    ios: MappedIo[], advancedIos: MappedAdvancedIo[],
+    wiringStates: MappedWiringState[], ttls: MappedTtl[],
+    hdlTcls: MappedHdlTcl[], socs: MappedSoc[]): BuiltComponent {
     const name: string = component.name;
+    const hdlTclName: string = CircuitSimulationMapper.hdlTclName(name);
+    if (hdlTclName.length > 0) {
+      return CircuitSimulationMapper.mapHdlTcl(component, index, hdlTcls, hdlTclName);
+    }
+    const socName: string = CircuitSimulationMapper.socName(name);
+    if (socName.length > 0) {
+      return CircuitSimulationMapper.mapSoc(component, index, socs, socName);
+    }
+    if (CircuitSimulationMapper.isTtlComponent(component)) {
+      return CircuitSimulationMapper.mapTtl(component, index, ttls);
+    }
+    if (CircuitSimulationMapper.fpName(name).length > 0) {
+      return CircuitSimulationMapper.mapFloatingPoint(component, index);
+    }
     if (CircuitSimulationMapper.memoryName(name).length > 0) {
       return CircuitSimulationMapper.mapMemory(component, index, memories);
     }
     if (CircuitSimulationMapper.ioName(name).length > 0) {
       return CircuitSimulationMapper.mapIo(component, index, ios);
+    }
+    if (CircuitSimulationMapper.wiringStateName(name).length > 0) {
+      return CircuitSimulationMapper.mapWiringState(component, index, wiringStates);
+    }
+    if (CircuitSimulationMapper.advancedIoName(name).length > 0 ||
+      (name === 'PLA' && CircuitSimulationMapper.isAdvancedPla(component))) {
+      return CircuitSimulationMapper.mapAdvancedIo(component, index, advancedIos);
     }
     if (name === 'Pin') {
       return CircuitSimulationMapper.mapPin(component, index, pins);
@@ -2306,6 +3269,64 @@ export class CircuitSimulationMapper {
     return { node: node, ports: ports, label: label, pin: null, probe: null };
   }
 
+  private static fpName(name: string): string {
+    if (name.startsWith('Floating Point ') || name === 'Integer to Floating Point') {
+      return name;
+    }
+    switch (name) {
+      case 'FPConstant': return 'Floating Point Constant';
+      case 'FPAdder': return 'Floating Point Adder';
+      case 'FPSubtractor': return 'Floating Point Subtractor';
+      case 'FPMultiplier': return 'Floating Point Multiplier';
+      case 'FPDivider': return 'Floating Point Divider';
+      case 'FPNegator': return 'Floating Point Negator';
+      case 'FPExponentiator': return 'Floating Point Exponentiator';
+      case 'FPLogarithm': return 'Floating Point Logarithm';
+      case 'FPSquareRoot': return 'Floating Point Square Root';
+      case 'FPAbsolute': return 'Floating Point Absolute';
+      case 'FPComparator': return 'Floating Point Comparator';
+      case 'FPMinimumAndMaximum': return 'Floating Point Minimum and Maximum';
+      case 'FPRound': return 'Floating Point Round';
+      case 'FPTrigonometry': return 'Floating Point Trigonometry';
+      case 'FPClassificator': return 'Floating Point Classificator';
+      case 'FPConverter': return 'Floating Point Converter';
+      case 'FPToInteger': return 'Floating Point to Integer';
+      case 'IntegerToFP': return 'Integer to Floating Point';
+      default: return '';
+    }
+  }
+
+  private static mapFloatingPoint(component: CircComponent, index: number): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const attrs: FloatingPointAttributes = {};
+    const allowed: string[] = ['fpwidth', 'value', 'multiplymode', 'mode', 'type',
+      'fpwidthin', 'fpwidthout', 'width', 'label', 'labelfont'];
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i].toLowerCase();
+      if (allowed.indexOf(key) < 0) {
+        throw new Error(ctx + ': unsupported attribute "' + keys[i] + '"');
+      }
+      attrs[key === 'multiplymode' ? 'multiplyMode' : key] = component.attributes[keys[i]];
+    }
+    const name: string = CircuitSimulationMapper.fpName(component.name);
+    const definition: FPDefinition = createFloatingPointComponent(name, 'c' + index, attrs);
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: FPPortDefinition = definition.ports[i];
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: port.isOutput,
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy
+      };
+    }
+    return { node: definition.node, ports: ports,
+      label: CircuitSimulationMapper.readLabel(component), pin: null, probe: null };
+  }
+
   private static mapMemory(component: CircComponent, index: number,
     memories: MappedMemory[]): BuiltComponent {
     const ctx: string = CircuitSimulationMapper.componentContext(component, index);
@@ -2531,6 +3552,710 @@ export class CircuitSimulationMapper {
         throw new Error(ctx + ': unknown attribute "' + key + '"');
       }
     }
+  }
+
+  private static advancedIoName(name: string): string {
+    const normalized: string = name.trim().toLowerCase().replace(/\s+/g, ' ');
+    switch (normalized) {
+      case 'binary to bcd':
+      case 'binary to bcd converter':
+      case 'binary_to_bcd_converter':
+      case 'binarytobcd':
+      case 'bin to bcd':
+        return 'Binary to BCD';
+      case 'bcd to seven segment':
+      case 'bcd to seven segment display':
+      case 'bcd to 7 segment':
+      case 'bcd to 7-segment display':
+      case 'bcd_to_7_segment_decoder':
+      case 'bcdtosevensegmentdisplay':
+        return 'BCD to seven segment';
+      case 'led matrix':
+      case 'ledmatrix':
+      case 'dotmatrix':
+      case 'led matrix (dotmatrix)':
+        return 'LED Matrix';
+      case 'tty':
+      case 'tty component':
+        return 'TTY';
+      case 'port i/o':
+      case 'port i/o (portio)':
+      case 'port io':
+      case 'portio':
+        return 'Port I/O';
+      case 'reptar local bus':
+      case 'reptar lb':
+      case 'reptarlb':
+        return 'Reptar Local Bus';
+      case 'telnet':
+        return 'Telnet';
+      case 'real-time clock':
+      case 'real time clock':
+      case 'realtimeclock':
+        return 'Real-Time Clock';
+      case 'matrix keypad':
+      case 'matrixkeypad':
+        return 'Matrix Keypad';
+      case 'rgb video':
+      case 'rgbvideo':
+      case 'video':
+        return 'RGB Video';
+      case 'pla rom':
+      case 'plarom':
+      case 'programmable logic array':
+        return 'PLA';
+      case 'digital oscilloscope':
+      case 'digitaloscilloscope':
+      case 'digital oscilloscope component':
+        return 'Digital oscilloscope';
+      case 'ne555':
+        return 'NE555';
+      default:
+        return '';
+    }
+  }
+
+  private static isAdvancedPla(component: CircComponent): boolean {
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i].toLowerCase();
+      if (key === 'inputs' || key === 'and' || key === 'outputs' ||
+        key === 'contents' || key === 'select' || key === 'selection') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static advancedIoAttributeNames(name: string): string[] {
+    if (name === 'Binary to BCD') {
+      return ['binvalue', 'width', 'label', 'labelfont', 'labelloc', 'label_loc',
+        'labelcolor', 'labelvisible'];
+    }
+    if (name === 'BCD to seven segment') {
+      return ['input', 'label', 'labelfont', 'labelloc', 'label_loc',
+        'labelcolor', 'labelvisible'];
+    }
+    if (name === 'LED Matrix') {
+      return ['matrixcols', 'matrixrows', 'inputtype', 'selloc', 'persist',
+        'dotshape', 'label', 'labelfont', 'labelloc', 'label_loc', 'labelcolor',
+        'labelvisible'];
+    }
+    if (name === 'TTY') {
+      return ['rows', 'cols', 'trigger', 'edgetrigger', 'label', 'labelfont',
+        'labelloc', 'label_loc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Port I/O') {
+      return ['facing', 'number', 'size', 'direction', 'label', 'labelfont',
+        'labelloc', 'label_loc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Reptar Local Bus') {
+      return ['facing', 'label', 'labelfont', 'labelloc', 'label_loc',
+        'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Telnet') {
+      return ['port', 'buflen', 'telnetmode', 'trigger', 'edgetrigger', 'label',
+        'labelfont', 'labelloc', 'label_loc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Real-Time Clock') {
+      return ['facing', 'timetype', 'porsize', 'label', 'labelfont', 'labelloc',
+        'label_loc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Matrix Keypad') {
+      return ['mode', 'size', 'label', 'labelfont', 'labelloc', 'label_loc',
+        'labelcolor', 'labelvisible'];
+    }
+    if (name === 'RGB Video') {
+      return ['resolution', 'width', 'height', 'color', 'scale', 'reset',
+        'cursor', 'label', 'labelfont', 'labelloc', 'label_loc', 'labelcolor',
+        'labelvisible'];
+    }
+    if (name === 'PLA') {
+      return ['inputs', 'and', 'outputs', 'contents', 'select', 'selection',
+        'label', 'labelfont', 'labelloc', 'label_loc', 'labelcolor',
+        'labelvisible'];
+    }
+    if (name === 'Digital oscilloscope') {
+      return ['inputs', 'nstate', 'frontlines', 'showclock', 'label',
+        'labelfont', 'labelloc', 'label_loc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'NE555') {
+      return ['mode', 'r1', 'c1', 'label', 'labelfont', 'labelloc', 'label_loc',
+        'labelcolor', 'labelvisible'];
+    }
+    return ['label', 'labelfont', 'labelloc', 'label_loc', 'labelcolor',
+      'labelvisible'];
+  }
+
+  private static mapAdvancedIo(component: CircComponent, index: number,
+    advancedIos: MappedAdvancedIo[]): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const name: string = component.name;
+    let canonical: string = CircuitSimulationMapper.advancedIoName(name);
+    if (canonical.length === 0 && name === 'PLA' &&
+      CircuitSimulationMapper.isAdvancedPla(component)) {
+      canonical = 'PLA';
+    }
+    if (canonical.length === 0) {
+      throw CircuitSimulationMapper.componentError(component, index,
+        'unsupported advanced I/O component "' + name + '"');
+    }
+    CircuitSimulationMapper.checkKnownAttributes(component,
+      CircuitSimulationMapper.advancedIoAttributeNames(canonical), ctx);
+    const definition: AdvancedIoDefinition =
+      createAdvancedIoComponent(canonical, 'c' + index, component.attributes);
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: AdvancedIoPortDefinition = definition.ports[i];
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: port.isOutput,
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy
+      };
+    }
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    advancedIos.push(new MappedAdvancedIo(index, 'c' + index,
+      definition.componentName, label, definition));
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static normalizeTtlId(raw: string): string {
+    let text: string = raw.trim();
+    if (text.length === 0) {
+      return '';
+    }
+    const dot: number = text.lastIndexOf('.');
+    if (dot >= 0) {
+      text = text.substring(dot + 1).trim();
+    }
+    if (text.length > 3 && text.substring(0, 3).toLowerCase() === 'ttl') {
+      text = text.substring(3).trim();
+    }
+    const colon: number = text.indexOf(':');
+    if (colon > 0) {
+      text = text.substring(0, colon).trim();
+    }
+    const space: number = text.indexOf(' ');
+    if (space > 0) {
+      text = text.substring(0, space).trim();
+    }
+    const upper: string = text.toUpperCase();
+    const prefixes: string[] = ['74ALS', '74HCT', '74HC', '74LS', '74F', '74S'];
+    for (let i: number = 0; i < prefixes.length; i++) {
+      const prefix: string = prefixes[i];
+      if (upper.startsWith(prefix) && upper.length > prefix.length) {
+        return '74' + upper.substring(prefix.length);
+      }
+    }
+    return upper;
+  }
+
+  private static isTtlComponent(component: CircComponent): boolean {
+    const lib: string = component.lib.trim().toLowerCase();
+    if (lib === 'ttl') {
+      return true;
+    }
+    const raw: string = component.name.trim();
+    if (raw.length > 3 && raw.substring(0, 3).toLowerCase() === 'ttl') {
+      return true;
+    }
+    const ttlId: string = CircuitSimulationMapper.normalizeTtlId(raw);
+    return TTL_COMBINATIONAL_IDS.indexOf(ttlId) >= 0 ||
+      TTL_SEQUENTIAL_IDS.indexOf(ttlId) >= 0;
+  }
+
+  private static lowercaseAttributes(component: CircComponent): Record<string, string> {
+    const out: Record<string, string> = {};
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i];
+      const value: string | undefined = component.attributes[key];
+      if (value !== undefined) {
+        out[key.toLowerCase()] = value;
+      }
+    }
+    return out;
+  }
+
+  private static validateTtlAttributes(attrs: Record<string, string>, ctx: string): void {
+    const booleanKeys: string[] = [
+      'vccgndports', 'vccgnd', 'vcc_gnd_ports', 'showvccgnd',
+      'startupunknown', 'memstartunknown', 'startunknown'
+    ];
+    for (let i: number = 0; i < booleanKeys.length; i++) {
+      const key: string = booleanKeys[i];
+      const raw: string | undefined = attrs[key];
+      if (raw === undefined) {
+        continue;
+      }
+      const lower: string = raw.trim().toLowerCase();
+      if (lower !== 'true' && lower !== 'false' && lower !== '1' && lower !== '0' &&
+        lower !== 'yes' && lower !== 'no' && lower !== 'on' && lower !== 'off' &&
+        lower !== '') {
+        throw new Error(ctx + ': TTL attribute "' + key + '" is not a boolean: "' + raw + '"');
+      }
+    }
+    const numericKeys: string[] = [
+      '1rext', 'rext1', '1cext', 'cext1', '2rext', 'rext2', '2cext', 'cext2'
+    ];
+    for (let i: number = 0; i < numericKeys.length; i++) {
+      const key: string = numericKeys[i];
+      const raw: string | undefined = attrs[key];
+      if (raw === undefined) {
+        continue;
+      }
+      const parsed: number = Number(raw.trim());
+      if (raw.trim().length === 0 || !Number.isFinite(parsed)) {
+        throw new Error(ctx + ': TTL attribute "' + key + '" is not a number: "' + raw + '"');
+      }
+    }
+  }
+
+  private static mapTtlPort(port: TtlPortDefinition, ctx: string): PortDef {
+    let isOutput: boolean = false;
+    let nodeIndex: number = -1;
+    let inoutNodeIndex: number | undefined = undefined;
+    if (port.direction === TTL_PORT_OUTPUT) {
+      isOutput = true;
+      nodeIndex = port.nodeIndex;
+    } else if (port.direction === TTL_PORT_INPUT) {
+      isOutput = false;
+      nodeIndex = port.nodeIndex;
+    } else if (port.direction === TTL_PORT_INOUT) {
+      if (port.inoutNodeIndex === undefined || port.inoutNodeIndex < 0) {
+        throw new Error(ctx + ': TTL inout port "' + port.name + '" is missing its output pin');
+      }
+      isOutput = false;
+      nodeIndex = port.nodeIndex;
+      inoutNodeIndex = port.inoutNodeIndex;
+    } else {
+      throw new Error(ctx + ': TTL port "' + port.name + '" has invalid direction "' +
+        port.direction + '"');
+    }
+    return {
+      upstreamIndex: port.upstreamIndex,
+      isOutput: isOutput,
+      nodeIndex: nodeIndex,
+      width: port.width,
+      dx: port.dx,
+      dy: port.dy,
+      inoutNodeIndex: inoutNodeIndex
+    };
+  }
+
+  private static mapTtlSequentialPort(port: TtlSequentialPortDefinition, ctx: string): PortDef {
+    let isOutput: boolean = false;
+    let nodeIndex: number = -1;
+    let inoutNodeIndex: number | undefined = undefined;
+    if (port.direction === TTL_PORT_OUTPUT) {
+      isOutput = true;
+      nodeIndex = port.nodeIndex;
+    } else if (port.direction === TTL_PORT_INPUT) {
+      isOutput = false;
+      nodeIndex = port.nodeIndex;
+    } else if (port.direction === TTL_PORT_INOUT) {
+      if (port.inoutNodeIndex < 0) {
+        throw new Error(ctx + ': TTL inout port "' + port.name + '" is missing its output pin');
+      }
+      isOutput = false;
+      nodeIndex = port.nodeIndex;
+      inoutNodeIndex = port.inoutNodeIndex;
+    } else {
+      throw new Error(ctx + ': TTL port "' + port.name + '" has invalid direction "' +
+        port.direction + '"');
+    }
+    return {
+      upstreamIndex: port.upstreamIndex,
+      isOutput: isOutput,
+      nodeIndex: nodeIndex,
+      width: port.width,
+      dx: port.dx,
+      dy: port.dy,
+      inoutNodeIndex: inoutNodeIndex
+    };
+  }
+
+  private static socName(name: string): string {
+    const compact: string = name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (compact === 'riscvims' || compact === 'riscvimsimulator' ||
+      compact === 'rv32im' || compact === 'rv32imsimulator' ||
+      compact === 'rv32imriscv' || compact === 'riscvim') {
+      return 'Risc V IM simulator';
+    }
+    if (compact === 'nios2s' || compact === 'nios2ssimulator' ||
+      compact === 'nios2' || compact === 'nios2simulator' ||
+      compact === 'niosii') {
+      return 'Nios2s simulator';
+    }
+    if (compact === 'socbussimulator' || compact === 'socbus') {
+      return 'SoC bus simulator';
+    }
+    if (compact === 'memorysimulator' || compact === 'socmemory' ||
+      compact === 'socmem') {
+      return 'Memory simulator';
+    }
+    if (compact === 'parallelinputoutputexpander' ||
+      compact === 'parallelinputoutput' || compact === 'parallelioexpander' ||
+      compact === 'socpio' || compact === 'pio') {
+      return 'Parallel input/output expander';
+    }
+    if (compact === 'vgascreen' || compact === 'socvga' || compact === 'vga') {
+      return 'VGA screen';
+    }
+    if (compact === 'dmaengine' || compact === 'socdma' || compact === 'dma') {
+      return 'DMA engine';
+    }
+    if (compact === 'jtag' || compact === 'jtaguart' ||
+      compact === 'socjtag' || compact === 'socjtaguart' ||
+      compact === 'socjtagurat') {
+      return 'JTAG UART';
+    }
+    return '';
+  }
+
+  private static socAttributes(component: CircComponent): Record<string, string> {
+    const out: Record<string, string> = {};
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i].trim();
+      const value: string | undefined = component.attributes[keys[i]];
+      if (key.length === 0 || value === undefined) {
+        continue;
+      }
+      out[key.toLowerCase()] = value;
+    }
+    return out;
+  }
+
+  private static mapSoc(component: CircComponent, index: number,
+    socs: MappedSoc[], canonicalName: string): BuiltComponent {
+    const id: string = 'c' + index;
+    const attrs: Record<string, string> =
+      CircuitSimulationMapper.socAttributes(component);
+    let definition: SocComponentDefinition;
+    try {
+      definition = createSocComponent(canonicalName, id, attrs);
+    } catch (error) {
+      const failure: Error = error as Error;
+      throw CircuitSimulationMapper.componentError(component, index,
+        'invalid ' + canonicalName + ' configuration: ' + failure.message);
+    }
+    const labelValue: string | undefined = attrs['label'];
+    const label: string = labelValue === undefined ?
+      CircuitSimulationMapper.readLabel(component) : labelValue;
+    const mappedEntry: MappedSoc = new MappedSoc(index, id, definition.componentName,
+      canonicalName, label, definition);
+    const ports: PortDef[] = new Array<PortDef>(mappedEntry.ports.length);
+    for (let i: number = 0; i < mappedEntry.ports.length; i++) {
+      const port: SocPortDefinition = mappedEntry.ports[i];
+      if (port.isBidirectional) {
+        if (port.inoutNodeIndex < 0) {
+          throw CircuitSimulationMapper.componentError(component, index,
+            'SoC inout port "' + port.name + '" is missing its output pin');
+        }
+        ports[i] = {
+          upstreamIndex: port.upstreamIndex,
+          isOutput: false,
+          nodeIndex: port.nodeIndex,
+          width: port.width,
+          dx: port.dx,
+          dy: port.dy,
+          inoutNodeIndex: port.inoutNodeIndex
+        };
+      } else if (port.isOutput) {
+        ports[i] = {
+          upstreamIndex: port.upstreamIndex,
+          isOutput: true,
+          nodeIndex: port.nodeIndex,
+          width: port.width,
+          dx: port.dx,
+          dy: port.dy
+        };
+      } else {
+        ports[i] = {
+          upstreamIndex: port.upstreamIndex,
+          isOutput: false,
+          nodeIndex: port.nodeIndex,
+          width: port.width,
+          dx: port.dx,
+          dy: port.dy
+        };
+      }
+    }
+    socs.push(mappedEntry);
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static hdlTclName(name: string): string {
+    const compact: string = name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (compact === 'vhdlentity' || compact === 'vhdlentitycomponent' ||
+      compact === 'vhdl' || compact === 'vhdlcomponent') {
+      return 'VHDL Entity';
+    }
+    if (compact === 'blifcomponent' || compact === 'blifcircuit' ||
+      compact === 'blif' || compact === 'blifcircuitcomponent') {
+      return 'BLIF Component';
+    }
+    if (compact === 'tclconsolereds' || compact === 'tclredsconsole' ||
+      compact === 'tclreds' || compact === 'redsconsole') {
+      return 'TCL REDS console';
+    }
+    if (compact === 'tclgeneric' || compact === 'tclgenericcomponent') {
+      return 'TCL generic';
+    }
+    return '';
+  }
+
+  private static hdlTclAttributes(component: CircComponent): Record<string, string> {
+    const out: Record<string, string> = {};
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i];
+      const value: string | undefined = component.attributes[key];
+      if (value === undefined) {
+        continue;
+      }
+      const lower: string = key.trim().toLowerCase();
+      let canonical: string = key;
+      if (lower === 'content') {
+        canonical = 'content';
+      } else if (lower === 'label') {
+        canonical = 'label';
+      } else if (lower === 'labelfont') {
+        canonical = 'labelFont';
+      } else if (lower === 'labelvisibility') {
+        canonical = 'labelVisibility';
+      } else if (lower === 'filepath') {
+        canonical = 'filePath';
+      } else if (lower === 'script') {
+        canonical = 'script';
+      } else if (lower === 'vhdlsimname' || lower === 'simname') {
+        canonical = 'vhdlSimName';
+      }
+      out[canonical] = value;
+    }
+    const visibility: string | undefined = out['labelVisibility'];
+    if (visibility !== undefined) {
+      const lowerVisibility: string = visibility.trim().toLowerCase();
+      if (lowerVisibility === 'true' || lowerVisibility === 'false') {
+        out['labelVisibility'] = lowerVisibility;
+      }
+    }
+    return out;
+  }
+
+  private static mapHdlTcl(component: CircComponent, index: number,
+    hdlTcls: MappedHdlTcl[], canonicalName: string): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const id: string = 'c' + index;
+    const attrs: Record<string, string> =
+      CircuitSimulationMapper.hdlTclAttributes(component);
+    let definition: HdlTclDefinition;
+    try {
+      definition = createHdlTclComponent(canonicalName, id, attrs);
+    } catch (error) {
+      const failure: Error = error as Error;
+      throw CircuitSimulationMapper.componentError(component, index,
+        'invalid ' + canonicalName + ' configuration: ' + failure.message);
+    }
+    const labelValue: string | undefined = definition.attributes['label'];
+    const label: string = labelValue === undefined ? '' : labelValue;
+    const mappedEntry: MappedHdlTcl =
+      new MappedHdlTcl(index, id, definition.componentName, label, definition);
+    const ports: PortDef[] = new Array<PortDef>(mappedEntry.ports.length);
+    for (let i: number = 0; i < mappedEntry.ports.length; i++) {
+      const port: HdlTclPortDefinition = mappedEntry.ports[i];
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: port.isOutput,
+        nodeIndex: port.nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy
+      };
+    }
+    hdlTcls.push(mappedEntry);
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static mapTtl(component: CircComponent, index: number,
+    ttls: MappedTtl[]): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    const id: string = 'c' + index;
+    CircuitSimulationMapper.checkKnownAttributes(component, TTL_ATTRIBUTE_NAMES, ctx);
+    CircuitSimulationMapper.readFacing(component, 'east', ctx);
+    const attrs: Record<string, string> = CircuitSimulationMapper.lowercaseAttributes(component);
+    CircuitSimulationMapper.validateTtlAttributes(attrs, ctx);
+    const ttlId: string = CircuitSimulationMapper.normalizeTtlId(component.name);
+    if (ttlId.length === 0) {
+      throw CircuitSimulationMapper.componentError(component, index,
+        'unsupported TTL component "' + component.name + '"');
+    }
+    const isCombinational: boolean = TTL_COMBINATIONAL_IDS.indexOf(ttlId) >= 0;
+    const isSequential: boolean = TTL_SEQUENTIAL_IDS.indexOf(ttlId) >= 0;
+    if (!isCombinational && !isSequential) {
+      throw CircuitSimulationMapper.componentError(component, index,
+        'unsupported TTL component "' + component.name + '"');
+    }
+    if (isCombinational) {
+      let definition: TtlCombinationalDefinition;
+      try {
+        definition = createTtlCombinational(ttlId, id, attrs);
+      } catch (error) {
+        const failure: Error = error as Error;
+        throw CircuitSimulationMapper.componentError(component, index,
+          'invalid TTL configuration: ' + failure.message);
+      }
+      const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+      for (let i: number = 0; i < definition.ports.length; i++) {
+        const port: TtlPortDefinition = definition.ports[i];
+        ports[i] = CircuitSimulationMapper.mapTtlPort(port, ctx);
+      }
+      ttls.push(new MappedTtl(index, id, definition.componentName, label,
+        definition.node, definition, null));
+      return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+    }
+    let definition: TtlSequentialDefinition;
+    try {
+      definition = createTtlSequential(ttlId, id, attrs);
+    } catch (error) {
+      const failure: Error = error as Error;
+      throw CircuitSimulationMapper.componentError(component, index,
+        'invalid TTL configuration: ' + failure.message);
+    }
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: TtlSequentialPortDefinition = definition.ports[i];
+      ports[i] = CircuitSimulationMapper.mapTtlSequentialPort(port, ctx);
+    }
+    ttls.push(new MappedTtl(index, id, definition.componentName, label,
+      definition.node, null, definition));
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
+  }
+
+  private static wiringStateName(name: string): string {
+    if (name === 'Clock') {
+      return 'Clock';
+    }
+    if (name === 'POR' || name === 'PowerOnReset' || name === 'Power On Reset') {
+      return 'POR';
+    }
+    if (name === 'Transistor') {
+      return 'Transistor';
+    }
+    if (name === 'Transmission Gate' || name === 'TransmissionGate') {
+      return 'Transmission Gate';
+    }
+    if (name === 'Do not connect' || name === 'DoNotConnect' || name === 'NoConnect') {
+      return 'Do not connect';
+    }
+    return '';
+  }
+
+  private static wiringStateAttributeNames(name: string): string[] {
+    if (name === 'Clock') {
+      return ['highduration', 'lowduration', 'phaseoffset', 'label', 'labelfont',
+        'labelloc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'POR') {
+      return ['facing', 'porsize', 'portransition', 'porhighduration', 'label',
+        'labelfont', 'labelloc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Transistor') {
+      return ['type', 'facing', 'selloc', 'select_loc', 'width', 'label',
+        'labelfont', 'labelloc', 'labelcolor', 'labelvisible'];
+    }
+    if (name === 'Transmission Gate') {
+      return ['facing', 'selloc', 'select_loc', 'width', 'label', 'labelfont',
+        'labelloc', 'labelcolor', 'labelvisible'];
+    }
+    return ['width', 'label', 'labelfont', 'labelloc', 'labelcolor',
+      'labelvisible'];
+  }
+
+  private static canonicalWiringAttributes(component: CircComponent,
+    ctx: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const keys: string[] = Object.keys(component.attributes);
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i];
+      const value: string | undefined = component.attributes[key];
+      if (value === undefined) {
+        continue;
+      }
+      const lower: string = key.toLowerCase();
+      if (lower === 'highduration' || lower === 'lowduration' ||
+        lower === 'phaseoffset') {
+        const canonical: string = lower === 'highduration' ? 'highDuration' :
+          (lower === 'lowduration' ? 'lowDuration' : 'phaseOffset');
+        if (!/^[+-]?\d+$/.test(value.trim())) {
+          throw new Error(ctx + ': ' + key + ' must be an integer');
+        }
+        out[canonical] = value;
+      } else if (lower === 'facing' || lower === 'porsize' || lower === 'type' ||
+        lower === 'selloc' || lower === 'select_loc' || lower === 'width') {
+        out[lower] = value;
+      } else if (lower === 'portransition') {
+        out['porTransition'] = value;
+      } else if (lower === 'porhighduration') {
+        out['PorHighDuration'] = value;
+      }
+    }
+    return out;
+  }
+
+  private static mapWiringState(component: CircComponent, index: number,
+    wiringStates: MappedWiringState[]): BuiltComponent {
+    const ctx: string = CircuitSimulationMapper.componentContext(component, index);
+    const canonical: string = CircuitSimulationMapper.wiringStateName(component.name);
+    if (canonical.length === 0) {
+      throw CircuitSimulationMapper.componentError(component, index,
+        'unsupported stateful wiring component "' + component.name + '"');
+    }
+    CircuitSimulationMapper.checkKnownAttributes(component,
+      CircuitSimulationMapper.wiringStateAttributeNames(canonical), ctx);
+    const attrs: Record<string, string> = CircuitSimulationMapper
+      .canonicalWiringAttributes(component, ctx);
+    const id: string = 'c' + index;
+    const definition: WiringDefinition =
+      createWiringStateComponent(canonical, id, attrs);
+    const ports: PortDef[] = new Array<PortDef>(definition.ports.length);
+    for (let i: number = 0; i < definition.ports.length; i++) {
+      const port: WiringPortDefinition = definition.ports[i];
+      let isOutput: boolean = false;
+      let nodeIndex: number = -1;
+      let inoutNodeIndex: number | undefined = undefined;
+      if (port.bidirectional) {
+        nodeIndex = port.nodeInputIndex >= 0 ? port.nodeInputIndex : -1;
+        if (port.nodeOutputIndex >= 0) {
+          inoutNodeIndex = port.nodeOutputIndex;
+        }
+        isOutput = false;
+      } else if (port.nodeOutputIndex >= 0) {
+        isOutput = true;
+        nodeIndex = port.nodeOutputIndex;
+      } else {
+        isOutput = false;
+        nodeIndex = port.nodeInputIndex;
+      }
+      ports[i] = {
+        upstreamIndex: port.upstreamIndex,
+        isOutput: isOutput,
+        nodeIndex: nodeIndex,
+        width: port.width,
+        dx: port.dx,
+        dy: port.dy,
+        inoutNodeIndex: inoutNodeIndex
+      };
+    }
+    const label: string = CircuitSimulationMapper.readLabel(component);
+    wiringStates.push(new MappedWiringState(index, id,
+      definition.componentName, label, definition));
+    return { node: definition.node, ports: ports, label: label, pin: null, probe: null };
   }
 
   private static mapSplitter(component: CircComponent, index: number): BuiltComponent {

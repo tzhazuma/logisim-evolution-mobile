@@ -26,10 +26,24 @@ export interface CircPoint {
   y: number;
 }
 
+/** One XML attribute outside the fixed .circ model, in source order. */
+export interface CircExtraAttribute {
+  name: string;
+  value: string;
+}
+
+/** One unknown XML element kept as validated source text. */
+export interface CircPreservedElement {
+  name: string;
+  raw: string;
+}
+
 /** A project library reference such as <lib desc="#Wiring" name="0"/>. */
 export interface CircLibrary {
   name: string;
   desc: string;
+  extraAttributes?: CircExtraAttribute[];
+  preservedElements?: CircPreservedElement[];
 }
 
 /** One placed component; loc is the component center. */
@@ -38,12 +52,16 @@ export interface CircComponent {
   name: string;
   loc: CircPoint;
   attributes: Record<string, string>;
+  extraAttributes?: CircExtraAttribute[];
+  preservedElements?: CircPreservedElement[];
 }
 
 /** One orthogonal wire segment. */
 export interface CircWire {
   from: CircPoint;
   to: CircPoint;
+  extraAttributes?: CircExtraAttribute[];
+  preservedElements?: CircPreservedElement[];
 }
 
 /** One named circuit inside the project. */
@@ -52,6 +70,8 @@ export interface CircCircuit {
   attributes: Record<string, string>;
   components: CircComponent[];
   wires: CircWire[];
+  extraAttributes?: CircExtraAttribute[];
+  preservedElements?: CircPreservedElement[];
 }
 
 export class CircProject {
@@ -60,6 +80,10 @@ export class CircProject {
   mainName: string;
   libraries: CircLibrary[];
   circuits: CircCircuit[];
+  extraAttributes: CircExtraAttribute[];
+  preservedElements: CircPreservedElement[];
+  mainExtraAttributes: CircExtraAttribute[];
+  mainPreservedElements: CircPreservedElement[];
 
   constructor() {
     this.source = '';
@@ -67,6 +91,10 @@ export class CircProject {
     this.mainName = '';
     this.libraries = [];
     this.circuits = [];
+    this.extraAttributes = [];
+    this.preservedElements = [];
+    this.mainExtraAttributes = [];
+    this.mainPreservedElements = [];
   }
 
   /** Returns the first circuit with the given name, or null. */

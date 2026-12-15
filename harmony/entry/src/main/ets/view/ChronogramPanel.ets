@@ -1,0 +1,832 @@
+/**
+ * Logisim Mobile - embeddable ArkUI Chronogram panel.
+ *
+ * Runs a mapped CircProject with TimedSimulation, one tick at a time, and
+ * records every Pin's changing value into SignalTrace. All Pin timelines are
+ * drawn on one Canvas; the retained samples are bounded so a long run stops
+ * automatically with the most recent window kept intact. The CSV export is
+ * the SignalTrace text written through the system document picker.
+ */
+
+import { common } from '@kit.AbilityKit';
+import { picker } from '@kit.CoreFileKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { CircFileError, CircFileErrorKind, CircFileStore } from '../core/CircFileStore';
+import { CircProject } from '../core/CircProject';
+import { CircuitMappingResult, MappedComponent, MappedPort, PinBinding } from '../core/CircSimulationMapper';
+import { mapExpandedProject } from '../core/ExpandedProjectMapper';
+import { SimulationResult } from '../core/Simulator';
+import { SignalTrace, TraceSample } from '../core/SignalTrace';
+import { TimedSimulation, TimedSnapshot } from '../core/TimedSimulation';
+import { Value } from '../core/Value';
+
+const BACKGROUND_COLOR: string = '#070d17';
+const ROW_EVEN_COLOR: string = '#0b1422';
+const ROW_ODD_COLOR: string = '#0d1829';
+const GRID_COLOR: string = '#16233a';
+const LABEL_COLOR: string = '#dbeafe';
+const MUTED_COLOR: string = '#7c8ba1';
+const ONE_COLOR: string = '#4ade80';
+const ZERO_COLOR: string = '#94a3b8';
+const UNKNOWN_COLOR: string = '#f59e0b';
+const ERROR_COLOR: string = '#f87171';
+const BUS_COLOR: string = '#38bdf8';
+
+const MAX_SAMPLES: number = 10000;
+const MAX_TICKS: number = 20000;
+const TICK_INTERVAL_MS: number = 60;
+const MIN_PX_PER_TICK: number = 4;
+const MAX_PX_PER_TICK: number = 160;
+const DEFAULT_PX_PER_TICK: number = 24;
+const ZOOM_FACTOR: number = 1.25;
+const LEFT_WIDTH: number = 116;
+const TOP_HEIGHT: number = 26;
+const RIGHT_PAD: number = 10;
+const BOTTOM_PAD: number = 8;
+const PICKER_CANCELLED_CODE: number = 13900042;
+
+/** One Pin row: its display metadata and the SignalTrace key it records under. */
+interface ChronogramRow {
+  label: string;
+  width: number;
+  output: boolean;
+  traceId: number;
+  netId: number;
+  lastText: string;
+}
+
+/**
+ * Embeddable Chronogram view.
+ *
+ * Usage from a parent page:
+ *   ChronogramPanel({
+ *     project: project,
+ *     circuitName: project.mainName,
+ *     onBack: (): void => { ... }
+ *   })
+ */
+@Component
+export struct ChronogramPanel {
+  project: CircProject = new CircProject();
+  circuitName: string = '';
+  onBack: () => void = () => {};
+
+  @State status: string = '正在准备时序仿真…';
+  @State running: boolean = false;
+  @State latestTick: number = 0;
+  @State sampleCount: number = 0;
+  @State zoomText: string = DEFAULT_PX_PER_TICK + ' px/tick';
+  @State pinCount: number = 0;
+
+  private settings: RenderingContextSettings = new RenderingContextSettings(true);
+  private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private mapping: CircuitMappingResult | null = null;
+  private timedSimulation: TimedSimulation | null = null;
+  private trace: SignalTrace = new SignalTrace(MAX_SAMPLES);
+  private rows: ChronogramRow[] = [];
+  private timerId: number = -1;
+  private ready: boolean = false;
+  private busyExport: boolean = false;
+
+  private pxPerTick: number = DEFAULT_PX_PER_TICK;
+  private followLatest: boolean = true;
+  private viewEndTick: number = 0;
+  private touchActive: boolean = false;
+  private lastTouchX: number = 0;
+
+  aboutToAppear(): void {
+    this.loadProject(this.project, this.circuitName);
+  }
+
+  aboutToDisappear(): void {
+    this.stopTimer();
+    this.running = false;
+  }
+
+  /** Entry point for loading or replacing the circuit shown by this panel. */
+  loadProject(project: CircProject, circuitName: string): void {
+    this.stopTimer();
+    this.running = false;
+    this.rows = [];
+    this.mapping = null;
+    this.timedSimulation = null;
+    this.trace = new SignalTrace(MAX_SAMPLES);
+    this.latestTick = 0;
+    this.sampleCount = 0;
+    this.pinCount = 0;
+    this.followLatest = true;
+    this.viewEndTick = 0;
+    this.project = project;
+    this.circuitName = circuitName;
+
+    if (project === null || project === undefined) {
+      this.status = '没有可用的电路工程';
+      this.redraw();
+      return;
+    }
+    try {
+      const mapping: CircuitMappingResult = mapExpandedProject(project, circuitName);
+      const timed: TimedSimulation = new TimedSimulation(mapping);
+      const rows: ChronogramRow[] = ChronogramPanel.buildRows(mapping);
+      this.mapping = mapping;
+      this.timedSimulation = timed;
+      this.rows = rows;
+      this.pinCount = rows.length;
+      if (rows.length === 0) {
+        this.status = '电路中没有 Pin，无法记录时序';
+        this.redraw();
+        return;
+      }
+      const snapshot: TimedSnapshot = timed.resetTime();
+      this.recordSnapshot(snapshot, true);
+      this.latestTick = snapshot.ticks;
+      this.sampleCount = this.trace.size();
+      this.status = '就绪：' + rows.length + ' 个 Pin · 时间 ' + snapshot.millis + ' ms';
+    } catch (err) {
+      this.mapping = null;
+      this.timedSimulation = null;
+      this.rows = [];
+      this.status = '映射失败：' + ChronogramPanel.describe(err);
+    }
+    this.redraw();
+  }
+
+  /** Starts or pauses automatic ticking. */
+  toggleRun(): void {
+    if (this.running) {
+      this.stopTimer();
+      this.running = false;
+      this.status = '已暂停 @ tick ' + this.latestTick;
+      this.redraw();
+      return;
+    }
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    if (this.rows.length === 0) {
+      this.status = '电路中没有 Pin，无法记录时序';
+      return;
+    }
+    if (!this.canAdvance()) {
+      this.status = '样本已达上限 ' + MAX_SAMPLES + '，请清空或暂停导出';
+      return;
+    }
+    this.followLatest = true;
+    this.running = true;
+    this.stopTimer();
+    this.status = '运行中…';
+    this.timerId = setInterval((): void => {
+      this.onTimerTick();
+    }, TICK_INTERVAL_MS);
+    this.redraw();
+  }
+
+  /** Advances exactly one tick while paused. */
+  singleStep(): void {
+    if (this.running) {
+      this.stopTimer();
+      this.running = false;
+    }
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      return;
+    }
+    if (this.rows.length === 0) {
+      this.status = '电路中没有 Pin，无法记录时序';
+      this.redraw();
+      return;
+    }
+    if (!this.canAdvance()) {
+      this.status = '样本已达上限 ' + MAX_SAMPLES + '，请清空后继续';
+      this.redraw();
+      return;
+    }
+    if (this.stepOnce()) {
+      this.status = '单步 @ tick ' + this.latestTick + ' · ' + this.latestTick + ' ms';
+    }
+    this.redraw();
+  }
+
+  /** Clears the recorded trace and resets clocks to time zero. */
+  clearTrace(): void {
+    this.stopTimer();
+    this.running = false;
+    if (this.timedSimulation === null) {
+      this.status = '尚未加载电路';
+      this.redraw();
+      return;
+    }
+    try {
+      this.trace = new SignalTrace(MAX_SAMPLES);
+      for (let i: number = 0; i < this.rows.length; i++) {
+        this.rows[i].lastText = '';
+      }
+      const snapshot: TimedSnapshot = this.timedSimulation.resetTime();
+      this.recordSnapshot(snapshot, true);
+      this.latestTick = snapshot.ticks;
+      this.sampleCount = this.trace.size();
+      this.followLatest = true;
+      this.viewEndTick = 0;
+      this.status = '已清空，时钟已归零';
+    } catch (err) {
+      this.status = '重置失败：' + ChronogramPanel.describe(err);
+    }
+    this.redraw();
+  }
+
+  /** Zooms in: more pixels per tick. */
+  zoomIn(): void {
+    const next: number = Math.min(MAX_PX_PER_TICK, this.pxPerTick * ZOOM_FACTOR);
+    this.pxPerTick = next;
+    this.zoomText = Math.round(next) + ' px/tick';
+    this.followLatest = true;
+    this.redraw();
+  }
+
+  /** Zooms out: fewer pixels per tick, showing a longer window. */
+  zoomOut(): void {
+    const next: number = Math.max(MIN_PX_PER_TICK, this.pxPerTick / ZOOM_FACTOR);
+    this.pxPerTick = next;
+    this.zoomText = Math.round(next) + ' px/tick';
+    this.followLatest = true;
+    this.redraw();
+  }
+
+  /** Jumps back to the newest tick. */
+  jumpToLatest(): void {
+    this.followLatest = true;
+    this.viewEndTick = this.latestTick;
+    this.redraw();
+  }
+
+  /** Exports the retained SignalTrace samples as CSV via the document picker. */
+  async exportCsv(): Promise<void> {
+    if (this.busyExport) {
+      return;
+    }
+    if (this.trace.size() === 0) {
+      this.toast('没有可导出的样本');
+      return;
+    }
+    this.busyExport = true;
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      options.newFileNames = [ChronogramPanel.csvFileName(this.circuitName)];
+      options.fileSuffixChoices = ['CSV 文本 (.csv)|.csv'];
+      let uri: string = '';
+      try {
+        const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
+        if (uris.length === 0) {
+          this.status = '已取消导出';
+          return;
+        }
+        uri = uris[0];
+      } catch (err) {
+        const error: BusinessError = err as BusinessError;
+        if (error.code === PICKER_CANCELLED_CODE) {
+          this.status = '已取消导出';
+          return;
+        }
+        throw err as Error;
+      }
+      const store: CircFileStore = new CircFileStore(context);
+      await store.writeText(uri, this.trace.toCsv());
+      this.status = '已导出 ' + this.trace.size() + ' 条样本';
+      this.toast('CSV 已保存');
+    } catch (err) {
+      if (err instanceof CircFileError &&
+        (err as CircFileError).kind === CircFileErrorKind.Cancelled) {
+        this.status = '已取消导出';
+      } else {
+        this.status = '导出失败：' + ChronogramPanel.describe(err);
+      }
+    } finally {
+      this.busyExport = false;
+    }
+  }
+
+  private onTimerTick(): void {
+    if (!this.running) {
+      return;
+    }
+    if (!this.canAdvance()) {
+      this.stopTimer();
+      this.running = false;
+      this.status = '已达到样本/时间上限（样本 ' + this.sampleCount + '），自动暂停';
+      this.redraw();
+      return;
+    }
+    if (!this.stepOnce()) {
+      this.stopTimer();
+      this.running = false;
+      this.redraw();
+      return;
+    }
+    this.redraw();
+  }
+
+  private canAdvance(): boolean {
+    if (this.timedSimulation === null) {
+      return false;
+    }
+    if (this.timedSimulation.ticks() >= MAX_TICKS) {
+      return false;
+    }
+    return this.trace.size() + this.rows.length <= MAX_SAMPLES;
+  }
+
+  private stepOnce(): boolean {
+    const timed: TimedSimulation | null = this.timedSimulation;
+    if (timed === null) {
+      return false;
+    }
+    try {
+      const snapshot: TimedSnapshot = timed.advanceTime(1, 1);
+      this.recordSnapshot(snapshot, false);
+      this.latestTick = snapshot.ticks;
+      this.sampleCount = this.trace.size();
+      if (this.followLatest) {
+        this.viewEndTick = this.latestTick;
+      }
+      return true;
+    } catch (err) {
+      this.status = '仿真失败：' + ChronogramPanel.describe(err);
+      return false;
+    }
+  }
+
+  private recordSnapshot(snapshot: TimedSnapshot, force: boolean): void {
+    const result: SimulationResult = snapshot.result;
+    for (let i: number = 0; i < this.rows.length; i++) {
+      const row: ChronogramRow = this.rows[i];
+      const value: Value = ChronogramPanel.readPinValue(row, result);
+      const text: string = value.toBinaryString();
+      if (force || text !== row.lastText) {
+        this.trace.record(snapshot.ticks, row.traceId, value);
+        row.lastText = text;
+      }
+    }
+  }
+
+  private stopTimer(): void {
+    if (this.timerId >= 0) {
+      clearInterval(this.timerId);
+      this.timerId = -1;
+    }
+  }
+
+  private toast(message: string): void {
+    this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });
+  }
+
+  private handleTouch(event: TouchEvent): void {
+    const touches: TouchObject[] = event.touches;
+    if (event.type === TouchType.Down) {
+      if (touches.length === 1) {
+        this.touchActive = true;
+        this.lastTouchX = touches[0].x;
+      }
+      return;
+    }
+    if (event.type === TouchType.Move) {
+      if (!this.touchActive || touches.length !== 1) {
+        return;
+      }
+      const tx: number = touches[0].x;
+      const dx: number = tx - this.lastTouchX;
+      this.lastTouchX = tx;
+      if (dx !== 0 && this.latestTick > 0) {
+        if (this.followLatest) {
+          this.viewEndTick = this.latestTick;
+          this.followLatest = false;
+        }
+        this.viewEndTick = ChronogramPanel.clamp(this.viewEndTick - dx / this.pxPerTick,
+          0, this.latestTick);
+        this.redraw();
+      }
+      return;
+    }
+    if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.touchActive = false;
+      if (this.viewEndTick >= this.latestTick) {
+        this.followLatest = true;
+      }
+    }
+  }
+
+  private redraw(): void {
+    if (!this.ready) {
+      return;
+    }
+    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+    const w: number = ctx.width;
+    const h: number = ctx.height;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = BACKGROUND_COLOR;
+    ctx.fillRect(0, 0, w, h);
+
+    if (this.rows.length === 0) {
+      ctx.fillStyle = MUTED_COLOR;
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('没有可显示的 Pin', w / 2, h / 2);
+      ctx.textAlign = 'left';
+      return;
+    }
+
+    const plotLeft: number = LEFT_WIDTH;
+    const plotRight: number = Math.max(plotLeft + 10, w - RIGHT_PAD);
+    const plotWidth: number = plotRight - plotLeft;
+    const rowArea: number = Math.max(10, h - TOP_HEIGHT - BOTTOM_PAD);
+    const rowHeight: number = Math.min(34, Math.max(12, rowArea / this.rows.length));
+    const endTick: number = this.followLatest ? this.latestTick :
+      ChronogramPanel.clamp(this.viewEndTick, 0, this.latestTick);
+    if (this.followLatest) {
+      this.viewEndTick = endTick;
+    }
+    const spanTicks: number = plotWidth / this.pxPerTick;
+    const startTick: number = Math.max(0, endTick - spanTicks);
+    const xOf = (tick: number): number => plotLeft + (tick - startTick) * this.pxPerTick;
+
+    this.drawTimeAxis(ctx, plotLeft, plotRight, TOP_HEIGHT, h - BOTTOM_PAD,
+      startTick, endTick, xOf);
+
+    for (let i: number = 0; i < this.rows.length; i++) {
+      const row: ChronogramRow = this.rows[i];
+      const y: number = TOP_HEIGHT + i * rowHeight;
+      ctx.fillStyle = i % 2 === 0 ? ROW_EVEN_COLOR : ROW_ODD_COLOR;
+      ctx.fillRect(0, y, w, rowHeight);
+      this.drawRowLabel(ctx, row, y, rowHeight, plotLeft);
+      this.drawRowWave(ctx, row, y, rowHeight, plotLeft, plotRight,
+        startTick, endTick, xOf);
+      ctx.strokeStyle = GRID_COLOR;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, y + rowHeight);
+      ctx.lineTo(w, y + rowHeight);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = GRID_COLOR;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, TOP_HEIGHT);
+    ctx.lineTo(plotLeft, h - BOTTOM_PAD);
+    ctx.stroke();
+  }
+
+  private drawTimeAxis(ctx: CanvasRenderingContext2D, plotLeft: number, plotRight: number,
+    top: number, bottom: number, startTick: number, endTick: number,
+    xOf: (tick: number) => number): void {
+    let step: number = 10;
+    if (this.pxPerTick >= 48) {
+      step = 1;
+    } else if (this.pxPerTick >= 18) {
+      step = 2;
+    } else if (this.pxPerTick >= 8) {
+      step = 5;
+    }
+    let t: number = Math.ceil(startTick / step) * step;
+    ctx.font = '10px sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    while (t <= endTick + 0.0001) {
+      const x: number = xOf(t);
+      if (x >= plotLeft && x <= plotRight) {
+        ctx.strokeStyle = GRID_COLOR;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+        ctx.fillStyle = MUTED_COLOR;
+        ctx.fillText(String(t), x + 3, 16);
+      }
+      t += step;
+    }
+    ctx.fillStyle = MUTED_COLOR;
+    ctx.textAlign = 'left';
+    ctx.fillText('tick', 8, 16);
+  }
+
+  private drawRowLabel(ctx: CanvasRenderingContext2D, row: ChronogramRow,
+    y: number, rowHeight: number, plotLeft: number): void {
+    const textY: number = y + rowHeight / 2 + 4;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '11px sans-serif';
+    const marker: string = row.output ? '▸ ' : '◂ ';
+    ctx.fillStyle = row.output ? '#7dd3fc' : '#a5b4fc';
+    ctx.fillText(marker + ChronogramPanel.trimLabel(row.label, 9), 6, textY);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = ChronogramPanel.valueColor(row.width, row.lastText);
+    ctx.fillText(row.lastText.length > 0 ? row.lastText : '-', plotLeft - 6, textY);
+    ctx.textAlign = 'left';
+  }
+
+  private drawRowWave(ctx: CanvasRenderingContext2D, row: ChronogramRow,
+    y: number, rowHeight: number, plotLeft: number, plotRight: number,
+    startTick: number, endTick: number, xOf: (tick: number) => number): void {
+
+    const history: TraceSample[] = this.trace.history(row.traceId);
+    if (history.length === 0) {
+      return;
+    }
+    const yHigh: number = y + 5;
+    const yLow: number = y + rowHeight - 5;
+    const yMid: number = (yHigh + yLow) / 2;
+    let prevY: number = -1;
+    let prevDrawn: boolean = false;
+
+    for (let i: number = 0; i < history.length; i++) {
+      const sample: TraceSample = history[i];
+      const nextTime: number = i + 1 < history.length ? history[i + 1].time : endTick + 1;
+      if (nextTime <= startTick || sample.time > endTick + 0.0001) {
+        if (nextTime > startTick) {
+          prevDrawn = false;
+        }
+        continue;
+      }
+      const x1: number = Math.max(plotLeft, xOf(sample.time));
+      const x2: number = Math.min(plotRight, xOf(nextTime));
+      if (x2 <= x1) {
+        continue;
+      }
+      const text: string = sample.value.toBinaryString();
+      if (row.width <= 1) {
+        let levelY: number = yMid;
+        if (text === '1') {
+          levelY = yHigh;
+        } else if (text === '0') {
+          levelY = yLow;
+        }
+        if (prevDrawn && prevY !== levelY) {
+          ctx.strokeStyle = ChronogramPanel.levelColor(text);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(x1, prevY);
+          ctx.lineTo(x1, levelY);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = ChronogramPanel.levelColor(text);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x1, levelY);
+        ctx.lineTo(x2, levelY);
+        ctx.stroke();
+        prevY = levelY;
+        prevDrawn = true;
+      } else {
+        ctx.strokeStyle = BUS_COLOR;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x1, yHigh);
+        ctx.lineTo(x2, yHigh);
+        ctx.moveTo(x1, yLow);
+        ctx.lineTo(x2, yLow);
+        if (!prevDrawn) {
+          ctx.moveTo(x1, yHigh);
+          ctx.lineTo(x1, yLow);
+        }
+        ctx.moveTo(x2, yHigh);
+        ctx.lineTo(x2, yLow);
+        ctx.stroke();
+        if (x2 - x1 >= 24 && rowHeight >= 16) {
+          ctx.fillStyle = '#bae6fd';
+          ctx.font = '9px sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(ChronogramPanel.trimLabel(sample.value.toHexString(), 10),
+            x1 + 3, yMid);
+        }
+        prevY = yMid;
+        prevDrawn = true;
+      }
+    }
+  }
+
+  private static buildRows(mapping: CircuitMappingResult): ChronogramRow[] {
+    const rows: ChronogramRow[] = [];
+    const pins: PinBinding[] = mapping.pins;
+    for (let i: number = 0; i < pins.length; i++) {
+      const pin: PinBinding = pins[i];
+      let netId: number = -1;
+      if (pin.componentIndex >= 0 && pin.componentIndex < mapping.components.length) {
+        const component: MappedComponent = mapping.components[pin.componentIndex];
+        const port: MappedPort | null = component.portByUpstream(0);
+        if (port !== null) {
+          netId = port.netId;
+        }
+      }
+      const traceId: number = netId >= 0 ? netId : 1000000 + pin.componentIndex;
+      const label: string = pin.label.length > 0 ? pin.label : 'P' + pin.componentIndex;
+      const row: ChronogramRow = {
+        label: label,
+        width: pin.width,
+        output: pin.output,
+        traceId: traceId,
+        netId: netId,
+        lastText: ''
+      };
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  private static readPinValue(row: ChronogramRow, result: SimulationResult): Value {
+    if (row.netId < 0) {
+      return Value.unknown(row.width);
+    }
+    const value: Value | undefined = result.values.get(row.netId);
+    return value === undefined ? Value.unknown(row.width) : value;
+  }
+
+  private static levelColor(text: string): string {
+    if (text === '1') {
+      return ONE_COLOR;
+    }
+    if (text === '0') {
+      return ZERO_COLOR;
+    }
+    if (text.indexOf('E') >= 0) {
+      return ERROR_COLOR;
+    }
+    return UNKNOWN_COLOR;
+  }
+
+  private static valueColor(width: number, text: string): string {
+    if (width > 1) {
+      return BUS_COLOR;
+    }
+    return ChronogramPanel.levelColor(text);
+  }
+
+  private static trimLabel(text: string, maxChars: number): string {
+    if (text.length <= maxChars) {
+      return text;
+    }
+    if (maxChars <= 1) {
+      return text.substring(0, 1);
+    }
+    return text.substring(0, maxChars - 1) + '…';
+  }
+
+  private static clamp(value: number, low: number, high: number): number {
+    if (value < low) {
+      return low;
+    }
+    if (value > high) {
+      return high;
+    }
+    return value;
+  }
+
+  private static csvFileName(circuitName: string): string {
+    let cleaned: string = '';
+    for (let i: number = 0; i < circuitName.length; i++) {
+      const ch: string = circuitName.charAt(i);
+      const code: number = circuitName.charCodeAt(i);
+      const isDigit: boolean = code >= 48 && code <= 57;
+      const isUpper: boolean = code >= 65 && code <= 90;
+      const isLower: boolean = code >= 97 && code <= 122;
+      if (isDigit || isUpper || isLower || ch === '_' || ch === '-') {
+        cleaned += ch;
+      } else {
+        cleaned += '_';
+      }
+    }
+    if (cleaned.length === 0) {
+      cleaned = 'circuit';
+    }
+    return cleaned + '_chronogram.csv';
+  }
+
+  private static describe(err: Object): string {
+    const error: Error = err as Error;
+    if (error !== null && error !== undefined && error.message !== undefined &&
+      error.message.length > 0) {
+      return error.message;
+    }
+    return String(err);
+  }
+
+  @Builder
+  controlButton(label: string, actionId: number) {
+    Text(label)
+      .fontSize(12)
+      .fontColor(actionId === 0 && this.running ? '#04121f' : '#cbd5e1')
+      .textAlign(TextAlign.Center)
+      .layoutWeight(1)
+      .padding({ top: 8, bottom: 8 })
+      .backgroundColor(actionId === 0 && this.running ? '#38bdf8' : '#111c2e')
+      .borderRadius(9)
+      .onClick(() => {
+        this.onControl(actionId);
+      })
+  }
+
+  private onControl(actionId: number): void {
+    if (actionId === 0) {
+      this.toggleRun();
+    } else if (actionId === 1) {
+      this.singleStep();
+    } else if (actionId === 2) {
+      this.clearTrace();
+    } else if (actionId === 3) {
+      this.zoomOut();
+    } else if (actionId === 4) {
+      this.zoomIn();
+    } else if (actionId === 5) {
+      this.jumpToLatest();
+    } else if (actionId === 6) {
+      this.exportCsv();
+    }
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Text('← 返回')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+          .onClick(() => {
+            this.stopTimer();
+            this.running = false;
+            this.onBack();
+          })
+        Column() {
+          Text('时序图 Chronogram')
+            .fontSize(17)
+            .fontWeight(700)
+            .fontColor('#e2e8f0')
+          Text('tick ' + this.latestTick + ' · 样本 ' + this.sampleCount + '/' + MAX_SAMPLES +
+            ' · Pin ' + this.pinCount)
+            .fontSize(11)
+            .fontColor('#8fa2ba')
+            .margin({ top: 2 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        .margin({ left: 10 })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+
+      Text(this.status)
+        .fontSize(11)
+        .fontColor(this.status.indexOf('失败') >= 0 || this.status.indexOf('上限') >= 0 ?
+          '#f87171' : '#7dd3fc')
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .padding({ left: 14, right: 14, bottom: 6 })
+
+      Canvas(this.canvasCtx)
+        .width('100%')
+        .layoutWeight(1)
+        .backgroundColor(BACKGROUND_COLOR)
+        .onReady(() => {
+          this.ready = true;
+          this.redraw();
+        })
+        .onTouch((event: TouchEvent) => {
+          this.handleTouch(event);
+        })
+
+      Row({ space: 6 }) {
+        this.controlButton(this.running ? '暂停' : '开始', 0)
+        this.controlButton('单步', 1)
+        this.controlButton('清空', 2)
+        this.controlButton('最新', 5)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8 })
+
+      Row({ space: 6 }) {
+        this.controlButton('−', 3)
+        Text(this.zoomText)
+          .fontSize(11)
+          .fontColor(MUTED_COLOR)
+          .textAlign(TextAlign.Center)
+          .width(76)
+          .padding({ top: 8, bottom: 8 })
+        this.controlButton('+', 4)
+        this.controlButton('导出 CSV', 6)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 6, bottom: 10 })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#0b1220')
+  }
+}
