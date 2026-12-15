@@ -7,6 +7,7 @@ import java.io.OutputStreamWriter;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -66,7 +67,8 @@ public final class CircXmlWriter {
             switch (part.kind) {
                 case LIBRARY -> writeLibrary(
                         project.libraries().get(part.index), out);
-                case MAIN -> writeMain(project.mainCircuitName(), out);
+                case MAIN -> writeMain(project.mainCircuitName(), project.mainExtraAttributes(),
+                        project.mainExtraChildren(), out);
                 case CIRCUIT -> writeCircuit(
                         project.circuits().get(part.index), out);
                 case XML -> writeXmlPart(part.node, out, INDENT);
@@ -84,17 +86,40 @@ public final class CircXmlWriter {
         out.write(escapeAttribute(library.desc()));
         out.write("\" name=\"");
         out.write(escapeAttribute(library.name()));
-        out.write("\"/>\n");
+        out.write("\"");
+        writeAttributes(library.extraAttributes(), out);
+        if (library.extraChildren().isEmpty()) {
+            out.write("/>\n");
+            return;
+        }
+        out.write(">\n");
+        for (final var child : library.extraChildren()) {
+            writeXmlPart(child, out, INDENT + INDENT);
+        }
+        out.write(INDENT);
+        out.write("</lib>\n");
     }
 
-    private static void writeMain(String main, Writer out) throws IOException {
+    private static void writeMain(String main, Map<String, String> extraAttributes,
+            List<CircProject.XmlNode> extraChildren, Writer out) throws IOException {
         if (main == null || main.isEmpty()) {
             return;
         }
         out.write(INDENT);
         out.write("<main name=\"");
         out.write(escapeAttribute(main));
-        out.write("\"/>\n");
+        out.write("\"");
+        writeAttributes(extraAttributes, out);
+        if (extraChildren.isEmpty()) {
+            out.write("/>\n");
+            return;
+        }
+        out.write(">\n");
+        for (final var child : extraChildren) {
+            writeXmlPart(child, out, INDENT + INDENT);
+        }
+        out.write(INDENT);
+        out.write("</main>\n");
     }
 
     private static void writeCircuit(CircProject.Circuit circuit, Writer out) throws IOException {

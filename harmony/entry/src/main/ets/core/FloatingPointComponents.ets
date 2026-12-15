@@ -2,11 +2,12 @@
  * Logisim Mobile - Floating Point Arithmetic library factories.
  *
  * Covers the eighteen upstream com.cburch.logisim.std.arith.floating
- * components listed in shared/component-catalog.json.  Only the 32- and
- * 64-bit IEEE 754 formats are supported and use FloatingPoint.ets bit and
- * classification helpers; host-number packing uses little-endian Value bit
- * order so sign/exponent/fraction positions are the standard IEEE layout.
- * The upstream 8- and 16-bit formats are rejected.
+ * components listed in shared/component-catalog.json.  All four upstream
+ * formats are supported: 8-bit mini-float (E4M3, bias 7), 16-bit binary16
+ * (E5M10, bias 15), 32-bit binary32 and 64-bit binary64.  All widths share
+ * FloatingPoint.ets bit, encoding, decoding and classification helpers, so
+ * sign/exponent/fraction positions follow the standard IEEE layout for every
+ * width and 8/16-bit rounding matches upstream Value.createKnown.
  *
  * Port order, widths, offsets and propagation delays follow the upstream
  * factory sources.  As in upstream Value.createKnown / toDoubleValueFromAnyFloat,
@@ -16,8 +17,12 @@
  * The classificator preserves its upstream quirk where a non-defined input
  * has its raw value read as -1 (negative = 1 and nan = 1).
  *
- * Arithmetic is performed on host numbers and rounded back once to 32 or 64
- * bits.  FMA uses a * b + c rather than an exactly-rounded fused operation.
+ * Arithmetic is performed on host numbers (8/16-bit operands decode exactly)
+ * and converted back to the operand width through FloatingPoint.  For 8/16-bit
+ * results conversion first narrows to binary32 as upstream does, then applies
+ * MiniFloat.floatToMiniFloat143 / Float.floatToFloat16.  FMA evaluates a * b + c;
+ * for 8/16/32-bit operands the product is exact in binary64, matching the
+ * upstream fused result, while 64-bit operands can differ in final rounding.
  */
 
 import { ComponentNode, Evaluator, MIN_DELAY, Port } from './ComponentNode';
@@ -173,9 +178,8 @@ function readInteger(attributes: FloatingPointAttributes, key: string, fallback:
 }
 
 function checkFpWidth(width: number, what: string): number {
-  if (width !== 32 && width !== 64) {
-    throw new Error(what + ' must be 32 or 64 bits wide, got ' + width +
-      ' (8/16-bit formats are not supported)');
+  if (width !== 8 && width !== 16 && width !== 32 && width !== 64) {
+    throw new Error(what + ' must be 8, 16, 32 or 64 bits wide, got ' + width);
   }
   return width;
 }
@@ -246,50 +250,19 @@ function readDouble(attributes: FloatingPointAttributes, key: string, fallback: 
 
 // ----- numeric helpers -----------------------------------------------------
 
-function doubleBitsToValue(width: number, bits: boolean[]): Value {
-  return width === 32 ? FloatingPoint.fromFloatBits(bits) : FloatingPoint.fromDoubleBits(bits);
-}
-
 function knownFromDouble(width: number, value: number): Value {
-  const byteCount: number = width === 32 ? 4 : 8;
-  const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
-  const view: DataView = new DataView(buffer);
-  if (width === 32) {
-    view.setFloat32(0, value, true);
-  } else {
-    view.setFloat64(0, value, true);
-  }
-  const bits: boolean[] = new Array<boolean>(width);
-  for (let b: number = 0; b < byteCount; b++) {
-    const byte: number = view.getUint8(b);
-    for (let i: number = 0; i < 8; i++) {
-      bits[b * 8 + i] = ((byte >> i) & 1) === 1;
-    }
-  }
-  return doubleBitsToValue(width, bits);
+  return FloatingPoint.fromNumber(value, width);
 }
 
 function definedToDouble(value: Value, width: number): number {
   if (!value.isFullyDefined() || value.width() !== width) {
     return NaN;
   }
-  const byteCount: number = width === 32 ? 4 : 8;
-  const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
-  const view: DataView = new DataView(buffer);
-  for (let b: number = 0; b < byteCount; b++) {
-    let byte: number = 0;
-    for (let i: number = 0; i < 8; i++) {
-      if (value.get(b * 8 + i).equals(Value.TRUE)) {
-        byte += 1 << i;
-      }
-    }
-    view.setUint8(b, byte);
-  }
-  return width === 32 ? view.getFloat32(0, true) : view.getFloat64(0, true);
+  return FloatingPoint.toNumber(value);
 }
 
 function knownFromBits(width: number, bits: boolean[]): Value {
-  return doubleBitsToValue(width, bits);
+  return FloatingPoint.fromBits(width, bits);
 }
 
 function bitValue(flag: boolean): Value {
@@ -938,8 +911,18 @@ class IntToFpEvaluator implements Evaluator {
       return out;
     }
     const bits: boolean[] = valueToBooleans(a);
-    const fpBits: boolean[] = integerValueToFpBits(bits, this.signed, this.outputWidth);
-    out[0] = knownFromBits(this.outputWidth, fpBits);
+    if (this.outputWidth === 32 || this.outputWidth === 64) {
+      // Upstream converts straight from the integer to the target format for
+      // 32/64 bit results (single rounding); 8/16-bit results go through a
+      // double and Java's (float) cast first.
+      const fpBits: boolean[] = integerValueToFpBits(bits, this.signed, this.outputWidth);
+      out[0] = knownFromBits(this.outputWidth, fpBits);
+    } else {
+      const doubleBits: boolean[] = integerValueToFpBits(bits, this.signed, 64);
+      const doubleValue: number = FloatingPoint.toNumber(
+        FloatingPoint.fromBits(64, doubleBits));
+      out[0] = FloatingPoint.fromNumber(doubleValue, this.outputWidth);
+    }
     out[1] = Value.FALSE;
     return out;
   }

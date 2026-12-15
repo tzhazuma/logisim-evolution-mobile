@@ -171,6 +171,39 @@ public final class MemoryComponents {
             return memory != null;
         }
 
+        /** Address port width of a RAM/ROM/Dual Port RAM definition. */
+        public int addressWidth() {
+            final PortDef addr = port("addr") != null ? port("addr") : port("addrA");
+            if (addr == null) {
+                throw new UnsupportedOperationException(
+                        componentName + " has no memory address port");
+            }
+            return addr.width();
+        }
+
+        /** Data word width of a RAM/ROM/Dual Port RAM definition. */
+        public int dataWidth() {
+            for (final String candidate : new String[] {
+                    "dataOut", "data", "dataOutA", "dataA", "dataOut0", "data0", "dataIn"}) {
+                final PortDef p = port(candidate);
+                if (p != null) {
+                    return p.width();
+                }
+            }
+            for (final PortDef p : ports) {
+                if (p.name().startsWith("data")) {
+                    return p.width();
+                }
+            }
+            throw new UnsupportedOperationException(
+                    componentName + " has no memory data port");
+        }
+
+        /** True for ROM definitions, whose contents are still editable through {@link #write}. */
+        public boolean isRom() {
+            return "ROM".equals(componentName);
+        }
+
         /** Loads upstream HEX text into a RAM/ROM/Dual Port RAM after clearing it. */
         public void loadHex(String text) {
             requireMemory().loadHex(text);

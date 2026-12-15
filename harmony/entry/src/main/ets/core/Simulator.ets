@@ -93,6 +93,20 @@ export class Simulator {
       this.schedule(net.id, 1);
     }
 
+    // Sources have no input net; evaluate them before the first batch so
+    // stateful sinks (flip-flops, registers) see driven clock/source values
+    // instead of the initial unknown nets on their first evaluation.
+    const sourceIds: string[] = [];
+    for (let i: number = 0; i < this.components.length; i++) {
+      if (this.components[i].inputCount() === 0) {
+        sourceIds.push(this.components[i].id);
+      }
+    }
+    sourceIds.sort((left: string, right: string): number => Simulator.compareStrings(left, right));
+    for (let i: number = 0; i < sourceIds.length; i++) {
+      this.evaluateComponent(sourceIds[i]);
+    }
+
     let iterations: number = 0;
     while (!this.queue.isEmpty()) {
       if (iterations >= MAX_BATCHES) {

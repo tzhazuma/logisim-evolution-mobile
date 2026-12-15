@@ -34,9 +34,12 @@
  *   TCL components use the explicit input port named "sysclk_i" for ticks.
  *
  * Simulation contracts:
- *   BLIF          full upstream subset parser/compiler and DenseLogicCircuit
- *                 combinational + sequential evaluator (DFF, DFFSR, DLATCH,
- *                 tri-state buses, pulls, MUX, gates, .conn, buses).
+ *   BLIF          combinational .names truth-table subset via BlifModel
+ *                 (.model/.inputs/.outputs/.names/.end, comments, line
+ *                 continuation, 0/1/X outputs with default 0 and four-state
+ *                 unknown/error propagation, multi-output
+ *                 nodes, intermediate nets). Sequential .latch and
+ *                 hierarchical .subckt are explicitly rejected.
  *   VHDL Entity   interface parser + combinational port model. Behavioural
  *                 evaluation is delegated to an explicit VhdlSimulationService
  *                 (Modelsim/Questa style). Without a running service outputs
@@ -50,6 +53,7 @@
 
 import { ComponentNode, Evaluator, MIN_DELAY, Port } from './ComponentNode';
 import { MAX_WIDTH, Sig, Value } from './Value';
+import { BlifModel, BlifPort } from './BlifModel';
 
 /* -------------------------------------------------------------------------- */
 /* Upstream templates                                                          */
@@ -112,38 +116,22 @@ export const TCL_ENTITY_TEMPLATE: string =
   'end TCL_Generic;\n';
 
 export const BLIF_TEMPLATE: string =
-  '# A subset of BLIF is supported.\n' +
-  '# Only one model is defined.\n' +
-  '# All lines not beginning with \'.\' (after trimming) are ignored.\n' +
-  '# Custom gates (via truth table) cannot be specified.\n' +
-  '# Instead, a set of predefined subcircuits exist for various gates.\n' +
+  '# Combinational BLIF subset.\n' +
+  '# Supported commands: .model, .inputs, .outputs, .names, .end.\n' +
+  '# .names truth tables use "-" input don\'t-care, 0/1/X output bits\n' +
+  '# and default to 0 when no row matches.\n' +
+  '# Comments start with # and a trailing \\ continues the line.\n' +
+  '# Sequential .latch and hierarchical .subckt are rejected.\n' +
   '\n' +
-  '# The value of the .model statement is usually set to the top module name.\n' +
-  '# For that reason, it is used to set a visible label.\n' +
+  '# The value of the .model statement is used as the model name.\n' +
   '.model lightswitch\n' +
   '.inputs button reset\n' +
   '.outputs light_out\n' +
   '\n' +
-  '# These three .names statements are the only .names statements permitted.\n' +
-  '# They are ignored.\n' +
-  '.names $false\n' +
-  '.names $true\n' +
-  '1\n' +
-  '.names $undef\n' +
-  '\n' +
-  '# gates can be placed with .subckt or .gate.\n' +
-  '# An example of a binary gate would be: .subckt OR A=in_a B=in_b Y=output\n' +
-  '# Various gates are supported.\n' +
-  '# However, the definition of new subcircuits is not supported.\n' +
-  '# The expectation is that your BLIF will come from synthesis.\n' +
-  '.subckt NOT A=light Y=light_inv\n' +
-  '.subckt DFFSR C=button D=light_inv Q=light R=reset S=$false\n' +
-  '\n' +
-  '# Buffers may be specified using the BUF gate, similar to NOT above.\n' +
-  '# \'.conn\' has the same effect.\n' +
-  '.conn light light_out\n' +
-  '\n' +
-  '# ignored\n' +
+  '.names button light_inv\n' +
+  '0 1\n' +
+  '.names light_inv reset light_out\n' +
+  '10 1\n' +
   '.end\n';
 
 /* -------------------------------------------------------------------------- */
@@ -530,7 +518,9 @@ export class VhdlContent {
 }
 
 /* -------------------------------------------------------------------------- */
-/* BLIF parser, dense logic circuit and combinational/sequential evaluator     */
+/* BLIF model wrapper, dense circuit compatibility types and evaluator state   */
+/* BLIF Component uses BlifModel (.names combinational subset); legacy dense   */
+/* circuit types remain for API compatibility, not as a BLIF feature promise.  */
 /* -------------------------------------------------------------------------- */
 
 export class DenseLogicCircuit {
@@ -1040,6 +1030,7 @@ export class BlifContent {
   readonly name: string;
   readonly inputs: ParsedHdlPort[];
   readonly outputs: ParsedHdlPort[];
+  readonly model: BlifModel;
   readonly compiled: DenseLogicCircuit;
   readonly compiledInputPinsX: number[][];
   readonly compiledInputPinsO: number[][];
@@ -1057,11 +1048,12 @@ export class BlifContent {
   private constructor(content: string, name: string, inputs: ParsedHdlPort[],
     outputs: ParsedHdlPort[], gates: BlifGateSpec[], muxes: BlifMuxSpec[],
     dffs: BlifDffSpec[], dffsrs: BlifDffsrSpec[], latches: BlifLatchSpec[],
-    pullups: string[], pulldowns: string[]) {
+    pullups: string[], pulldowns: string[], model: BlifModel) {
     this.content = content;
     this.name = name;
     this.inputs = inputs;
     this.outputs = outputs;
+    this.model = model;
     this.gates = gates;
     this.muxes = muxes;
     this.dffs = dffs;
@@ -1077,134 +1069,23 @@ export class BlifContent {
   }
 
   static parse(source: string): BlifContent {
-    if (typeof source !== 'string') {
-      throw new Error('emptySourceException');
-    }
-    const inputSet: Set<string> = new Set<string>();
-    const outputSet: Set<string> = new Set<string>();
-    const gates: BlifGateSpec[] = [];
-    const muxes: BlifMuxSpec[] = [];
-    const dffs: BlifDffSpec[] = [];
-    const dffsrs: BlifDffsrSpec[] = [];
-    const latches: BlifLatchSpec[] = [];
-    const pullups: string[] = [];
-    const pulldowns: string[] = [];
-    let name: string = '';
-
-    const lines: string[] = source.split(/\r\n|\r|\n/);
-    for (let li: number = 0; li < lines.length; li++) {
-      const lineActual: string = lines[li].trim();
-      if (!lineActual.startsWith('.')) {
-        continue;
-      }
-      const words: string[] = BlifContent.tokenize(lineActual);
-      if (words.length === 0) {
-        continue;
-      }
-      const command: string = words[0];
-      if (command === '.inputs') {
-        for (let i: number = 1; i < words.length; i++) {
-          inputSet.add(words[i]);
-        }
-      } else if (command === '.outputs') {
-        for (let i: number = 1; i < words.length; i++) {
-          outputSet.add(words[i]);
-        }
-      } else if (command === '.model') {
-        if (words.length > 1) {
-          if (name !== '') {
-            throw new Error('many tops (try \'synth -flatten -top ' + name + '\')');
-          }
-          name = words[1];
-        }
-      } else if (command === '.names') {
-        if (words.length === 2) {
-          if (words[1] === '$true' || words[1] === '$false' || words[1] === '$undef') {
-            // Constants are built into DenseLogicCircuit.
-          } else {
-            throw new Error('odd .names (try \'write_blif -icells -conn out.blif\')');
-          }
-        } else {
-          throw new Error('odd .names (try \'write_blif -icells -conn out.blif\')');
-        }
-      } else if (command === '.conn') {
-        if (words.length < 3) {
-          throw new Error('malformed .conn statement');
-        }
-        gates.push(new BlifGateSpec(DenseLogicCircuit.GATE_BUS, words[1], words[1], words[2]));
-      } else if (command === '.subckt' || command === '.gate') {
-        if (words.length < 2) {
-          throw new Error('malformed ' + command + ' statement');
-        }
-        const type: string = words[1];
-        const pins: Map<string, string> = new Map<string, string>();
-        for (let i: number = 2; i < words.length; i++) {
-          const assignment: string = words[i];
-          const eq: number = assignment.indexOf('=');
-          if (eq <= 0) {
-            throw new Error('malformed pin assignment in ' + command);
-          }
-          pins.set(assignment.substring(0, eq), assignment.substring(eq + 1));
-        }
-        const req = (pin: string): string => {
-          const value: string | undefined = pins.get(pin);
-          if (value === undefined || value.length === 0) {
-            throw new Error('unknown gate / missing pin ' + pin + ' in ' + type);
-          }
-          return value;
-        };
-        if (type === 'BUF') {
-          const a: string = req('A');
-          gates.push(new BlifGateSpec(DenseLogicCircuit.GATE_BUS, a, a, req('Y')));
-        } else if (type === 'NOT') {
-          const a: string = req('A');
-          gates.push(new BlifGateSpec(DenseLogicCircuit.GATE_NOR, a, a, req('Y')));
-        } else if (type === 'MUX') {
-          muxes.push(new BlifMuxSpec(req('A'), req('B'), req('S'), req('Y')));
-        } else if (type === 'PULLUP') {
-          pullups.push(req('Y'));
-        } else if (type === 'PULLDOWN') {
-          pulldowns.push(req('Y'));
-        } else if (type === 'DFF') {
-          dffs.push(new BlifDffSpec(req('C'), req('D'), req('Q')));
-        } else if (type === 'DFFSR') {
-          dffsrs.push(new BlifDffsrSpec(req('C'), req('D'), req('Q'), req('S'), req('R')));
-        } else if (type === 'DLATCH') {
-          latches.push(new BlifLatchSpec(req('D'), req('E'), req('Q')));
-        } else {
-          let found: boolean = false;
-          const names: string[] = BlifContent.gateTypeNames();
-          for (let g: number = 0; g < names.length; g++) {
-            if (type === names[g]) {
-              gates.push(new BlifGateSpec(g, req('A'), req('B'), req('Y')));
-              found = true;
-              break;
-            }
-          }
-          if (!found) {
-            throw new Error('unknown gate ' + type + '\n' +
-              'try basing your script on ' +
-              'https://github.com/YosysHQ/yosys/tree/main/examples/cmos');
-          }
-        }
-      }
-      // Other dot commands (e.g. .end) are ignored like upstream.
-    }
-
-    const inputNames: string[] = BlifContent.sorted(inputSet);
-    const outputNames: string[] = BlifContent.sorted(outputSet);
-    const filteredInputs: string[] = [];
-    for (let i: number = 0; i < inputNames.length; i++) {
-      if (!outputSet.has(inputNames[i])) {
-        filteredInputs.push(inputNames[i]);
-      }
-    }
+    const model: BlifModel = BlifModel.parse(source);
     const inputs: ParsedHdlPort[] = [];
     const outputs: ParsedHdlPort[] = [];
-    BlifContent.parseNameSet(inputs, filteredInputs, HDL_TCL_PORT_INPUT);
-    BlifContent.parseNameSet(outputs, outputNames, HDL_TCL_PORT_OUTPUT);
-    return new BlifContent(source, name, inputs, outputs, gates, muxes, dffs, dffsrs,
-      latches, pullups, pulldowns);
+    for (let i: number = 0; i < model.inputs.length; i++) {
+      const port: BlifPort = model.inputs[i];
+      inputs.push(new ParsedHdlPort(port.name, port.direction, port.width));
+    }
+    for (let i: number = 0; i < model.outputs.length; i++) {
+      const port: BlifPort = model.outputs[i];
+      outputs.push(new ParsedHdlPort(port.name, port.direction, port.width));
+    }
+    return new BlifContent(source, model.name, inputs, outputs, [], [], [], [], [], [],
+      [], model);
+  }
+
+  generate(): string {
+    return this.model.generate();
   }
 
   static createDefault(): BlifContent {
@@ -1484,35 +1365,23 @@ export class BlifComponentState extends HdlTclState {
       return this.unknownOutputs(node);
     }
     for (let i: number = 0; i < inputsLen; i++) {
-      const port: ParsedHdlPort = content.inputs[i];
-      const value: Value = inputs[i];
-      const pinX: number[] = content.compiledInputPinsX[i];
-      for (let j: number = 0; j < port.width; j++) {
-        const cellId: number = pinX[j];
-        if (cellId === -1) {
-          continue;
-        }
-        const level: number = j < value.width() ? levelFromValueBit(value.get(j)) :
-          DenseLogicCircuit.LEV_NONE;
-        this.circuit.setCell(cellId, level, this.cells, this.auxData);
+      if (inputs[i].width() !== content.inputs[i].width) {
+        this.lastError = 'BLIF component input width mismatch';
+        return this.unknownOutputs(node);
       }
     }
-    this.circuit.simulate(this.cells, this.auxData);
-    const out: Value[] = new Array<Value>(content.outputs.length);
+    const modelInputs: Value[] = new Array<Value>(inputsLen);
+    for (let i: number = 0; i < inputsLen; i++) {
+      modelInputs[i] = inputs[i];
+    }
+    const out: Value[] = content.model.evaluate(modelInputs);
     for (let i: number = 0; i < content.outputs.length; i++) {
-      const port: ParsedHdlPort = content.outputs[i];
-      const pinO: number[] = content.compiledOutputPinsO[i];
-      const translated: Sig[] = new Array<Sig>(port.width);
-      for (let j: number = 0; j < port.width; j++) {
-        const cellId: number = pinO[j];
-        if (cellId === -1) {
-          translated[j] = Sig.UNKNOWN;
-        } else {
-          translated[j] = sigFromLevel(this.cells[cellId]);
-        }
+      if (i >= out.length || out[i].width() !== content.outputs[i].width) {
+        this.lastError = 'BLIF component output width mismatch';
+        return this.unknownOutputs(node);
       }
-      out[i] = Value.create(translated);
     }
+    this.lastError = null;
     return out;
   }
 

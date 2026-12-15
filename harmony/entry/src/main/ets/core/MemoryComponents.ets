@@ -47,6 +47,8 @@ export class MemoryPortDefinition {
 }
 
 interface MemoryAccess {
+  getAddrWidth(): number;
+  getDataWidth(): number;
   loadHex(text: string): void;
   clear(): void;
   read(address: number): Value;
@@ -58,6 +60,8 @@ export class MemoryDefinition {
   readonly componentName: string;
   readonly node: ComponentNode;
   readonly ports: MemoryPortDefinition[];
+  readonly addrWidth: number;
+  readonly dataWidth: number;
   private readonly memory: MemoryAccess | null;
 
   constructor(componentName: string, node: ComponentNode, ports: MemoryPortDefinition[],
@@ -66,6 +70,12 @@ export class MemoryDefinition {
     this.node = node;
     this.ports = ports.slice();
     this.memory = memory;
+    this.addrWidth = memory !== null ? memory.getAddrWidth() : 0;
+    this.dataWidth = memory !== null ? memory.getDataWidth() : 0;
+  }
+
+  supportsContents(): boolean {
+    return this.memory !== null;
   }
 
   port(name: string): MemoryPortDefinition | null {
@@ -2085,6 +2095,14 @@ class RamEvaluator implements Evaluator, MemoryAccess {
     }
   }
 
+  getAddrWidth(): number {
+    return this.layout.addrWidth;
+  }
+
+  getDataWidth(): number {
+    return this.layout.dataWidth;
+  }
+
   loadHex(text: string): void {
     this.store.loadHex(text);
   }
@@ -2238,6 +2256,14 @@ class RomEvaluator implements Evaluator, MemoryAccess {
     this.store = new MemoryStore(layout.addrWidth, layout.dataWidth);
   }
 
+  getAddrWidth(): number {
+    return this.layout.addrWidth;
+  }
+
+  getDataWidth(): number {
+    return this.layout.dataWidth;
+  }
+
   loadHex(text: string): void {
     this.store.loadHex(text);
   }
@@ -2310,6 +2336,14 @@ class DualRamEvaluator implements Evaluator, MemoryAccess {
     for (let i: number = 0; i < layout.nrDataOut; i++) {
       this.outputs[i] = Value.unknown(layout.dataWidth);
     }
+  }
+
+  getAddrWidth(): number {
+    return this.layout.addrWidth;
+  }
+
+  getDataWidth(): number {
+    return this.layout.dataWidth;
   }
 
   loadHex(text: string): void {

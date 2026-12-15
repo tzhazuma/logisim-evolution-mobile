@@ -1,0 +1,1389 @@
+[
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.NotGate",
+    "componentName": "NOT Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.Buffer",
+    "componentName": "Buffer",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.AndGate",
+    "componentName": "AND Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.OrGate",
+    "componentName": "OR Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.NandGate",
+    "componentName": "NAND Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.NorGate",
+    "componentName": "NOR Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.XorGate",
+    "componentName": "XOR Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.XnorGate",
+    "componentName": "XNOR Gate",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.OddParityGate",
+    "componentName": "Odd Parity",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.EvenParityGate",
+    "componentName": "Even Parity",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.ControlledBuffer",
+    "componentName": "Controlled Buffer",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.ControlledBuffer",
+    "componentName": "Controlled Inverter",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Gates",
+    "class": "com.cburch.logisim.std.gates.Pla",
+    "componentName": "PLA",
+    "category": "Gates",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/gates/GatesLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Power",
+    "componentName": "Power",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Ground",
+    "componentName": "Ground",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.DoNotConnect",
+    "componentName": "Do not connect",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Transistor",
+    "componentName": "Transistor",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.TransmissionGate",
+    "componentName": "Transmission Gate",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.BitExtender",
+    "componentName": "Bit Extender",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.SplitterFactory",
+    "componentName": "Splitter",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java",
+    "sourceEvidence": "display name inferred: getName() returns Splitter._ID"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Pin",
+    "componentName": "Pin",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Probe",
+    "componentName": "Probe",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Tunnel",
+    "componentName": "Tunnel",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.PullResistor",
+    "componentName": "Pull Resistor",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Clock",
+    "componentName": "Clock",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.PowerOnReset",
+    "componentName": "POR",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Wiring",
+    "class": "com.cburch.logisim.std.wiring.Constant",
+    "componentName": "Constant",
+    "category": "Wiring",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/wiring/WiringLibrary.java"
+  },
+  {
+    "library": "Plexers",
+    "class": "com.cburch.logisim.std.plexers.Multiplexer",
+    "componentName": "Multiplexer",
+    "category": "Plexers",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/plexers/PlexersLibrary.java"
+  },
+  {
+    "library": "Plexers",
+    "class": "com.cburch.logisim.std.plexers.Demultiplexer",
+    "componentName": "Demultiplexer",
+    "category": "Plexers",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/plexers/PlexersLibrary.java"
+  },
+  {
+    "library": "Plexers",
+    "class": "com.cburch.logisim.std.plexers.Decoder",
+    "componentName": "Decoder",
+    "category": "Plexers",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/plexers/PlexersLibrary.java"
+  },
+  {
+    "library": "Plexers",
+    "class": "com.cburch.logisim.std.plexers.PriorityEncoder",
+    "componentName": "Priority Encoder",
+    "category": "Plexers",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/plexers/PlexersLibrary.java"
+  },
+  {
+    "library": "Plexers",
+    "class": "com.cburch.logisim.std.plexers.BitSelector",
+    "componentName": "Bit Selector",
+    "category": "Plexers",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/plexers/PlexersLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Adder",
+    "componentName": "Adder",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Subtractor",
+    "componentName": "Subtractor",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Multiplier",
+    "componentName": "Multiplier",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Divider",
+    "componentName": "Divider",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Negator",
+    "componentName": "Negator",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Exponentiator",
+    "componentName": "Exponentiator",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.SquareRoot",
+    "componentName": "Square Root",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Absolute",
+    "componentName": "Absolute",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Comparator",
+    "componentName": "Comparator",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.MinMax",
+    "componentName": "Minimum and Maximum",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.Shifter",
+    "componentName": "Shifter",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.BitAdder",
+    "componentName": "Bit Adder",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "Arithmetic",
+    "class": "com.cburch.logisim.std.arith.BitFinder",
+    "componentName": "Bit Finder",
+    "category": "Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/ArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpConstant",
+    "componentName": "Floating Point Constant",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpAdder",
+    "componentName": "Floating Point Adder",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpSubtractor",
+    "componentName": "Floating Point Subtractor",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpMultiplier",
+    "componentName": "Floating Point Multiplier",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpDivider",
+    "componentName": "Floating Point Divider",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpNegator",
+    "componentName": "Floating Point Negator",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpExponentiator",
+    "componentName": "Floating Point Exponentiator",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpLogarithm",
+    "componentName": "Floating Point Logarithm",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpSquareRoot",
+    "componentName": "Floating Point Square Root",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpAbsolute",
+    "componentName": "Floating Point Absolute",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpComparator",
+    "componentName": "Floating Point Comparator",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpMinMax",
+    "componentName": "Floating Point Minimum and Maximum",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpRound",
+    "componentName": "Floating Point Round",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpTrigonometry",
+    "componentName": "Floating Point Trigonometry",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpClassificator",
+    "componentName": "Floating Point Classificator",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpToFp",
+    "componentName": "Floating Point Converter",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.FpToInt",
+    "componentName": "Floating Point to Integer",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "FPArithmetic",
+    "class": "com.cburch.logisim.std.arith.floating.IntToFp",
+    "componentName": "Integer to Floating Point",
+    "category": "Floating Point Arithmetic",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/arith/floating/FPArithmeticLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.DFlipFlop",
+    "componentName": "D Flip-Flop",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.TFlipFlop",
+    "componentName": "T Flip-Flop",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.JKFlipFlop",
+    "componentName": "J-K Flip-Flop",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.SRFlipFlop",
+    "componentName": "S-R Flip-Flop",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.Register",
+    "componentName": "Register",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.Counter",
+    "componentName": "Counter",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.ShiftRegister",
+    "componentName": "Shift Register",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.Random",
+    "componentName": "Random Generator",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.Ram",
+    "componentName": "RAM",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.Rom",
+    "componentName": "ROM",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "Memory",
+    "class": "com.cburch.logisim.std.memory.DualRam",
+    "componentName": "Dual Port RAM",
+    "category": "Memory",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/memory/MemoryLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Button",
+    "componentName": "Button",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.DipSwitch",
+    "componentName": "Dip switch",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Joystick",
+    "componentName": "Joystick",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Keyboard",
+    "componentName": "Keyboard",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Led",
+    "componentName": "LED",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.LedBar",
+    "componentName": "LED Bar",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.RgbLed",
+    "componentName": "RGB LED",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.SevenSegment",
+    "componentName": "7-Segment Display",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.HexDigit",
+    "componentName": "Hex Digit Display",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.DotMatrix",
+    "componentName": "LED Matrix",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Tty",
+    "componentName": "TTY",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.PortIo",
+    "componentName": "Port I/O",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.ReptarLocalBus",
+    "componentName": "Reptar Local Bus",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Telnet",
+    "componentName": "Telnet",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.RealTimeClock",
+    "componentName": "Real-Time Clock",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.MatrixKeypad",
+    "componentName": "Matrix Keypad",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "I/O",
+    "class": "com.cburch.logisim.std.io.Video",
+    "componentName": "RGB Video",
+    "category": "Input/Output",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/IoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.Switch",
+    "componentName": "Switch",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.Buzzer",
+    "componentName": "Buzzer",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.Slider",
+    "componentName": "Slider",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.DigitalOscilloscope",
+    "componentName": "Digital oscilloscope",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.PlaRom",
+    "componentName": "PLA",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.TwoWaySwitch",
+    "componentName": "Two-Way Switch",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.TwoPinLed",
+    "componentName": "2-Pin LED",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "Input/Output-Extra",
+    "class": "com.cburch.logisim.std.io.extra.NE555",
+    "componentName": "NE555",
+    "category": "Input/Output Extra",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/io/extra/ExtraIoLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7400",
+    "componentName": "7400: quad 2-input NAND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7402",
+    "componentName": "7402: quad 2-input NOR gate (right-to-left)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7404",
+    "componentName": "7404: hex inverter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7405",
+    "componentName": "7405: hex inverter (open-drain)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7408",
+    "componentName": "7408: quad 2-input AND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7410",
+    "componentName": "7410: triple 3-input NAND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7411",
+    "componentName": "7411: triple 3-input AND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7413",
+    "componentName": "7413: dual 4-input NAND gate(Schmitt trigger)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7414",
+    "componentName": "7414: hex inverter (Schmitt trigger)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7418",
+    "componentName": "7418: dual 4-input NAND gate(Schmitt trigger)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7419",
+    "componentName": "7419: hex inverter (Schmitt trigger)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7420",
+    "componentName": "7420: dual 4-input NAND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7421",
+    "componentName": "7421: dual 4-input AND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7424",
+    "componentName": "7424: quad 2-input NAND gate (Schmitt trigger)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7427",
+    "componentName": "7427: triple 3-input NOR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7430",
+    "componentName": "7430: single 8-input NAND gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7432",
+    "componentName": "7432: quad 2-input OR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7434",
+    "componentName": "7434: hex buffer gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7436",
+    "componentName": "7436: quad 2-input NOR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7438",
+    "componentName": "7438: quad 2-input NAND gate (open-collector)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7442",
+    "componentName": "7442: BCD to decimal decoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7443",
+    "componentName": "7443: Excess-3 to decimal decoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7444",
+    "componentName": "7444: Gray to decimal decoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7447",
+    "componentName": "7447: BCD to 7-segment decoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7451",
+    "componentName": "7451: dual AND-OR-INVERT gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7454",
+    "componentName": "7454: Four wide AND-OR-INVERT gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7458",
+    "componentName": "7458: dual AND-OR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7464",
+    "componentName": "7464: 4-2-3-2 AND-OR-INVERT gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7474",
+    "componentName": "7474: dual D-Flipflops with preset and clear",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7476",
+    "componentName": "7476: dual J-K Flipflops with preset and clear",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7485",
+    "componentName": "7485: 4-bit magnitude comparator",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7486",
+    "componentName": "7486: quad 2-input XOR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7487",
+    "componentName": "7487: 4-bit True/complement, zero/one elements",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl7493",
+    "componentName": "7493: 4-bit binary ripple counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74107",
+    "componentName": "74107: dual negative-edge J-K flip-flops with reset",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74123",
+    "componentName": "74123: dual retriggerable monostable multivibrator with reset",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74125",
+    "componentName": "74125: quad bus buffer, three-state outputs, negative enable",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74132",
+    "componentName": "74132: quad 2-input NAND gate (Schmitt trigger)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74138",
+    "componentName": "74138: 3-line to 8-line decoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74139",
+    "componentName": "74139: Dual 2-line to 4-line decoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74148",
+    "componentName": "74148: 8-line to 3-line priority encoder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74151",
+    "componentName": "74151: 8-line to 1 line data selector",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74153",
+    "componentName": "74153: dual 4-line to 1 line data selector",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74157",
+    "componentName": "74157: quad 2-line to 1 line data selector",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74158",
+    "componentName": "74158: quad 2-line to 1 line data selector, inverted output",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74161",
+    "componentName": "74161: 4-bit sync counter with async clear",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74163",
+    "componentName": "74163: 4-bit sync counter with sync clear",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74164",
+    "componentName": "74164: 8-bit serial-to-parallel shift register",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74165",
+    "componentName": "74165: 8-bit parallel-to-serial shift register",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74166",
+    "componentName": "74166: 8-bit parallel-to-serial shift register with asynchronous clear",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74173",
+    "componentName": "74173: 4-bit D-type registers with 3-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74175",
+    "componentName": "74175: quad D-flipflop, asynchronous reset",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74181",
+    "componentName": "74181: arithmetic logic unit",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74182",
+    "componentName": "74182: look-ahead carry generator",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74190",
+    "componentName": "74190: synchronous presettable BCD up/down counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74192",
+    "componentName": "74192: 4-bit up/down decade counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74193",
+    "componentName": "74193: 4-bit up/down binary counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74194",
+    "componentName": "74194: 4-bit bidirectional universal shift register",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74240",
+    "componentName": "74240: octal buffers with three-state inverted outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74241",
+    "componentName": "74241: octal buffers with three-state outputs and complementary enables",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74244",
+    "componentName": "74244: octal buffers with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74245",
+    "componentName": "74245: octal bus transceivers with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74257",
+    "componentName": "74257: quad 2-line to 1-line data selector with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74259",
+    "componentName": "74259: 8-bit addressable latch",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74266",
+    "componentName": "74266: quad 2-input XNOR gate (open-collector)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74273",
+    "componentName": "74273: octal D-Flipflop with clear",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74283",
+    "componentName": "74283: 4-bit binary full adder",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74299",
+    "componentName": "74299: 8-bit universal shift register with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74374",
+    "componentName": "74374: octal positive-edge D flip-flop with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74365",
+    "componentName": "74365: hex buffer/line driver, three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74377",
+    "componentName": "74377: octal D-Flipflop with enable",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74381",
+    "componentName": "74381: arithmetic logic unit (ALU)",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74393",
+    "componentName": "74393: dual 4-bit binary ripple counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74390",
+    "componentName": "74390: dual decade ripple counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74541",
+    "componentName": "74541: Octal buffers with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74594",
+    "componentName": "74594: 8-bit shift register with output register",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74595",
+    "componentName": "74595: 8-bit serial-in, parallel-out shift register with output latch",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74640",
+    "componentName": "74640: octal inverting bus transceivers with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74670",
+    "componentName": "74670: 4-by-4 register file with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl74688",
+    "componentName": "74688: 8-bit identity comparator",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl744017",
+    "componentName": "744017: Johnson decade counter with 10 decoded outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl744060",
+    "componentName": "744060: 14-stage binary ripple counter",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl744094",
+    "componentName": "744094: 8-bit shift-and-store register with three-state outputs",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl744075",
+    "componentName": "744075: triple 3-input OR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "TTL",
+    "class": "com.cburch.logisim.std.ttl.Ttl747266",
+    "componentName": "747266: quad 2-input XNOR gate",
+    "category": "TTL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/ttl/TtlLibrary.java"
+  },
+  {
+    "library": "BFH-Praktika",
+    "class": "com.cburch.logisim.std.bfh.BinToBcd",
+    "componentName": "Binary to BCD",
+    "category": "BFH mega functions",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/bfh/BfhLibrary.java"
+  },
+  {
+    "library": "BFH-Praktika",
+    "class": "com.cburch.logisim.std.bfh.BcdToSevenSegmentDisplay",
+    "componentName": "BCD to seven segment",
+    "category": "BFH mega functions",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/bfh/BfhLibrary.java"
+  },
+  {
+    "library": "HDL-IP",
+    "class": "com.cburch.logisim.std.hdl.VhdlEntityComponent",
+    "componentName": "VHDL Entity",
+    "category": "HDL-IP",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/hdl/HdlLibrary.java"
+  },
+  {
+    "library": "HDL-IP",
+    "class": "com.cburch.logisim.std.hdl.BlifCircuitComponent",
+    "componentName": "BLIF Component",
+    "category": "HDL-IP",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/hdl/HdlLibrary.java"
+  },
+  {
+    "library": "TCL",
+    "class": "com.cburch.logisim.std.tcl.TclConsoleReds",
+    "componentName": "TCL REDS console",
+    "category": "TCL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/tcl/TclLibrary.java"
+  },
+  {
+    "library": "TCL",
+    "class": "com.cburch.logisim.std.tcl.TclGeneric",
+    "componentName": "TCL generic",
+    "category": "TCL",
+    "sourcePath": "src/main/java/com/cburch/logisim/std/tcl/TclLibrary.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.Rv32imRiscV",
+    "componentName": "Risc V IM simulator",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.Nios2",
+    "componentName": "Nios2s simulator",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.SocBus",
+    "componentName": "SoC bus simulator",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.SocMemory",
+    "componentName": "Memory simulator",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.SocPio",
+    "componentName": "Parallel input/output expander",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.SocVga",
+    "componentName": "VGA screen",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.SocDma",
+    "componentName": "DMA engine",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  },
+  {
+    "library": "Soc",
+    "class": "com.cburch.logisim.soc.JtagUart",
+    "componentName": "JTAG UART",
+    "category": "System On a Chip",
+    "sourcePath": "src/main/java/com/cburch/logisim/soc/Soc.java"
+  }
+]

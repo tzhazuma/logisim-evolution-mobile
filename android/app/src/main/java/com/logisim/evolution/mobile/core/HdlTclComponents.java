@@ -25,8 +25,10 @@ import java.util.TreeSet;
  * {@code com.cburch.logisim.std.tcl}. VHDL and BLIF content is parsed by small bounded parsers
  * (no regular-expression backtracking, size and width limits) and evaluated locally with
  * four-state {@link Value}s. VHDL supports entity declarations and a combinational concurrent
- * assignment subset; BLIF supports the Yosys-oriented subset accepted by upstream
- * {@code BlifParser}, including the dense-logic gate set and DFF/latch cells.
+ * assignment subset; BLIF supports the standard combinational subset
+ * ({@code .model/.inputs/.outputs/.names/.end}) through {@link BlifModel}, with comments,
+ * continuation lines and four-state {@code .names} covers. Sequential and hierarchical BLIF
+ * commands are rejected explicitly.
  *
  * <p>TCL components never start a {@code tclsh} subprocess, never read script files implicitly and
  * never execute system commands. Instead, an explicit {@link TclService} adapter can bridge to an
@@ -64,10 +66,12 @@ public final class HdlTclComponents {
                     + "is exposed only as an obvious unsupported feature, not a live service");
 
     private static final List<String> BLIF_GAPS = List.of(
-            "BLIF: user-defined subcircuits/blackboxes, truth-table .names beyond "
-                    + "$true/$false/$undef and multiple .model definitions are not supported",
-            "BLIF: non-dot continuation lines and comments are ignored exactly like upstream; "
-                    + "only the Yosys icells/conn subset is accepted");
+            "BLIF: only the standard combinational subset "
+                    + "(.model/.inputs/.outputs/.names/.end) is supported; .latch, "
+                    + ".subckt/.gate/.conn, blackboxes and other commands are rejected",
+            "BLIF: each .names node has one output; multiple outputs use multiple .names nodes, "
+                    + "uncovered rows and undriven outputs default to 0, missing inputs and "
+                    + "undriven intermediate nets are UNKNOWN, and explicit X rows output UNKNOWN");
 
     private static final List<String> TCL_GAPS = List.of(
             "TCL: the upstream tclsh wrapper subprocess, generated socket client and implicit "
@@ -560,15 +564,13 @@ public final class HdlTclComponents {
         private final List<PortDef> outputs;
         private final String parseError;
         private final List<String> uncovered;
-        private final BlifCompiled circuit;
-        private final byte[] cells;
-        private final int[] seqState;
+        private final BlifModel model;
         private final Set<String> symbolTable;
         private Map<String, Value> lastOutputs = Map.of();
 
         BlifCircuitState(String content, String modelName, List<PortDef> ports,
                 List<PortDef> inputs, List<PortDef> outputs, String parseError,
-                List<String> uncovered, BlifCompiled circuit) {
+                List<String> uncovered, BlifModel model) {
             this.content = content;
             this.modelName = modelName == null ? "" : modelName;
             this.ports = List.copyOf(ports);
@@ -576,17 +578,9 @@ public final class HdlTclComponents {
             this.outputs = List.copyOf(outputs);
             this.parseError = parseError;
             this.uncovered = List.copyOf(new LinkedHashSet<>(uncovered));
-            this.circuit = circuit;
-            if (circuit != null) {
-                this.cells = circuit.newCells();
-                this.seqState = circuit.newSequentialState();
-                this.symbolTable = Collections.unmodifiableSet(
-                        new LinkedHashSet<>(circuit.symbolTable.keySet()));
-            } else {
-                this.cells = null;
-                this.seqState = null;
-                this.symbolTable = Set.of();
-            }
+            this.model = model;
+            this.symbolTable = model == null
+                    ? Set.of() : Collections.unmodifiableSet(model.signalNames());
         }
 
         public String content() {
@@ -622,19 +616,31 @@ public final class HdlTclComponents {
         }
 
         public boolean hasSequentialCells() {
-            return circuit != null && circuit.sequentialScript.length > 0;
+            return false;
         }
 
-        /** Reinitialises cells and flip-flop edge history to the power-on state. */
+        /** Combinational BLIF has no sequential state, so reset is a no-op. */
         public void reset() {
-            if (circuit != null) {
-                System.arraycopy(circuit.cellPull, 0, cells, 0, cells.length);
-                Arrays.fill(seqState, 0);
-            }
         }
 
         public Set<String> symbols() {
             return symbolTable;
+        }
+
+        public BlifModel model() {
+            return model;
+        }
+
+        /** Deterministic BLIF text for this component (or its original content if invalid). */
+        public String toBlif() {
+            if (model == null || model.parseError() != null) {
+                return content;
+            }
+            return model.toBlif();
+        }
+
+        public String generate() {
+            return toBlif();
         }
 
         public Map<String, Value> lastOutputs() {
@@ -643,31 +649,28 @@ public final class HdlTclComponents {
 
         Map<String, Value> evaluate(Map<String, Value> in) {
             final var result = new LinkedHashMap<String, Value>();
-            if (circuit == null) {
+            if (model == null || model.parseError() != null) {
                 for (final var port : outputs) {
                     result.put(port.name(), Value.unknown(port.width));
                 }
                 lastOutputs = Collections.unmodifiableMap(result);
                 return new LinkedHashMap<>(result);
             }
+            final var signals = new LinkedHashMap<String, Value.Signal>();
             for (final var port : inputs) {
                 final var value = fitValue(in == null ? null : in.get(port.name()), port.width);
                 for (var bit = 0; bit < port.width; bit++) {
                     final var pin = port.width == 1 ? port.name() : port.name() + "[" + bit + "]";
-                    final var symbol = circuit.symbolTable.get("x." + pin);
-                    if (symbol != null) {
-                        cells[symbol] = levelOf(value.get(bit));
-                    }
+                    signals.put(pin, value.get(bit));
                 }
             }
-            circuit.simulate(cells, seqState);
+            final var evaluated = model.evaluateSignals(signals);
             for (final var port : outputs) {
                 var out = Value.unknown(port.width);
                 for (var bit = 0; bit < port.width; bit++) {
                     final var pin = port.width == 1 ? port.name() : port.name() + "[" + bit + "]";
-                    final var symbol = circuit.symbolTable.get("o." + pin);
-                    final var level = symbol == null ? 0 : cells[symbol] & 0xFF;
-                    out = out.set(bit, valueOfLevel(level));
+                    final var signal = evaluated.getOrDefault(pin, Value.Signal.FALSE);
+                    out = out.set(bit, signal);
                 }
                 result.put(port.name(), out);
             }
@@ -2305,56 +2308,59 @@ public final class HdlTclComponents {
             Map<String, ?> rawAttributes) {
         final var content = attrs.getOrDefault("content",
                 attrs.getOrDefault("blifcontent", attrs.getOrDefault("source", BLIF_TEMPLATE)));
-        final var parsed = BlifParser.parse(content);
-        final var state = new BlifCircuitState(content, parsed.modelName, parsed.ports,
-                parsed.inputs, parsed.outputs, parsed.parseError, parsed.uncovered,
-                parsed.circuit);
+        final var parsed = BlifModel.parse(content);
+        final var inputs = new ArrayList<PortDef>();
+        final var outputs = new ArrayList<PortDef>();
+        final var ports = new ArrayList<PortDef>();
+        if (parsed.valid()) {
+            final var inputSet = new TreeSet<String>(parsed.inputNames());
+            final var outputSet = new TreeSet<String>(parsed.outputNames());
+            inputSet.removeIf(outputSet::contains);
+            inputs.addAll(BlifParser.parseNameSet(inputSet, Direction.INPUT));
+            outputs.addAll(BlifParser.parseNameSet(outputSet, Direction.OUTPUT));
+            for (var i = 0; i < inputs.size(); i++) {
+                final var p = inputs.get(i);
+                ports.add(new PortDef(p.name(), Direction.INPUT, p.width(), 0,
+                        COMPONENT_HEIGHT + i * PORT_GAP));
+            }
+            for (var i = 0; i < outputs.size(); i++) {
+                final var p = outputs.get(i);
+                ports.add(new PortDef(p.name(), Direction.OUTPUT, p.width(),
+                        COMPONENT_WIDTH, COMPONENT_HEIGHT + i * PORT_GAP));
+            }
+        }
+        final var state = new BlifCircuitState(content, parsed.modelName(), List.copyOf(ports),
+                List.copyOf(inputs), List.copyOf(outputs), parsed.parseError(),
+                new ArrayList<String>(), parsed);
         final var serialized = new LinkedHashMap<String, String>(attrs);
         serialized.put("content", content);
         serialized.putIfAbsent("label", "");
         final var uncovered = new ArrayList<String>();
-        if (parsed.parseError != null) {
-            uncovered.add("BLIF parse error: " + parsed.parseError);
+        if (parsed.parseError() != null) {
+            uncovered.add("BLIF parse error: " + parsed.parseError());
         }
-        uncovered.addAll(parsed.uncovered);
-        return new Definition(COMPONENT_BLIF, LIB_HDL_IP, id, parsed.ports, serialized, content,
-                parsed.modelName == null ? "" : parsed.modelName, state, uncovered);
+        uncovered.addAll(parsed.limitations());
+        return new Definition(COMPONENT_BLIF, LIB_HDL_IP, id, state.ports(), serialized, content,
+                parsed.modelName(), state, uncovered);
+    }
+
+    /** Parses and regenerates BLIF through the standard combinational model. */
+    public static String generateBlif(String content) {
+        return BlifModel.parseStrict(content).toBlif();
     }
 
     private static final String BLIF_TEMPLATE = """
-            # A subset of BLIF is supported.
-            # Only one model is defined.
-            # All lines not beginning with '.' (after trimming) are ignored.
-            # Custom gates (via truth table) cannot be specified.
-            # Instead, a set of predefined subcircuits exist for various gates.
-
-            # The value of the .model statement is usually set to the top module name.
-            # For that reason, it is used to set a visible label.
-
+            # Standard combinational BLIF subset example.
+            # Supported: .model .inputs .outputs .names .end, # comments,
+            # backslash line continuations, and .names covers over 0/1/-.
             .model lightswitch
             .inputs button reset
             .outputs light_out
 
-            # These three .names statements are the only .names statements permitted.
-            # They are ignored.
-            .names $false
-            .names $true
-            1
-            .names $undef
+            # light_out = button AND NOT reset
+            .names button reset light_out
+            10 1
 
-            # gates can be placed with .subckt or .gate.
-            # An example of a binary gate would be: .subckt OR A=in_a B=in_b Y=output
-            # Various gates are supported.
-            # However, the definition of new subcircuits is not supported.
-            # The expectation is that your BLIF will come from synthesis.
-            .subckt NOT A=light Y=light_inv
-            .subckt DFFSR C=button D=light_inv Q=light R=reset S=$false
-
-            # Buffers may be specified using the BUF gate, similar to NOT above.
-            # '.conn' has the same effect.
-            .conn light light_out
-
-            # ignored
             .end
             """;
 
@@ -3909,7 +3915,8 @@ public final class HdlTclComponents {
                     .model and2
                     .inputs a b
                     .outputs y
-                    .subckt AND A=a B=b Y=y
+                    .names a b y
+                    11 1
                     .end
                     """;
             final var def = create(COMPONENT_BLIF, "blif-and", Map.of("Content", blif));
@@ -3924,26 +3931,28 @@ public final class HdlTclComponents {
                 if (!Value.TRUE.equals(t.get("y")) || !Value.FALSE.equals(f.get("y"))) {
                     failures.add("BLIF combinational evaluation mismatch: " + t + " / " + f);
                 } else {
-                    checks.add("BLIF Component parses .inputs/.outputs/.subckt and evaluates "
-                            + "combinational gate");
+                    checks.add("BLIF Component parses .inputs/.outputs/.names and evaluates "
+                            + "combinational cover");
                 }
             }
             final var template = create(COMPONENT_BLIF, "blif-template", Map.of());
             if (template.blif() == null || template.blif().parseError() != null
                     || template.port("button") == null || template.port("reset") == null
                     || template.port("light_out") == null
-                    || !template.blif().hasSequentialCells()) {
+                    || template.blif().hasSequentialCells()) {
                 failures.add("BLIF default template parse/ports mismatch");
             } else {
-                checks.add("BLIF Component template parses REDS lightswitch with DFFSR "
-                        + "sequential cells");
+                checks.add("BLIF Component template parses combinational lightswitch");
             }
             final var busBlif = """
                     .model bus
                     .inputs a[0] a[1] b
                     .outputs y[0] y[1]
-                    .subckt OR A=a[0] B=a[1] Y=y[0]
-                    .subckt NOT A=b Y=y[1]
+                    .names a[0] a[1] y[0]
+                    01 1
+                    10 1
+                    .names b y[1]
+                    0 1
                     .end
                     """;
             final var busDef = create(COMPONENT_BLIF, "blif-bus", Map.of("content", busBlif));

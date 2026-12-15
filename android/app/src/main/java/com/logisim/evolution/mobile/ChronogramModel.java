@@ -77,4 +77,45 @@ final class ChronogramModel {
     static String valueLabel(Value value) {
         return value == null ? "—" : value.toBinaryString();
     }
+
+    /**
+     * Trims each retained history to the newest {@code limit} samples when {@code limit > 0}.
+     * A limit of zero means unlimited.
+     *
+     * @return {@code true} when at least one history was trimmed
+     */
+    static boolean trimHistories(Map<Integer, List<SignalTrace.Sample>> histories, int limit) {
+        if (histories == null || limit <= 0) {
+            return false;
+        }
+        boolean changed = false;
+        for (List<SignalTrace.Sample> history : histories.values()) {
+            if (history == null || history.size() <= limit) {
+                continue;
+            }
+            history.subList(0, history.size() - limit).clear();
+            changed = true;
+        }
+        return changed;
+    }
+
+    /** Rebuilds {@code trace} from the retained per-net histories in time order. */
+    static void rebuildTrace(SignalTrace trace,
+            Map<Integer, List<SignalTrace.Sample>> histories) {
+        trace.clear();
+        if (histories == null) {
+            return;
+        }
+        final List<SignalTrace.Sample> merged = new ArrayList<>();
+        for (List<SignalTrace.Sample> history : histories.values()) {
+            if (history != null) {
+                merged.addAll(history);
+            }
+        }
+        merged.sort(Comparator.comparingLong(SignalTrace.Sample::time)
+                .thenComparingInt(SignalTrace.Sample::netId));
+        for (SignalTrace.Sample sample : merged) {
+            trace.record(sample.time(), sample.netId(), sample.value());
+        }
+    }
 }

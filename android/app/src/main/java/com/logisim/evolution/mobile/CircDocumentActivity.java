@@ -1,37 +1,68 @@
 package com.logisim.evolution.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.CircEditHistory;
 import com.logisim.evolution.mobile.core.CircFileStore;
 import com.logisim.evolution.mobile.core.CircProject;
+import com.logisim.evolution.mobile.core.CircProjectEditor;
+import com.logisim.evolution.mobile.core.CircProjectMerger;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
+import com.logisim.evolution.mobile.core.CircXmlWriter;
 import com.logisim.evolution.mobile.core.Simulator;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TimedSimulation;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Opens, simulates and exports an original Logisim-evolution project. */
+/** Opens, edits, simulates and exports an original Logisim-evolution project. */
 public final class CircDocumentActivity extends Activity implements CircDocumentView.Listener {
 
     private static final int REQUEST_OPEN = 41;
     private static final int REQUEST_EXPORT = 42;
     private static final int REQUEST_EXPORT_IMAGE = 43;
+    private static final int REQUEST_MERGE = 44;
+    private static final int REQUEST_EXPORT_SUBCIRCUIT = 45;
+    private static final int GRID = 10;
     private static CircProject pendingProject;
+
+    /** One searchable catalog entry from shared/component-catalog.json. */
+    private record CatalogItem(String library, String name) {
+    }
 
     /** Opens a project produced in memory, such as a migrated legacy circuit. */
     public static void open(android.content.Context context, CircProject project) {
@@ -59,14 +90,29 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private TextView status;
     private TextView simStatus;
     private TextView outputs;
+    private TextView editStatus;
     private Button startButton;
     private Button speedButton;
+    private Button editButton;
+    private Button undoButton;
+    private Button redoButton;
+    private Button deleteButton;
+    private Button rotateButton;
+    private Button propertiesButton;
+    private Button catalogButton;
+    private Button mergeButton;
+    private Button exportSubButton;
     private int loadGeneration;
     private CircProject project;
     private CircProject.Circuit circuit;
     private CircSimulationMapper.MappingResult mapping;
     private Simulator.Result simulation;
     private TimedSimulation timedSimulation;
+    private CircEditHistory history;
+    private boolean editMode;
+    private int selectedIndex = -1;
+    private CatalogItem pendingPlacement;
+    private List<CatalogItem> catalog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,8 +128,18 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         status = findViewById(R.id.circ_status);
         simStatus = findViewById(R.id.circ_sim_status);
         outputs = findViewById(R.id.circ_outputs);
+        editStatus = findViewById(R.id.circ_edit_status);
         startButton = findViewById(R.id.btn_circ_start);
         speedButton = findViewById(R.id.btn_circ_speed);
+        editButton = findViewById(R.id.btn_circ_edit);
+        undoButton = findViewById(R.id.btn_circ_undo);
+        redoButton = findViewById(R.id.btn_circ_redo);
+        deleteButton = findViewById(R.id.btn_circ_delete);
+        rotateButton = findViewById(R.id.btn_circ_rotate);
+        propertiesButton = findViewById(R.id.btn_circ_props);
+        catalogButton = findViewById(R.id.btn_circ_catalog);
+        mergeButton = findViewById(R.id.btn_circ_merge);
+        exportSubButton = findViewById(R.id.btn_circ_export_sub);
         controller.setListener(new CircSimulationController.Listener() {
             @Override
             public void onAutoTick(TimedSimulation.Snapshot snapshot) {
@@ -120,6 +176,12 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_reset_time).setOnClickListener(view -> resetSimulationTime());
         findViewById(R.id.btn_circ_speed).setOnClickListener(view -> cycleSpeed());
         findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
+        findViewById(R.id.btn_circ_test_vector).setOnClickListener(view -> {
+            if (project != null && circuit != null) {
+                TestVectorActivity.open(this, project, circuit.name());
+            }
+        });
+        findViewById(R.id.btn_circ_hex).setOnClickListener(view -> openHexEditor());
         findViewById(R.id.btn_circ_truth).setOnClickListener(view -> {
             if (project != null && circuit != null) {
                 TruthTableActivity.open(this, project, circuit.name());
@@ -130,6 +192,15 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 ChronogramActivity.open(this, project, circuit.name());
             }
         });
+        editButton.setOnClickListener(view -> toggleEditMode());
+        undoButton.setOnClickListener(view -> undoEdit());
+        redoButton.setOnClickListener(view -> redoEdit());
+        deleteButton.setOnClickListener(view -> deleteSelected());
+        rotateButton.setOnClickListener(view -> rotateSelected());
+        propertiesButton.setOnClickListener(view -> editSelectedProperties());
+        catalogButton.setOnClickListener(view -> openCatalog());
+        mergeButton.setOnClickListener(view -> mergeProject());
+        exportSubButton.setOnClickListener(view -> exportSubcircuit());
         final CircProject pending = pendingProject;
         pendingProject = null;
         if (pending != null) {
@@ -141,6 +212,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             loadUri(getIntent().getData());
         }
         updateRunControls();
+        updateEditUi();
     }
 
     private void loadSample() {
@@ -176,7 +248,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         for (int i = 0; i < names.length; i++) {
             names[i] = project.circuits().get(i).name();
         }
-        new android.app.AlertDialog.Builder(this)
+        new AlertDialog.Builder(this)
                 .setTitle(R.string.circ_select)
                 .setItems(names, (dialog, which) -> selectCircuit(names[which]))
                 .show();
@@ -209,9 +281,702 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         mapping = mapped;
         timedSimulation = new TimedSimulation(mapped);
         controller.attach(mapped, timedSimulation);
+        history = new CircEditHistory(loaded);
+        selectedIndex = -1;
+        pendingPlacement = null;
+        canvas.setPlacementMode(false);
         canvas.setCircuit(selected);
+        canvas.setEditMode(editMode);
+        canvas.setSelectedIndex(-1);
         recompute();
         updateRunControls();
+        updateEditUi();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Editing
+
+    private void toggleEditMode() {
+        editMode = !editMode;
+        if (!editMode) {
+            pendingPlacement = null;
+            canvas.setPlacementMode(false);
+        }
+        canvas.setEditMode(editMode);
+        updateEditUi();
+    }
+
+    @Override
+    public void onComponentSelected(int index, CircProject.Component component) {
+        if (!editMode || circuit == null || index < 0
+                || index >= circuit.components().size()) {
+            return;
+        }
+        selectedIndex = index;
+        canvas.setSelectedIndex(index);
+        updateEditUi();
+    }
+
+    @Override
+    public void onComponentMoved(int index, int newX, int newY) {
+        if (!editMode || project == null || circuit == null || history == null) {
+            return;
+        }
+        if (index < 0 || index >= circuit.components().size()) {
+            return;
+        }
+        final CircProject edited;
+        try {
+            edited = CircProjectEditor.moveComponent(project, circuit.name(), index, newX, newY);
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        if (edited == project) {
+            selectedIndex = index;
+            canvas.setCircuitKeepViewport(circuit);
+            canvas.setSelectedIndex(selectedIndex);
+            updateEditUi();
+            return;
+        }
+        if (applyEdit(edited)) {
+            selectedIndex = index;
+            canvas.setSelectedIndex(selectedIndex);
+            updateEditUi();
+        }
+    }
+
+    @Override
+    public void onCanvasTapped(float worldX, float worldY) {
+        if (!editMode || project == null || circuit == null || history == null) {
+            return;
+        }
+        if (pendingPlacement == null) {
+            selectedIndex = -1;
+            canvas.setSelectedIndex(-1);
+            updateEditUi();
+            return;
+        }
+        final CatalogItem item = pendingPlacement;
+        final int x = snapGrid(worldX);
+        final int y = snapGrid(worldY);
+        final CircProject edited;
+        try {
+            edited = CircProjectEditor.addComponent(project, circuit.name(),
+                    item.library(), item.name(), x, y, Map.of());
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        if (applyEdit(edited)) {
+            selectedIndex = circuit.components().size() - 1;
+            canvas.setSelectedIndex(selectedIndex);
+            pendingPlacement = null;
+            canvas.setPlacementMode(false);
+            updateEditUi();
+            Toast.makeText(this, getString(R.string.circ_place_done, item.name()),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void deleteSelected() {
+        if (!requireSelection()) {
+            return;
+        }
+        final CircProject edited;
+        try {
+            edited = CircProjectEditor.deleteComponent(project, circuit.name(), selectedIndex);
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        if (applyEdit(edited)) {
+            selectedIndex = -1;
+            canvas.setSelectedIndex(-1);
+            updateEditUi();
+        }
+    }
+
+    private void rotateSelected() {
+        if (!requireSelection()) {
+            return;
+        }
+        final CircProject edited;
+        try {
+            edited = CircProjectEditor.rotateComponent(project, circuit.name(), selectedIndex);
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        applyEdit(edited);
+    }
+
+    private void editSelectedProperties() {
+        if (!requireSelection()) {
+            return;
+        }
+        final CircProject.Component component = circuit.components().get(selectedIndex);
+        final LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        final int padding = dp(16);
+        form.setPadding(padding, dp(8), padding, 0);
+        final EditText labelInput = new EditText(this);
+        final EditText facingInput = new EditText(this);
+        final EditText widthInput = new EditText(this);
+        final EditText inputsInput = new EditText(this);
+        final String labelValue = component.attribute("label");
+        labelInput.setText(labelValue == null ? "" : labelValue);
+        facingInput.setText(CircProjectEditor.effectiveFacing(component));
+        final String widthValue = component.attribute("width");
+        widthInput.setText(widthValue == null ? "" : widthValue);
+        final String inputsValue = component.attribute("inputs");
+        inputsInput.setText(inputsValue == null ? "" : inputsValue);
+        addLabeledField(form, getString(R.string.circ_prop_label), labelInput);
+        addLabeledField(form, getString(R.string.circ_prop_facing), facingInput);
+        addLabeledField(form, getString(R.string.circ_prop_width), widthInput);
+        addLabeledField(form, getString(R.string.circ_prop_inputs), inputsInput);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.circ_props_title, component.name()))
+                .setView(form)
+                .setPositiveButton(R.string.dialog_confirm, null)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    final String label = labelInput.getText().toString();
+                    final String facing = facingInput.getText().toString()
+                            .trim().toLowerCase(Locale.ROOT);
+                    final String width = widthInput.getText().toString().trim();
+                    final String inputs = inputsInput.getText().toString().trim();
+                    if (!isValidFacing(facing)) {
+                        Toast.makeText(this, R.string.circ_prop_invalid_facing,
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!isValidOptionalNumber(width) || !isValidOptionalNumber(inputs)) {
+                        Toast.makeText(this, R.string.circ_prop_invalid_number,
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    final Map<String, String> updates = new LinkedHashMap<>();
+                    final String oldLabel = labelValue == null ? "" : labelValue;
+                    if (!label.equals(oldLabel)) {
+                        updates.put("label", label.isEmpty() ? null : label);
+                    }
+                    final String oldFacing = CircProjectEditor.effectiveFacing(component);
+                    if (!facing.equals(oldFacing)) {
+                        updates.put("facing", facing);
+                    }
+                    final String oldWidth = widthValue == null ? "" : widthValue.trim();
+                    if (!width.equals(oldWidth)) {
+                        updates.put("width", width.isEmpty() ? null : width);
+                    }
+                    final String oldInputs = inputsValue == null ? "" : inputsValue.trim();
+                    if (!inputs.equals(oldInputs)) {
+                        updates.put("inputs", inputs.isEmpty() ? null : inputs);
+                    }
+                    dialog.dismiss();
+                    if (updates.isEmpty()) {
+                        return;
+                    }
+                    final CircProject edited;
+                    try {
+                        edited = CircProjectEditor.updateAttributes(project, circuit.name(),
+                                selectedIndex, updates);
+                    } catch (RuntimeException error) {
+                        showEditError(error);
+                        return;
+                    }
+                    applyEdit(edited);
+                }));
+        dialog.show();
+    }
+
+    private void openCatalog() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!editMode) {
+            return;
+        }
+        if (catalog == null) {
+            try {
+                catalog = loadCatalog();
+            } catch (IOException | RuntimeException error) {
+                final String message = error.getMessage() == null
+                        ? error.getClass().getSimpleName() : error.getMessage();
+                status.setText(getString(R.string.circ_catalog_error, message));
+                Toast.makeText(this, getString(R.string.circ_catalog_error, message),
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        showCatalogDialog();
+    }
+
+    private List<CatalogItem> loadCatalog() throws IOException {
+        final StringBuilder text = new StringBuilder();
+        try (InputStream input = getAssets().open("component-catalog.json");
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            final char[] buffer = new char[4096];
+            int read;
+            while ((read = reader.read(buffer)) >= 0) {
+                text.append(buffer, 0, read);
+            }
+        }
+        try {
+            final JSONArray array = new JSONArray(text.toString());
+            final var items = new ArrayList<CatalogItem>(array.length());
+            for (int i = 0; i < array.length(); i++) {
+                final JSONObject entry = array.getJSONObject(i);
+                final String library = entry.optString("library");
+                final String name = entry.optString("componentName");
+                if (!library.isEmpty() && !name.isEmpty()) {
+                    items.add(new CatalogItem(library, name));
+                }
+            }
+            return items;
+        } catch (JSONException error) {
+            throw new IOException("Malformed component catalog: " + error.getMessage(), error);
+        }
+    }
+
+    private void showCatalogDialog() {
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        final int padding = dp(16);
+        root.setPadding(padding, dp(8), padding, 0);
+        final EditText search = new EditText(this);
+        search.setHint(R.string.circ_catalog_search_hint);
+        root.addView(search);
+        final ListView list = new ListView(this);
+        root.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, new ArrayList<>());
+        list.setAdapter(adapter);
+        final var filtered = new ArrayList<CatalogItem>();
+        final Runnable refresh = () -> {
+            final String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            filtered.clear();
+            adapter.clear();
+            for (final CatalogItem item : catalog) {
+                if (query.isEmpty()
+                        || item.name().toLowerCase(Locale.ROOT).contains(query)
+                        || item.library().toLowerCase(Locale.ROOT).contains(query)) {
+                    filtered.add(item);
+                    adapter.add(item.name() + " · " + item.library());
+                }
+            }
+            if (filtered.isEmpty()) {
+                adapter.add(getString(R.string.circ_catalog_empty));
+            }
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                refresh.run();
+            }
+        });
+        refresh.run();
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.circ_catalog_title)
+                .setView(root)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= filtered.size()) {
+                return;
+            }
+            final CatalogItem item = filtered.get(position);
+            pendingPlacement = item;
+            canvas.setPlacementMode(true);
+            dialog.dismiss();
+            updateEditUi();
+            Toast.makeText(this,
+                    getString(R.string.circ_placement_armed,
+                            item.name() + " · " + item.library()),
+                    Toast.LENGTH_SHORT).show();
+        });
+        dialog.show();
+    }
+
+    private boolean applyEdit(CircProject edited) {
+        if (project == null || circuit == null || history == null) {
+            return false;
+        }
+        final String circuitName = circuit.name();
+        final List<CircProjectEditor.PinSnapshot> pins = mapping == null
+                ? List.of() : CircProjectEditor.captureInputPins(circuit, mapping);
+        final CircProject.Circuit newCircuit;
+        final CircSimulationMapper.MappingResult newMapping;
+        try {
+            newCircuit = edited.circuit(circuitName);
+            if (newCircuit == null) {
+                throw new IllegalStateException("circuit not found: " + circuitName);
+            }
+            newMapping = SubcircuitExpander.expand(edited, circuitName);
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return false;
+        }
+        final CircProjectEditor.PinRestoreResult restore =
+                CircProjectEditor.restoreInputPins(newCircuit, newMapping, pins);
+        ++loadGeneration;
+        history.record(edited);
+        project = edited;
+        circuit = newCircuit;
+        mapping = newMapping;
+        timedSimulation = new TimedSimulation(newMapping);
+        controller.attach(newMapping, timedSimulation);
+        if (selectedIndex >= circuit.components().size()) {
+            selectedIndex = -1;
+        }
+        canvas.setCircuitKeepViewport(circuit);
+        canvas.setSelectedIndex(selectedIndex);
+        recompute();
+        updateRunControls();
+        updateEditUi();
+        if (restore.hasFailures()) {
+            Toast.makeText(this, getString(R.string.circ_pin_restore_failed, restore.failed()),
+                    Toast.LENGTH_LONG).show();
+        }
+        return true;
+    }
+
+    private void undoEdit() {
+        if (history == null || !history.canUndo()) {
+            Toast.makeText(this, R.string.circ_empty_undo, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        applyHistoryState(history.peekUndo(), true);
+    }
+
+    private void redoEdit() {
+        if (history == null || !history.canRedo()) {
+            Toast.makeText(this, R.string.circ_empty_redo, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        applyHistoryState(history.peekRedo(), false);
+    }
+
+    private void applyHistoryState(CircProject target, boolean undoing) {
+        if (project == null || circuit == null || history == null) {
+            return;
+        }
+        final String circuitName = circuit.name();
+        final List<CircProjectEditor.PinSnapshot> pins = mapping == null
+                ? List.of() : CircProjectEditor.captureInputPins(circuit, mapping);
+        final CircProject.Circuit newCircuit;
+        final CircSimulationMapper.MappingResult newMapping;
+        try {
+            newCircuit = target.circuit(circuitName);
+            if (newCircuit == null) {
+                throw new IllegalStateException("circuit not found: " + circuitName);
+            }
+            newMapping = SubcircuitExpander.expand(target, circuitName);
+        } catch (RuntimeException error) {
+            showEditError(error);
+            return;
+        }
+        final CircProjectEditor.PinRestoreResult restore =
+                CircProjectEditor.restoreInputPins(newCircuit, newMapping, pins);
+        ++loadGeneration;
+        if (undoing) {
+            history.undo();
+        } else {
+            history.redo();
+        }
+        project = target;
+        circuit = newCircuit;
+        mapping = newMapping;
+        timedSimulation = new TimedSimulation(newMapping);
+        controller.attach(newMapping, timedSimulation);
+        if (selectedIndex >= circuit.components().size()) {
+            selectedIndex = -1;
+        }
+        canvas.setCircuitKeepViewport(circuit);
+        canvas.setSelectedIndex(selectedIndex);
+        recompute();
+        updateRunControls();
+        updateEditUi();
+        if (restore.hasFailures()) {
+            Toast.makeText(this, getString(R.string.circ_pin_restore_failed, restore.failed()),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void updateEditUi() {
+        if (editButton == null) {
+            return;
+        }
+        editButton.setText(editMode ? R.string.circ_edit_done : R.string.circ_edit_button);
+        final boolean hasProject = project != null && circuit != null;
+        final boolean hasSelection = hasProject && selectedIndex >= 0
+                && selectedIndex < circuit.components().size();
+        if (undoButton != null) {
+            undoButton.setEnabled(history != null && history.canUndo());
+        }
+        if (redoButton != null) {
+            redoButton.setEnabled(history != null && history.canRedo());
+        }
+        if (deleteButton != null) {
+            deleteButton.setEnabled(editMode && hasSelection);
+        }
+        if (rotateButton != null) {
+            rotateButton.setEnabled(editMode && hasSelection);
+        }
+        if (propertiesButton != null) {
+            propertiesButton.setEnabled(editMode && hasSelection);
+        }
+        if (catalogButton != null) {
+            catalogButton.setEnabled(editMode && hasProject);
+        }
+        if (mergeButton != null) {
+            mergeButton.setEnabled(hasProject);
+        }
+        if (exportSubButton != null) {
+            exportSubButton.setEnabled(hasProject);
+        }
+        if (editStatus != null) {
+            editStatus.setVisibility(editMode && hasProject ? TextView.VISIBLE : TextView.GONE);
+            if (editMode && hasProject) {
+                if (pendingPlacement != null) {
+                    editStatus.setText(getString(R.string.circ_placement_armed,
+                            pendingPlacement.name() + " · " + pendingPlacement.library()));
+                } else if (hasSelection) {
+                    final CircProject.Component component = circuit.components().get(selectedIndex);
+                    final String label = component.attribute("label");
+                    final String shown = label == null || label.isEmpty()
+                            ? component.name() : label;
+                    editStatus.setText(getString(R.string.circ_edit_selected,
+                            shown, component.name()));
+                } else {
+                    editStatus.setText(R.string.circ_edit_none);
+                }
+            }
+        }
+    }
+
+    private boolean requireSelection() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (selectedIndex < 0 || selectedIndex >= circuit.components().size()) {
+            Toast.makeText(this, R.string.circ_no_selection, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean isValidFacing(String value) {
+        return "east".equals(value) || "west".equals(value)
+                || "north".equals(value) || "south".equals(value);
+    }
+
+    private static boolean isValidOptionalNumber(String value) {
+        if (value == null || value.isEmpty()) {
+            return true;
+        }
+        try {
+            final int parsed = Integer.parseInt(value);
+            return parsed >= 1 && parsed <= 64;
+        } catch (NumberFormatException exception) {
+            return false;
+        }
+    }
+
+    private void addLabeledField(LinearLayout parent, String label, EditText field) {
+        final TextView header = new TextView(this);
+        header.setText(label);
+        header.setTextColor(0xff94a3b8);
+        header.setTextSize(12f);
+        parent.addView(header);
+        parent.addView(field);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static int snapGrid(float value) {
+        return Math.round(value / GRID) * GRID;
+    }
+
+    private void showEditError(Throwable error) {
+        final String message = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        runOnUiThread(() -> {
+            if (!isAlive()) {
+                return;
+            }
+            final String text = getString(R.string.circ_edit_failed, message);
+            status.setText(text);
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Simulation, export and loading
+
+    private void mergeProject() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*");
+        startActivityForResult(intent, REQUEST_MERGE);
+    }
+
+    private void exportSubcircuit() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".circ");
+        startActivityForResult(intent, REQUEST_EXPORT_SUBCIRCUIT);
+    }
+
+    private void loadMergeSource(Uri uri) {
+        io.execute(() -> {
+            try {
+                final CircProject source = store.readProject(uri);
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        chooseMergeCircuits(source);
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                showMergeError(error);
+            }
+        });
+    }
+
+    private void chooseMergeCircuits(CircProject source) {
+        if (source.circuits().isEmpty()) {
+            showMergeError(new CircProjectMerger.MergeException("源工程不包含任何电路"));
+            return;
+        }
+        final String[] names = new String[source.circuits().size()];
+        final boolean[] checked = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = source.circuits().get(i).name();
+            checked[i] = true;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.circ_merge_title)
+                .setMultiChoiceItems(names, checked,
+                        (dialog, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton(R.string.circ_merge_confirm,
+                        (dialog, which) -> startMerge(source, names, checked))
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
+    }
+
+    private void startMerge(CircProject source, String[] names, boolean[] checked) {
+        final List<String> selected = new ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            if (checked[i]) {
+                selected.add(names[i]);
+            }
+        }
+        if (selected.isEmpty()) {
+            Toast.makeText(this, R.string.circ_merge_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final CircProject target = project;
+        if (target == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        io.execute(() -> {
+            try {
+                final CircProjectMerger.MergeResult result =
+                        CircProjectMerger.merge(target, source, selected);
+                runOnUiThread(() -> {
+                    if (!isAlive()) {
+                        return;
+                    }
+                    if (project != target) {
+                        Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (applyEdit(result.project())) {
+                        final String suffix = result.renamedCircuits().isEmpty()
+                                ? "" : getString(R.string.circ_merge_renamed,
+                                        result.renamedCircuits().size());
+                        Toast.makeText(this, getString(R.string.circ_merge_done,
+                                result.mergedCircuits().size(), suffix),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (RuntimeException error) {
+                showMergeError(error);
+            }
+        });
+    }
+
+    private void showMergeError(Throwable error) {
+        final String message = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        runOnUiThread(() -> {
+            if (!isAlive()) {
+                return;
+            }
+            status.setText(getString(R.string.circ_merge_failed, message));
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.circ_merge)
+                    .setMessage(getString(R.string.circ_merge_failed, message))
+                    .setPositiveButton(R.string.dialog_confirm, null)
+                    .show();
+        });
+    }
+
+    private void writeSubcircuitExport(Uri uri, CircProject snapshot, String circuitName) {
+        io.execute(() -> {
+            try {
+                final CircProjectMerger.ExportResult result =
+                        CircProjectMerger.exportSubcircuit(snapshot, circuitName);
+                final String xml = CircXmlWriter.write(result.project());
+                store.writeText(uri, xml);
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this, getString(R.string.circ_export_sub_done,
+                                result.exportedCircuits().size()), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                final String message = error.getMessage() == null
+                        ? error.getClass().getSimpleName() : error.getMessage();
+                runOnUiThread(() -> {
+                    if (!isAlive()) {
+                        return;
+                    }
+                    status.setText(getString(R.string.circ_export_sub_error, message));
+                    new AlertDialog.Builder(this)
+                            .setTitle(R.string.circ_export_sub)
+                            .setMessage(getString(R.string.circ_export_sub_error, message))
+                            .setPositiveButton(R.string.dialog_confirm, null)
+                            .show();
+                });
+            }
+        });
     }
 
     private void exportProject() {
@@ -306,15 +1071,22 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         } else if (requestCode == REQUEST_EXPORT_IMAGE) {
             writeImage(uri);
         } else if (requestCode == REQUEST_EXPORT) {
+            final CircProject exportSnapshot = project;
             io.execute(() -> {
                 try {
-                    store.writeProject(uri, project);
+                    store.writeProject(uri, exportSnapshot);
                     runOnUiThread(() -> Toast.makeText(this, R.string.circ_exported,
                             Toast.LENGTH_SHORT).show());
                 } catch (IOException | RuntimeException error) {
                     showError(error);
                 }
             });
+        } else if (requestCode == REQUEST_MERGE) {
+            loadMergeSource(uri);
+        } else if (requestCode == REQUEST_EXPORT_SUBCIRCUIT) {
+            if (project != null && circuit != null) {
+                writeSubcircuitExport(uri, project, circuit.name());
+            }
         }
     }
 
@@ -352,9 +1124,43 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         });
     }
 
+    private void openHexEditor() {
+        if (mapping == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final var ids = new ArrayList<String>();
+        final var labels = new ArrayList<String>();
+        for (final String id : mapping.memoryIds()) {
+            final var definition = mapping.memoryDefinition(id);
+            if (definition == null || !definition.isMemory()) {
+                continue;
+            }
+            ids.add(id);
+            final var info = mapping.info(id);
+            final String label = info == null ? "" : info.label();
+            labels.add((label == null || label.isBlank() ? definition.componentName() : label)
+                    + " · " + id);
+        }
+        if (ids.isEmpty()) {
+            Toast.makeText(this, R.string.circ_no_memory, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (ids.size() == 1) {
+            HexEditorActivity.open(this, mapping.memoryDefinition(ids.get(0)), labels.get(0));
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.circ_select_memory)
+                .setItems(labels.toArray(new String[0]), (dialog, which) ->
+                        HexEditorActivity.open(this, mapping.memoryDefinition(ids.get(which)),
+                                labels.get(which)))
+                .show();
+    }
+
     @Override
     public void onInputPinTapped(CircProject.Component component) {
-        if (mapping == null) {
+        if (mapping == null || circuit == null) {
             return;
         }
         int index = circuit.components().indexOf(component);

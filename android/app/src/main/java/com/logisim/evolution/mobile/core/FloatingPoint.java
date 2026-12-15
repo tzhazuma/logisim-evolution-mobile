@@ -1,12 +1,14 @@
 package com.logisim.evolution.mobile.core;
 
 /**
- * IEEE 754 single- and double-precision operations over {@link Value}.
+ * Operations over {@link Value} for the four upstream floating-point widths: 8-bit 1-4-3
+ * mini-float, 16-bit binary16, IEEE 754 single and IEEE 754 double precision.
  *
- * <p>Values are interpreted as raw IEEE 754 bit patterns: the low 32 bits for
- * {@link Precision#SINGLE} and the low 64 bits for {@link Precision#DOUBLE}.
- * Bits above the precision are ignored and missing high bits read as zero, so
- * a narrower value is zero-extended.
+ * <p>Values are interpreted as raw bit patterns: the low 8, 16, 32 or 64 bits
+ * for {@link Precision#MINI}, {@link Precision#HALF}, {@link Precision#SINGLE} and
+ * {@link Precision#DOUBLE} respectively. Bits above the precision are ignored and missing high
+ * bits read as zero, so a narrower value is zero-extended. The narrow formats use the upstream
+ * {@code MiniFloat} 1-4-3 codec and IEEE binary16 codec (see {@link FloatingPointFormat}).
  *
  * <p>Every operation that consumes a value which is not fully defined returns
  * an all-{@link Value.Signal#ERROR} value of the result width. Special values
@@ -20,6 +22,8 @@ package com.logisim.evolution.mobile.core;
  */
 public final class FloatingPoint {
 
+    public static final int MINI_WIDTH = 8;
+    public static final int HALF_WIDTH = 16;
     public static final int FLOAT_WIDTH = 32;
     public static final int DOUBLE_WIDTH = 64;
 
@@ -34,6 +38,8 @@ public final class FloatingPoint {
 
     /** Floating-point format width. */
     public enum Precision {
+        MINI(MINI_WIDTH),
+        HALF(HALF_WIDTH),
         SINGLE(FLOAT_WIDTH),
         DOUBLE(DOUBLE_WIDTH);
 
@@ -81,6 +87,54 @@ public final class FloatingPoint {
     /** Returns the raw 64-bit pattern of {@code value} as a {@code Value}. */
     public static Value doubleBits(double value) {
         return Value.known(DOUBLE_WIDTH, Double.doubleToRawLongBits(value));
+    }
+
+    /** Returns the raw 8-bit 1-4-3 mini-float pattern of {@code value} as a {@code Value}. */
+    public static Value miniFloatBits(float value) {
+        return Value.known(MINI_WIDTH, FloatingPointFormat.floatToMiniFloat143(value) & 0xffL);
+    }
+
+    /** Returns the raw 16-bit binary16 pattern of {@code value} as a {@code Value}. */
+    public static Value halfFloatBits(float value) {
+        return Value.known(HALF_WIDTH, FloatingPointFormat.floatToFloat16(value) & 0xffffL);
+    }
+
+    /** Interprets the low 8 bits of {@code value} as an upstream 1-4-3 mini-float. */
+    public static float toMiniFloat(Value value) {
+        return FloatingPointFormat.miniFloat143ToFloat(
+                (byte) rawBits(requireDeterminate(value), MINI_WIDTH));
+    }
+
+    /** Interprets the low 16 bits of {@code value} as an IEEE 754 binary16 value. */
+    public static float toHalfFloat(Value value) {
+        return FloatingPointFormat.float16ToFloat(
+                (short) rawBits(requireDeterminate(value), HALF_WIDTH));
+    }
+
+    /**
+     * Decodes a value of the given precision to a {@code double}, matching upstream
+     * {@code Value.toDoubleValueFromAnyFloat}: narrow formats decode through {@code float}.
+     */
+    public static double toDouble(Value value, Precision precision) {
+        return switch (precision) {
+            case MINI -> (double) toMiniFloat(value);
+            case HALF -> (double) toHalfFloat(value);
+            case SINGLE -> (double) toFloat(value);
+            case DOUBLE -> toDouble(value);
+        };
+    }
+
+    /**
+     * Encodes a numeric value in the given precision, matching upstream
+     * {@code Value.createKnown}: narrow formats narrow through {@code float} first.
+     */
+    public static Value fromDouble(double value, Precision precision) {
+        return switch (precision) {
+            case MINI -> miniFloatBits((float) value);
+            case HALF -> halfFloatBits((float) value);
+            case SINGLE -> floatBits((float) value);
+            case DOUBLE -> doubleBits(value);
+        };
     }
 
     // ------------------------------------------------------------------
@@ -176,7 +230,7 @@ public final class FloatingPoint {
         if (!isDeterminate(value)) {
             return Value.ERROR;
         }
-        return bool(precision == Precision.SINGLE ? isNaN(toFloat(value)) : isNaN(toDouble(value)));
+        return bool(isNaN(toDouble(value, precision)));
     }
 
     /** Returns {@link Value#TRUE}/{@link Value#FALSE}, or {@link Value#ERROR} when undefined. */
@@ -184,7 +238,7 @@ public final class FloatingPoint {
         if (!isDeterminate(value)) {
             return Value.ERROR;
         }
-        return bool(precision == Precision.SINGLE ? isInfinite(toFloat(value)) : isInfinite(toDouble(value)));
+        return bool(isInfinite(toDouble(value, precision)));
     }
 
     /** Returns {@link Value#TRUE}/{@link Value#FALSE}, or {@link Value#ERROR} when undefined. */
@@ -192,7 +246,7 @@ public final class FloatingPoint {
         if (!isDeterminate(value)) {
             return Value.ERROR;
         }
-        return bool(precision == Precision.SINGLE ? isZero(toFloat(value)) : isZero(toDouble(value)));
+        return bool(isZero(toDouble(value, precision)));
     }
 
     /** Returns {@link Value#TRUE}/{@link Value#FALSE}, or {@link Value#ERROR} when undefined. */
@@ -200,23 +254,31 @@ public final class FloatingPoint {
         if (!isDeterminate(value)) {
             return Value.ERROR;
         }
-        return bool(precision == Precision.SINGLE
-                ? isSubnormal(toFloat(value))
-                : isSubnormal(toDouble(value)));
+        final double decoded = toDouble(value, precision);
+        final double minNormal = switch (precision) {
+            case MINI -> 0x1p-6;
+            case HALF -> 0x1p-14;
+            case SINGLE -> Float.MIN_NORMAL;
+            case DOUBLE -> Double.MIN_NORMAL;
+        };
+        return bool(decoded != 0.0 && Math.abs(decoded) < minNormal);
     }
 
     // ------------------------------------------------------------------
     // Arithmetic
     // ------------------------------------------------------------------
 
-    /** Adds two floats; the result is the precision's width. */
+    /** Adds two values; the result is the precision's width. */
     public static Value add(Value a, Value b, Precision precision) {
         if (!isDeterminate(a) || !isDeterminate(b)) {
             return Value.error(precision.width());
         }
-        return precision == Precision.SINGLE
-                ? floatBits(toFloat(a) + toFloat(b))
-                : doubleBits(toDouble(a) + toDouble(b));
+        return switch (precision) {
+            case MINI, HALF -> fromDouble(
+                    toDouble(a, precision) + toDouble(b, precision), precision);
+            case SINGLE -> floatBits(toFloat(a) + toFloat(b));
+            case DOUBLE -> doubleBits(toDouble(a) + toDouble(b));
+        };
     }
 
     /** Subtracts {@code b} from {@code a}; the result is the precision's width. */
@@ -224,19 +286,25 @@ public final class FloatingPoint {
         if (!isDeterminate(a) || !isDeterminate(b)) {
             return Value.error(precision.width());
         }
-        return precision == Precision.SINGLE
-                ? floatBits(toFloat(a) - toFloat(b))
-                : doubleBits(toDouble(a) - toDouble(b));
+        return switch (precision) {
+            case MINI, HALF -> fromDouble(
+                    toDouble(a, precision) - toDouble(b, precision), precision);
+            case SINGLE -> floatBits(toFloat(a) - toFloat(b));
+            case DOUBLE -> doubleBits(toDouble(a) - toDouble(b));
+        };
     }
 
-    /** Multiplies two floats; the result is the precision's width. */
+    /** Multiplies two values; the result is the precision's width. */
     public static Value multiply(Value a, Value b, Precision precision) {
         if (!isDeterminate(a) || !isDeterminate(b)) {
             return Value.error(precision.width());
         }
-        return precision == Precision.SINGLE
-                ? floatBits(toFloat(a) * toFloat(b))
-                : doubleBits(toDouble(a) * toDouble(b));
+        return switch (precision) {
+            case MINI, HALF -> fromDouble(
+                    toDouble(a, precision) * toDouble(b, precision), precision);
+            case SINGLE -> floatBits(toFloat(a) * toFloat(b));
+            case DOUBLE -> doubleBits(toDouble(a) * toDouble(b));
+        };
     }
 
     /**
@@ -248,9 +316,12 @@ public final class FloatingPoint {
         if (!isDeterminate(a) || !isDeterminate(b)) {
             return Value.error(precision.width());
         }
-        return precision == Precision.SINGLE
-                ? floatBits(toFloat(a) / toFloat(b))
-                : doubleBits(toDouble(a) / toDouble(b));
+        return switch (precision) {
+            case MINI, HALF -> fromDouble(
+                    toDouble(a, precision) / toDouble(b, precision), precision);
+            case SINGLE -> floatBits(toFloat(a) / toFloat(b));
+            case DOUBLE -> doubleBits(toDouble(a) / toDouble(b));
+        };
     }
 
     /**
@@ -262,9 +333,13 @@ public final class FloatingPoint {
         if (!isDeterminate(a) || !isDeterminate(b)) {
             return Value.error(2);
         }
-        return Value.known(2, precision == Precision.SINGLE
-                ? compare(toFloat(a), toFloat(b))
-                : compare(toDouble(a), toDouble(b)));
+        final int code;
+        if (precision == Precision.SINGLE) {
+            code = compare(toFloat(a), toFloat(b));
+        } else {
+            code = compare(toDouble(a, precision), toDouble(b, precision));
+        }
+        return Value.known(2, code);
     }
 
     /** Numeric comparison; returns an int in {@code 0..3} (see the {@code COMPARE_*} constants). */
@@ -309,14 +384,16 @@ public final class FloatingPoint {
         return Double.longBitsToDouble(Double.doubleToRawLongBits(value) & 0x7fff_ffff_ffff_ffffL);
     }
 
-    /** Negates the value, preserving NaN payloads. */
+    /** Negates the value, preserving NaN payloads for 32/64 and upstream rounding for 8/16. */
     public static Value negate(Value value, Precision precision) {
         if (!isDeterminate(value)) {
             return Value.error(precision.width());
         }
-        return precision == Precision.SINGLE
-                ? floatBits(negate(toFloat(value)))
-                : doubleBits(negate(toDouble(value)));
+        return switch (precision) {
+            case MINI, HALF -> fromDouble(-toDouble(value, precision), precision);
+            case SINGLE -> floatBits(negate(toFloat(value)));
+            case DOUBLE -> doubleBits(negate(toDouble(value)));
+        };
     }
 
     /** Absolute value; {@code -0.0} becomes {@code +0.0}. */
@@ -324,9 +401,11 @@ public final class FloatingPoint {
         if (!isDeterminate(value)) {
             return Value.error(precision.width());
         }
-        return precision == Precision.SINGLE
-                ? floatBits(abs(toFloat(value)))
-                : doubleBits(abs(toDouble(value)));
+        return switch (precision) {
+            case MINI, HALF -> fromDouble(Math.abs(toDouble(value, precision)), precision);
+            case SINGLE -> floatBits(abs(toFloat(value)));
+            case DOUBLE -> doubleBits(abs(toDouble(value)));
+        };
     }
 
     // ------------------------------------------------------------------

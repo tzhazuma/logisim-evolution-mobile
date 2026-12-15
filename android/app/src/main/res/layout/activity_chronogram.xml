@@ -101,6 +101,13 @@
             android:layout_width="0dp"
             android:layout_weight="1"
             android:text="清空" />
+
+        <Button
+            android:id="@+id/btn_chrono_options"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/chrono_options_button" />
     </LinearLayout>
 
     <LinearLayout
@@ -138,6 +145,6 @@
             style="@style/Widget.LogisimMobile.Button"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:text="导出 CSV" />
+            android:text="@string/chrono_export_button" />
     </LinearLayout>
 </LinearLayout>

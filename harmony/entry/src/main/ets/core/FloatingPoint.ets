@@ -1,22 +1,30 @@
 /**
- * Logisim Mobile - IEEE 754 binary32 / binary64 floating point over Value.
+ * Logisim Mobile - IEEE 754 floating point over Value for 8/16/32/64 bits.
+ *
+ * Supported formats follow upstream logisim-evolution:
+ *   width  1 sign + exponent + fraction, bias
+ *   8      1 + 4 + 3,  bias 7   (MiniFloat miniFloat143, as FpHdl Format.of)
+ *   16     1 + 5 + 10, bias 15  (binary16, Float.floatToFloat16)
+ *   32     1 + 8 + 23, bias 127 (binary32)
+ *   64     1 + 11 + 52, bias 1023 (binary64)
  *
  * Bit order follows Value: boolean[0] / Value bit 0 is the least significant
- * bit, so the sign bit of a 32-bit float is bit 31 and of a double is bit 63.
- * A floating-point value is carried in a 32- or 64-bit Value exactly as the
- * component pins carry it; no encoding of Value itself changes here.
+ * bit, so the sign bit is bit width-1.  A floating-point value is carried in
+ * a Value of the format width exactly as the component pins carry it; no
+ * encoding of Value itself changes here.  All byte packing into DataView is
+ * little-endian so it matches that significance order.
  *
- * The 64-bit conversions go through an 8-byte ArrayBuffer with a DataView, and
- * the 32-bit ones through a 4-byte buffer, so host JavaScript numbers never
- * stand in for the bit pattern of a NaN or a signed zero.
+ * Encoding of 8- and 16-bit results matches upstream Value.createKnown(width,
+ * double): the double is first narrowed to binary32 (Java's (float) cast) and
+ * then MiniFloat.floatToMiniFloat143 / Float.floatToFloat16 is applied.  The
+ * 8-bit format reserves exponent all ones with a zero fraction for infinity
+ * and with a non-zero fraction for NaN, exactly like MiniFloat and FpHdl.
  *
- * Arithmetic converts the operands to a host number, performs the operation,
- * and rounds once back to the operand width via DataView.setFloat32 /
- * setFloat64. For binary32 operands this is correctly rounded: a binary64
- * result carries 53 significand bits, more than the 2 * 24 + 2 required for
- * the double rounding to be innocuous for +, -, * and /. Values that are not
- * fully defined (any X or E bit) yield an all-E result at the operand width,
- * as does every other Value-producing operation here.
+ * Arithmetic converts the operands to a host number (decoding 8/16 exactly),
+ * performs the operation, and converts back to the operand width.  Values
+ * that are not fully defined (any X or E bit) yield an all-E result at the
+ * operand width for the direct Value APIs here, while component evaluators
+ * turn them into known NaN patterns with the error flag set, as upstream.
  *
  * IEEE behavior comes from the host: infinities are produced on overflow,
  * inf - inf and 0 / 0 yield NaN, division by zero yields a signed infinity,
@@ -61,34 +69,111 @@ enum FloatOp {
   DIVIDE
 }
 
-/** Widths, fields and bias of the two supported formats. */
+/** Widths, fields and bias of the four supported formats. */
+const FLOAT8_WIDTH: number = 8;
+const FLOAT16_WIDTH: number = 16;
 const SINGLE_WIDTH: number = 32;
 const DOUBLE_WIDTH: number = 64;
-const SINGLE_EXPONENT_BITS: number = 8;
-const DOUBLE_EXPONENT_BITS: number = 11;
-const SINGLE_FRACTION_BITS: number = 23;
-const DOUBLE_FRACTION_BITS: number = 52;
-const SINGLE_BYTES: number = 4;
-const DOUBLE_BYTES: number = 8;
 const BYTE_BITS: number = 8;
+const FLOAT32_BYTES: number = 4;
+const FLOAT64_BYTES: number = 8;
+const FLOAT32_SIGN_INDEX: number = 31;
+const FLOAT32_FRACTION_BITS: number = 23;
+const FLOAT32_EXPONENT_ALL_ONE: number = 0xff;
+const FLOAT32_FRACTION_MASK: number = 0x7fffff;
+const FLOAT32_IMPLICIT_BIT: number = 0x800000;
+
+function exponentBitsOf(width: number): number {
+  if (width === FLOAT8_WIDTH) {
+    return 4;
+  }
+  if (width === FLOAT16_WIDTH) {
+    return 5;
+  }
+  if (width === SINGLE_WIDTH) {
+    return 8;
+  }
+  if (width === DOUBLE_WIDTH) {
+    return 11;
+  }
+  throw new Error('Unsupported floating point width ' + width);
+}
+
+function fractionBitsOf(width: number): number {
+  if (width === FLOAT8_WIDTH) {
+    return 3;
+  }
+  if (width === FLOAT16_WIDTH) {
+    return 10;
+  }
+  if (width === SINGLE_WIDTH) {
+    return 23;
+  }
+  if (width === DOUBLE_WIDTH) {
+    return 52;
+  }
+  throw new Error('Unsupported floating point width ' + width);
+}
+
+function biasOf(width: number): number {
+  if (width === FLOAT8_WIDTH) {
+    return 7;
+  }
+  if (width === FLOAT16_WIDTH) {
+    return 15;
+  }
+  if (width === SINGLE_WIDTH) {
+    return 127;
+  }
+  if (width === DOUBLE_WIDTH) {
+    return 1023;
+  }
+  throw new Error('Unsupported floating point width ' + width);
+}
 
 export class FloatingPoint {
+  static readonly FLOAT8_WIDTH: number = FLOAT8_WIDTH;
+  static readonly FLOAT16_WIDTH: number = FLOAT16_WIDTH;
+  static readonly MINI_WIDTH: number = FLOAT8_WIDTH;
+  static readonly HALF_WIDTH: number = FLOAT16_WIDTH;
   static readonly SINGLE_WIDTH: number = SINGLE_WIDTH;
   static readonly DOUBLE_WIDTH: number = DOUBLE_WIDTH;
+  static readonly EIGHT_WIDTH: number = FLOAT8_WIDTH;
+  static readonly SIXTEEN_WIDTH: number = FLOAT16_WIDTH;
+
+  static isValidWidth(width: number): boolean {
+    return width === FLOAT8_WIDTH || width === FLOAT16_WIDTH ||
+      width === SINGLE_WIDTH || width === DOUBLE_WIDTH;
+  }
+
+  private static checkWidth(width: number, what: string): void {
+    if (!FloatingPoint.isValidWidth(width)) {
+      throw new Error('FloatingPoint ' + what + ' must be 8, 16, 32 or 64 bits wide');
+    }
+  }
 
   private static checkValue(value: Value, what: string): void {
     if (value === null || value === undefined) {
       throw new Error('FloatingPoint ' + what + ' is missing');
     }
-    const width: number = value.width();
-    if (width !== SINGLE_WIDTH && width !== DOUBLE_WIDTH) {
-      throw new Error('FloatingPoint ' + what + ' must be 32 or 64 bits wide');
-    }
+    FloatingPoint.checkWidth(value.width(), what);
   }
 
   private static checkSingle(value: Value, what: string): void {
     if (value === null || value === undefined || value.width() !== SINGLE_WIDTH) {
       throw new Error('FloatingPoint ' + what + ' must be 32 bits wide');
+    }
+  }
+
+  private static checkFloat16(value: Value, what: string): void {
+    if (value === null || value === undefined || value.width() !== FLOAT16_WIDTH) {
+      throw new Error('FloatingPoint ' + what + ' must be 16 bits wide');
+    }
+  }
+
+  private static checkFloat8(value: Value, what: string): void {
+    if (value === null || value === undefined || value.width() !== FLOAT8_WIDTH) {
+      throw new Error('FloatingPoint ' + what + ' must be 8 bits wide');
     }
   }
 
@@ -107,11 +192,11 @@ export class FloatingPoint {
   }
 
   private static exponentBits(width: number): number {
-    return width === SINGLE_WIDTH ? SINGLE_EXPONENT_BITS : DOUBLE_EXPONENT_BITS;
+    return exponentBitsOf(width);
   }
 
   private static fractionBits(width: number): number {
-    return width === SINGLE_WIDTH ? SINGLE_FRACTION_BITS : DOUBLE_FRACTION_BITS;
+    return fractionBitsOf(width);
   }
 
   /** Copies a fully defined value into a boolean[] with bit 0 least significant. */
@@ -122,6 +207,24 @@ export class FloatingPoint {
       bits[i] = value.get(i).equals(Value.TRUE);
     }
     return bits;
+  }
+
+  private static rawToBits(raw: number, width: number): boolean[] {
+    const bits: boolean[] = new Array<boolean>(width);
+    for (let i: number = 0; i < width; i++) {
+      bits[i] = ((raw >>> i) & 1) === 1;
+    }
+    return bits;
+  }
+
+  private static readField(bits: boolean[], start: number, count: number): number {
+    let field: number = 0;
+    for (let i: number = 0; i < count; i++) {
+      if (bits[start + i]) {
+        field += 1 << i;
+      }
+    }
+    return field;
   }
 
   private static writeBytes(view: DataView, bits: boolean[]): void {
@@ -154,7 +257,153 @@ export class FloatingPoint {
     }
   }
 
+  // ----- 8/16 bit encoding and decoding -----------------------------------
+
+  private static miniFloatToNumber(bits: boolean[]): number {
+    const negative: boolean = bits[FLOAT8_WIDTH - 1];
+    const exponent: number = FloatingPoint.readField(bits, 3, 4);
+    const fraction: number = FloatingPoint.readField(bits, 0, 3);
+    if (exponent === 0) {
+      const magnitude: number = fraction * Math.pow(2, -9);
+      return negative ? -magnitude : magnitude;
+    }
+    if (exponent === 15) {
+      if (fraction === 0) {
+        return negative ? -Infinity : Infinity;
+      }
+      return NaN;
+    }
+    const magnitude: number = (1 + fraction / 8) * Math.pow(2, exponent - 7);
+    return negative ? -magnitude : magnitude;
+  }
+
+  private static halfToNumber(bits: boolean[]): number {
+    const negative: boolean = bits[FLOAT16_WIDTH - 1];
+    const exponent: number = FloatingPoint.readField(bits, 10, 5);
+    const fraction: number = FloatingPoint.readField(bits, 0, 10);
+    if (exponent === 0) {
+      const magnitude: number = fraction * Math.pow(2, -24);
+      return negative ? -magnitude : magnitude;
+    }
+    if (exponent === 31) {
+      if (fraction === 0) {
+        return negative ? -Infinity : Infinity;
+      }
+      return NaN;
+    }
+    const magnitude: number = (1 + fraction / 1024) * Math.pow(2, exponent - 15);
+    return negative ? -magnitude : magnitude;
+  }
+
+  /**
+   * Encodes a binary32 bit pattern into 8 or 16 bits following upstream
+   * MiniFloat.floatToMiniFloat143 and Float.floatToFloat16 (round to nearest
+   * even, subnormals, signed zero, overflow to infinity, NaN payload bits).
+   */
+  private static encodeFromFloat32(raw: number, floatValue: number,
+    width: number): boolean[] {
+    const expBits: number = exponentBitsOf(width);
+    const fracBits: number = fractionBitsOf(width);
+    const bias: number = biasOf(width);
+    const sign: number = (raw >>> FLOAT32_SIGN_INDEX) & 1;
+    const fExp: number = (raw >>> FLOAT32_FRACTION_BITS) & FLOAT32_EXPONENT_ALL_ONE;
+    const fFrac: number = raw & FLOAT32_FRACTION_MASK;
+    const outExpAllOne: number = (1 << expBits) - 1;
+    const signMask: number = width === FLOAT8_WIDTH ? 0x80 : 0x8000;
+
+    if (fExp === FLOAT32_EXPONENT_ALL_ONE) {
+      if (fFrac === 0) {
+        const infBits: number = (sign === 1 ? signMask : 0) |
+          (outExpAllOne << fracBits);
+        return FloatingPoint.rawToBits(infBits, width);
+      }
+      const shift: number = FLOAT32_FRACTION_BITS - fracBits;
+      const stickyMask: number = (1 << shift) - 1;
+      let mantissa: number = fFrac >>> shift;
+      if ((fFrac & stickyMask) !== 0) {
+        mantissa = mantissa | 1;
+      }
+      const nanBits: number = (sign === 1 ? signMask : 0) |
+        (outExpAllOne << fracBits) | mantissa;
+      return FloatingPoint.rawToBits(nanBits, width);
+    }
+
+    const absValue: number = Math.abs(floatValue);
+    const minThreshold: number = Math.pow(2, -bias - fracBits);
+    if (absValue <= minThreshold) {
+      return FloatingPoint.rawToBits(sign === 1 ? signMask : 0, width);
+    }
+    const maxThreshold: number = width === FLOAT8_WIDTH ? 256 : 65520;
+    if (absValue >= maxThreshold) {
+      const infBits: number = (sign === 1 ? signMask : 0) |
+        (outExpAllOne << fracBits);
+      return FloatingPoint.rawToBits(infBits, width);
+    }
+
+    let exponent: number = fExp - 127;
+    let expDelta: number = 0;
+    let significand: number = fFrac;
+    const minNormalExponent: number = 1 - bias;
+    if (exponent < minNormalExponent) {
+      expDelta = minNormalExponent - exponent;
+      exponent = -bias;
+      significand = fFrac | FLOAT32_IMPLICIT_BIT;
+    }
+    const shift: number = FLOAT32_FRACTION_BITS - fracBits;
+    const lsbIndex: number = shift + expDelta;
+    const roundIndex: number = lsbIndex - 1;
+    const lsbMask: number = 1 << lsbIndex;
+    const roundMask: number = 1 << roundIndex;
+    const stickyMask: number = roundMask - 1;
+    let outSignificand: number = significand >>> lsbIndex;
+    const lsbBit: number = significand & lsbMask;
+    const roundBit: number = significand & roundMask;
+    const stickyBits: number = significand & stickyMask;
+    if (roundBit !== 0 && ((lsbBit | stickyBits) !== 0)) {
+      outSignificand = outSignificand + 1;
+    }
+    let outBits: number = ((exponent + bias) << fracBits) + outSignificand;
+    if (sign === 1) {
+      outBits = outBits | signMask;
+    }
+    return FloatingPoint.rawToBits(outBits, width);
+  }
+
+  private static encodeNumber(value: number, width: number): boolean[] {
+    if (width === FLOAT8_WIDTH || width === FLOAT16_WIDTH) {
+      const buffer: ArrayBuffer = new ArrayBuffer(FLOAT32_BYTES);
+      const view: DataView = new DataView(buffer);
+      view.setFloat32(0, value, true);
+      const raw: number = view.getUint32(0, true);
+      const floatValue: number = view.getFloat32(0, true);
+      return FloatingPoint.encodeFromFloat32(raw, floatValue, width);
+    }
+    const byteCount: number = width === SINGLE_WIDTH ? FLOAT32_BYTES : FLOAT64_BYTES;
+    const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
+    const view: DataView = new DataView(buffer);
+    if (width === SINGLE_WIDTH) {
+      view.setFloat32(0, value, true);
+    } else {
+      view.setFloat64(0, value, true);
+    }
+    return FloatingPoint.readBits(view, byteCount);
+  }
+
   // ----- bit-pattern conversion -------------------------------------------
+
+  /** Any supported float Value -> boolean[width]; input must be fully defined. */
+  static toBits(value: Value): boolean[] {
+    FloatingPoint.checkValue(value, 'value');
+    FloatingPoint.requireDefined(value, 'toBits');
+    return FloatingPoint.bitsOf(value);
+  }
+
+  /** boolean[width] -> float Value; the pattern is kept verbatim. */
+  static fromBits(width: number, bits: boolean[]): Value {
+    FloatingPoint.checkWidth(width, 'width');
+    FloatingPoint.checkBitArray(bits, width);
+    return Value.known(width, bits);
+  }
 
   /** 32-bit float Value -> boolean[32]; input must be fully defined. */
   static toFloatBits(value: Value): boolean[] {
@@ -167,6 +416,52 @@ export class FloatingPoint {
   static fromFloatBits(bits: boolean[]): Value {
     FloatingPoint.checkBitArray(bits, SINGLE_WIDTH);
     return Value.known(SINGLE_WIDTH, bits);
+  }
+
+  /** 16-bit half Value -> boolean[16]; input must be fully defined. */
+  static toFloat16Bits(value: Value): boolean[] {
+    FloatingPoint.checkFloat16(value, 'value');
+    FloatingPoint.requireDefined(value, 'toFloat16Bits');
+    return FloatingPoint.bitsOf(value);
+  }
+
+  /** boolean[16] -> 16-bit half Value; the pattern is kept verbatim. */
+  static fromFloat16Bits(bits: boolean[]): Value {
+    FloatingPoint.checkBitArray(bits, FLOAT16_WIDTH);
+    return Value.known(FLOAT16_WIDTH, bits);
+  }
+
+  /** 16-bit half Value -> boolean[16]; alias of toFloat16Bits. */
+  static toHalfBits(value: Value): boolean[] {
+    return FloatingPoint.toFloat16Bits(value);
+  }
+
+  /** boolean[16] -> 16-bit half Value; alias of fromFloat16Bits. */
+  static fromHalfBits(bits: boolean[]): Value {
+    return FloatingPoint.fromFloat16Bits(bits);
+  }
+
+  /** 8-bit mini-float Value -> boolean[8]; input must be fully defined. */
+  static toFloat8Bits(value: Value): boolean[] {
+    FloatingPoint.checkFloat8(value, 'value');
+    FloatingPoint.requireDefined(value, 'toFloat8Bits');
+    return FloatingPoint.bitsOf(value);
+  }
+
+  /** boolean[8] -> 8-bit mini-float Value; the pattern is kept verbatim. */
+  static fromFloat8Bits(bits: boolean[]): Value {
+    FloatingPoint.checkBitArray(bits, FLOAT8_WIDTH);
+    return Value.known(FLOAT8_WIDTH, bits);
+  }
+
+  /** 8-bit mini-float Value -> boolean[8]; alias of toFloat8Bits. */
+  static toMiniFloatBits(value: Value): boolean[] {
+    return FloatingPoint.toFloat8Bits(value);
+  }
+
+  /** boolean[8] -> 8-bit mini-float Value; alias of fromFloat8Bits. */
+  static fromMiniFloatBits(bits: boolean[]): Value {
+    return FloatingPoint.fromFloat8Bits(bits);
   }
 
   /** 64-bit double Value -> boolean[64]; input must be fully defined. */
@@ -184,23 +479,82 @@ export class FloatingPoint {
     return Value.known(DOUBLE_WIDTH, bits);
   }
 
+  /** Any supported float Value -> host number (exact for 8/16/32). */
+  static toNumber(value: Value): number {
+    FloatingPoint.checkValue(value, 'value');
+    FloatingPoint.requireDefined(value, 'toNumber');
+    const width: number = value.width();
+    const bits: boolean[] = FloatingPoint.bitsOf(value);
+    if (width === FLOAT8_WIDTH) {
+      return FloatingPoint.miniFloatToNumber(bits);
+    }
+    if (width === FLOAT16_WIDTH) {
+      return FloatingPoint.halfToNumber(bits);
+    }
+    const byteCount: number = width === SINGLE_WIDTH ? FLOAT32_BYTES : FLOAT64_BYTES;
+    const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
+    const view: DataView = new DataView(buffer);
+    FloatingPoint.writeBytes(view, bits);
+    return width === SINGLE_WIDTH ?
+      view.getFloat32(0, true) : view.getFloat64(0, true);
+  }
+
+  /** Host number -> float Value of the given width, matching upstream encoding. */
+  static fromNumber(value: number, width: number): Value {
+    FloatingPoint.checkWidth(width, 'width');
+    return Value.known(width, FloatingPoint.encodeNumber(value, width));
+  }
+
   /** 32-bit float Value -> host number (exact; a float always fits a double). */
   static toFloat(value: Value): number {
     FloatingPoint.checkSingle(value, 'value');
     FloatingPoint.requireDefined(value, 'toFloat');
-    const bits: boolean[] = FloatingPoint.bitsOf(value);
-    const buffer: ArrayBuffer = new ArrayBuffer(SINGLE_BYTES);
-    const view: DataView = new DataView(buffer);
-    FloatingPoint.writeBytes(view, bits);
-    return view.getFloat32(0, false);
+    return FloatingPoint.toNumber(value);
   }
 
   /** Host number -> 32-bit float Value, rounded once to binary32. */
   static fromFloat(value: number): Value {
-    const buffer: ArrayBuffer = new ArrayBuffer(SINGLE_BYTES);
-    const view: DataView = new DataView(buffer);
-    view.setFloat32(0, value, false);
-    return Value.known(SINGLE_WIDTH, FloatingPoint.readBits(view, SINGLE_BYTES));
+    return FloatingPoint.fromNumber(value, SINGLE_WIDTH);
+  }
+
+  /** 16-bit half Value -> host number. */
+  static toFloat16(value: Value): number {
+    FloatingPoint.checkFloat16(value, 'value');
+    FloatingPoint.requireDefined(value, 'toFloat16');
+    return FloatingPoint.toNumber(value);
+  }
+
+  /** Host number -> 16-bit half Value via (float) then Float.floatToFloat16. */
+  static fromFloat16(value: number): Value {
+    return FloatingPoint.fromNumber(value, FLOAT16_WIDTH);
+  }
+
+  static toHalf(value: Value): number {
+    return FloatingPoint.toFloat16(value);
+  }
+
+  static fromHalf(value: number): Value {
+    return FloatingPoint.fromNumber(value, FLOAT16_WIDTH);
+  }
+
+  /** 8-bit mini-float Value -> host number. */
+  static toFloat8(value: Value): number {
+    FloatingPoint.checkFloat8(value, 'value');
+    FloatingPoint.requireDefined(value, 'toFloat8');
+    return FloatingPoint.toNumber(value);
+  }
+
+  /** Host number -> 8-bit mini-float Value via (float) then MiniFloat. */
+  static fromFloat8(value: number): Value {
+    return FloatingPoint.fromNumber(value, FLOAT8_WIDTH);
+  }
+
+  static toMiniFloat(value: Value): number {
+    return FloatingPoint.toFloat8(value);
+  }
+
+  static fromMiniFloat(value: number): Value {
+    return FloatingPoint.fromNumber(value, FLOAT8_WIDTH);
   }
 
   /** 64-bit double Value -> host number. */
@@ -209,19 +563,26 @@ export class FloatingPoint {
       throw new Error('FloatingPoint value must be 64 bits wide');
     }
     FloatingPoint.requireDefined(value, 'toDouble');
-    const bits: boolean[] = FloatingPoint.bitsOf(value);
-    const buffer: ArrayBuffer = new ArrayBuffer(DOUBLE_BYTES);
-    const view: DataView = new DataView(buffer);
-    FloatingPoint.writeBytes(view, bits);
-    return view.getFloat64(0, false);
+    return FloatingPoint.toNumber(value);
   }
 
   /** Host number -> 64-bit double Value. */
   static fromDouble(value: number): Value {
-    const buffer: ArrayBuffer = new ArrayBuffer(DOUBLE_BYTES);
-    const view: DataView = new DataView(buffer);
-    view.setFloat64(0, value, false);
-    return Value.known(DOUBLE_WIDTH, FloatingPoint.readBits(view, DOUBLE_BYTES));
+    return FloatingPoint.fromNumber(value, DOUBLE_WIDTH);
+  }
+
+  /**
+   * Converts a float Value to another format width, like upstream FPToFP:
+   * the value is decoded to a host number and re-encoded with the target
+   * format's rounding.  A non-deterministic input yields all E.
+   */
+  static convert(value: Value, outputWidth: number): Value {
+    FloatingPoint.checkValue(value, 'value');
+    FloatingPoint.checkWidth(outputWidth, 'outputWidth');
+    if (!value.isFullyDefined()) {
+      return Value.error(outputWidth);
+    }
+    return FloatingPoint.fromNumber(FloatingPoint.toNumber(value), outputWidth);
   }
 
   // ----- classification ---------------------------------------------------
@@ -258,7 +619,7 @@ export class FloatingPoint {
     return true;
   }
 
-  /** IEEE class of a 32- or 64-bit pattern; the sign is ignored. */
+  /** IEEE class of an 8-, 16-, 32- or 64-bit pattern; the sign is ignored. */
   static classify(value: Value): FloatClass {
     FloatingPoint.checkValue(value, 'value');
     FloatingPoint.requireDefined(value, 'classify');
@@ -301,16 +662,6 @@ export class FloatingPoint {
 
   // ----- arithmetic -------------------------------------------------------
 
-  private static toNumber(value: Value): number {
-    return value.width() === SINGLE_WIDTH ?
-      FloatingPoint.toFloat(value) : FloatingPoint.toDouble(value);
-  }
-
-  private static fromNumber(value: number, width: number): Value {
-    return width === SINGLE_WIDTH ?
-      FloatingPoint.fromFloat(value) : FloatingPoint.fromDouble(value);
-  }
-
   private static operandWidth(a: Value, b: Value): number {
     FloatingPoint.requireSameWidth(a, b);
     if (!a.isFullyDefined() || !b.isFullyDefined()) {
@@ -347,22 +698,22 @@ export class FloatingPoint {
     return FloatingPoint.fromNumber(result, width);
   }
 
-  /** a + b at the common 32- or 64-bit width. */
+  /** a + b at the common 8-, 16-, 32- or 64-bit width. */
   static add(a: Value, b: Value): Value {
     return FloatingPoint.binary(a, b, FloatOp.ADD);
   }
 
-  /** a - b at the common 32- or 64-bit width. */
+  /** a - b at the common 8-, 16-, 32- or 64-bit width. */
   static subtract(a: Value, b: Value): Value {
     return FloatingPoint.binary(a, b, FloatOp.SUBTRACT);
   }
 
-  /** a * b at the common 32- or 64-bit width. */
+  /** a * b at the common 8-, 16-, 32- or 64-bit width. */
   static multiply(a: Value, b: Value): Value {
     return FloatingPoint.binary(a, b, FloatOp.MULTIPLY);
   }
 
-  /** a / b at the common 32- or 64-bit width. */
+  /** a / b at the common 8-, 16-, 32- or 64-bit width. */
   static divide(a: Value, b: Value): Value {
     return FloatingPoint.binary(a, b, FloatOp.DIVIDE);
   }
@@ -417,26 +768,27 @@ export class FloatingPoint {
     return new FloatComparison(Value.FALSE, Value.TRUE, Value.FALSE, Value.FALSE);
   }
 
-  // ----- raw 32-bit reinterpretation --------------------------------------
+  // ----- raw reinterpretation ---------------------------------------------
 
   /**
-   * The 32 bit pattern of a float as an unsigned integer Value, like
-   * Float.floatToIntBits. A non-deterministic input yields all E.
+   * The bit pattern of a float Value as an unsigned integer Value of the same
+   * width, like Float.floatToIntBits for 32 bits.  A non-deterministic input
+   * yields all E.
    */
   static toIntBits(value: Value): Value {
-    FloatingPoint.checkSingle(value, 'value');
+    FloatingPoint.checkValue(value, 'value');
     if (!value.isFullyDefined()) {
-      return Value.error(SINGLE_WIDTH);
+      return Value.error(value.width());
     }
-    return Value.known(SINGLE_WIDTH, FloatingPoint.bitsOf(value));
+    return Value.known(value.width(), FloatingPoint.bitsOf(value));
   }
 
-  /** Reinterprets a 32-bit integer Value as a float bit pattern. */
+  /** Reinterprets an integer Value of the same width as a float bit pattern. */
   static fromIntBits(bits: Value): Value {
-    FloatingPoint.checkSingle(bits, 'bits');
+    FloatingPoint.checkValue(bits, 'bits');
     if (!bits.isFullyDefined()) {
-      return Value.error(SINGLE_WIDTH);
+      return Value.error(bits.width());
     }
-    return Value.known(SINGLE_WIDTH, FloatingPoint.bitsOf(bits));
+    return Value.known(bits.width(), FloatingPoint.bitsOf(bits));
   }
 }

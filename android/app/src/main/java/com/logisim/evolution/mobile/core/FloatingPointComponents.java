@@ -19,12 +19,12 @@ import java.util.Objects;
  * Floating Point. Component names and attribute names are matched case-insensitively; missing
  * attributes use the upstream defaults.
  *
- * <p>Floating-point values are raw IEEE 754 bit patterns interpreted through
- * {@link FloatingPoint}: width 32 is single precision and width 64 is double precision. The
- * upstream 8-bit and 16-bit formats are not supported because {@link FloatingPoint} only defines
- * 32-bit and 64-bit formats. Any undefined input (an {@code X} or {@code E} bit) produces error
- * outputs of the port width and an error bit of {@code E}; a defined input yielding a NaN result
- * produces the IEEE NaN pattern and an error bit of {@code 1}.
+ * <p>Floating-point values are raw bit patterns interpreted through
+ * {@link FloatingPoint}: width 8 is the upstream 1-4-3 mini-float, width 16 is IEEE binary16,
+ * width 32 is single precision and width 64 is double precision. Any undefined input (an {@code X}
+ * or {@code E} bit) produces error outputs of the port width and an error bit of {@code E}; a
+ * defined input yielding a NaN result produces the format's NaN pattern and an error bit of
+ * {@code 1}.
  */
 public final class FloatingPointComponents {
 
@@ -510,9 +510,9 @@ public final class FloatingPointComponents {
             if (!defined(a) || !defined(b)) {
                 return errorResult(1, "gt", "eq", "lt", "err");
             }
-            final int code = precision == FloatingPoint.Precision.SINGLE
-                    ? FloatingPoint.compare(FloatingPoint.toFloat(a), FloatingPoint.toFloat(b))
-                    : FloatingPoint.compare(FloatingPoint.toDouble(a), FloatingPoint.toDouble(b));
+            final int code = FloatingPoint.compare(
+                    FloatingPoint.toDouble(a, precision),
+                    FloatingPoint.toDouble(b, precision));
             return Map.of(
                     "gt", bit(code == FloatingPoint.COMPARE_GREATER),
                     "eq", bit(code == FloatingPoint.COMPARE_EQUAL),
@@ -652,8 +652,15 @@ public final class FloatingPointComponents {
                         "normal", "infinite", "quietNan");
             }
             final long bits = rawBits(value, width);
-            final int exponentBits = width == 32 ? 8 : 11;
-            final int fractionBits = width == 32 ? 23 : 52;
+            final int exponentBits = switch (width) {
+                case 8 -> 4;
+                case 16 -> 5;
+                case 32 -> 8;
+                case 64 -> 11;
+                default -> throw new IllegalArgumentException(
+                        "Unsupported floating-point width " + width);
+            };
+            final int fractionBits = width - 1 - exponentBits;
             final long exponentMask = (1L << exponentBits) - 1;
             final long fractionMask = (1L << fractionBits) - 1;
             final boolean negative = ((bits >>> (width - 1)) & 1L) != 0;
@@ -749,7 +756,7 @@ public final class FloatingPointComponents {
             final var integer = toBigInteger(value, unsigned);
             final var result = precision == FloatingPoint.Precision.SINGLE
                     ? FloatingPoint.floatBits(integer.floatValue())
-                    : FloatingPoint.doubleBits(integer.doubleValue());
+                    : FloatingPoint.fromDouble(integer.doubleValue(), precision);
             return Map.of("out", result, "err", Value.FALSE);
         }, attrs, Map.of());
     }
@@ -774,27 +781,23 @@ public final class FloatingPointComponents {
     }
 
     private static FloatingPoint.Precision precisionOf(int width) {
-        if (width == FloatingPoint.FLOAT_WIDTH) {
-            return FloatingPoint.Precision.SINGLE;
-        }
-        if (width == FloatingPoint.DOUBLE_WIDTH) {
-            return FloatingPoint.Precision.DOUBLE;
-        }
-        throw new IllegalArgumentException(
-                "Unsupported floating-point width " + width
-                        + " (only 32 and 64 are supported)");
+        return switch (width) {
+            case FloatingPoint.MINI_WIDTH -> FloatingPoint.Precision.MINI;
+            case FloatingPoint.HALF_WIDTH -> FloatingPoint.Precision.HALF;
+            case FloatingPoint.FLOAT_WIDTH -> FloatingPoint.Precision.SINGLE;
+            case FloatingPoint.DOUBLE_WIDTH -> FloatingPoint.Precision.DOUBLE;
+            default -> throw new IllegalArgumentException(
+                    "Unsupported floating-point width " + width
+                            + " (supported widths are 8, 16, 32 and 64)");
+        };
     }
 
     private static double toDoubleValue(Value value, FloatingPoint.Precision precision) {
-        return precision == FloatingPoint.Precision.SINGLE
-                ? (double) FloatingPoint.toFloat(value)
-                : FloatingPoint.toDouble(value);
+        return FloatingPoint.toDouble(value, precision);
     }
 
     private static Value fromDouble(double value, FloatingPoint.Precision precision) {
-        return precision == FloatingPoint.Precision.SINGLE
-                ? FloatingPoint.floatBits((float) value)
-                : FloatingPoint.doubleBits(value);
+        return FloatingPoint.fromDouble(value, precision);
     }
 
     private static Value nanFlag(Value fp, FloatingPoint.Precision precision) {

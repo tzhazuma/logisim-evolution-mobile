@@ -4,6 +4,12 @@ import { CircFileStore, CircFileError, CircFileErrorKind } from '../core/CircFil
 import { CircProject } from '../core/CircProject';
 import type { CircCircuit, CircComponent, CircPoint, CircWire } from '../core/CircProject';
 import { CircXmlReader } from '../core/CircXmlReader';
+import { CircProjectEditor } from '../core/CircProjectEditor';
+import type { CircComponentChanges } from '../core/CircProjectEditor';
+import { CircProjectMerger, exportSubcircuitProject } from '../core/CircProjectMerger';
+import type { MergeResult } from '../core/CircProjectMerger';
+import { captureInputPinStates, restoreInputPinStates } from '../core/CircPinStateRestore';
+import type { PinRestoreResult, SavedPinState } from '../core/CircPinStateRestore';
 import {
   CircuitMappingResult,
   MappedComponent,
@@ -22,6 +28,27 @@ import { ChronogramPanel } from './ChronogramPanel';
 import { CircPngExporter } from './CircImageExport';
 import { SIM_SPEEDS, SimulationController } from './SimulationController';
 import { TruthTablePanel } from './TruthTablePanel';
+import { TestVectorPanel } from './TestVectorPanel';
+import { HexEditorPanel } from './HexEditorPanel';
+import type { MemoryDefinition } from '../core/MemoryComponents';
+import {
+  CatalogEntry,
+  EditBox,
+  defaultComponentAttributes,
+  editComponentBox,
+  loadComponentCatalog,
+  pointInEditBox,
+  snapToGrid
+} from './CircEditSupport';
+import { CircCatalogPanel, CircPropertyPanel } from './CircEditPanel';
+import {
+  CircCircuitChoicePanel,
+  describeMergeFailure,
+  formatExportMessage,
+  formatMergeMessage,
+  mergeCircuitChoices,
+  suggestCircFileName
+} from './CircProjectMergeSupport';
 
 const EXAMPLE_FILE: string = 'half-adder.circ';
 const UTF8: string = 'utf-8';
@@ -32,6 +59,8 @@ const BACKGROUND_COLOR: string = '#070d17';
 const IMAGE_PADDING: number = 24;
 const IMAGE_MAX_DIM: number = 4096;
 const IMAGE_MAX_SCALE: number = 2;
+const ACTION_EDIT: string = 'edit';
+const ACTION_MERGE: string = 'merge';
 
 interface Box {
   x: number;
@@ -80,10 +109,27 @@ export struct CircDocumentPanel {
   @State circuitNames: string[] = [];
   @State circuitChooser: boolean = false;
   @State analysisMode: string = '';
+  @State hexChoiceIds: string[] = [];
+  @State hexMemory: MemoryDefinition | null = null;
   @State running: boolean = false;
   @State tickCount: number = 0;
   @State elapsedMs: number = 0;
   @State speedIndex: number = 1;
+  @State editMode: boolean = false;
+  @State catalogOpen: boolean = false;
+  @State catalogEntries: CatalogEntry[] = [];
+  @State catalogError: string = '';
+  @State selectedIndex: number = -1;
+  @State selectedName: string = '';
+  @State labelValue: string = '';
+  @State facingValue: string = 'east';
+  @State widthValue: string = '';
+  @State inputsValue: string = '';
+  @State canUndo: boolean = false;
+  @State canRedo: boolean = false;
+  @State mergeChooser: boolean = false;
+  @State mergeCircuitNames: string[] = [];
+  @State mergeSourceLabel: string = '';
 
   onBack: () => void = () => {};
   initialProject: CircProject | null = null;
@@ -93,6 +139,19 @@ export struct CircDocumentPanel {
   private store: CircFileStore | null = null;
   private timedSimulation: TimedSimulation | null = null;
   private controller: SimulationController = new SimulationController();
+  private editor: CircProjectEditor | null = null;
+  private merger: CircProjectMerger | null = null;
+  private pendingMergeProject: CircProject | null = null;
+  private historyActions: string[] = [];
+  private redoActions: string[] = [];
+  private catalogLoaded: boolean = false;
+  private dragIndex: number = -1;
+  private dragMoved: boolean = false;
+  private dragLoc: CircPoint | null = null;
+  private dragOrigX: number = 0;
+  private dragOrigY: number = 0;
+  private dragStartWorldX: number = 0;
+  private dragStartWorldY: number = 0;
 
   project: CircProject | null = null;
   circuit: CircCircuit | null = null;
@@ -123,6 +182,7 @@ export struct CircDocumentPanel {
   private pinchAnchorY: number = 0;
 
   aboutToAppear(): void {
+    this.loadCatalog();
     if (this.initialProject !== null) {
       this.setProject(this.initialProject);
     } else {
@@ -131,9 +191,26 @@ export struct CircDocumentPanel {
   }
 
   aboutToDisappear(): void {
+    this.cancelEditDrag();
     this.stopAuto();
     this.controller.bind(null, 1);
     this.analysisMode = '';
+  }
+
+  private async loadCatalog(): Promise<void> {
+    if (this.catalogLoaded) {
+      return;
+    }
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const entries: CatalogEntry[] = await loadComponentCatalog(context);
+      this.catalogEntries = entries;
+      this.catalogLoaded = true;
+      this.catalogError = '';
+    } catch (err) {
+      this.catalogError = '器件目录加载失败：' + CircDocumentPanel.describe(err);
+      this.status = this.catalogError;
+    }
   }
 
   private currentCircuitName(): string {
@@ -147,8 +224,40 @@ export struct CircDocumentPanel {
       return;
     }
     this.stopAuto();
+    this.cancelEditDrag();
     this.circuitChooser = false;
     this.analysisMode = mode;
+  }
+
+  private openHexEditor(): void {
+    const mapping: CircuitMappingResult | null = this.mapping;
+    if (this.project === null || mapping === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    this.hexChoiceIds = [];
+    this.hexMemory = null;
+    for (let i: number = 0; i < mapping.memories.length; i++) {
+      if (mapping.memories[i].definition.supportsContents()) {
+        this.hexChoiceIds.push(mapping.memories[i].componentId);
+      }
+    }
+    if (this.hexChoiceIds.length === 0) {
+      this.status = '当前电路没有可编辑的 RAM 或 ROM';
+      return;
+    }
+    if (this.hexChoiceIds.length === 1) {
+      this.selectHexMemory(this.hexChoiceIds[0]);
+    }
+    this.openAnalysis('hex');
+  }
+
+  private selectHexMemory(id: string): void {
+    const mapping: CircuitMappingResult | null = this.mapping;
+    const memory = mapping === null ? null : mapping.memoryById(id);
+    if (memory !== null && memory.definition.supportsContents()) {
+      this.hexMemory = memory.definition;
+    }
   }
 
   /** Loads the bundled rawfile example, parses it, maps it and simulates. */
@@ -203,6 +312,399 @@ export struct CircDocumentPanel {
     }
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Structure editing                                                */
+  /* ---------------------------------------------------------------- */
+
+  private syncHistoryState(): void {
+    this.canUndo = this.historyActions.length > 0;
+    this.canRedo = this.redoActions.length > 0;
+  }
+
+  private recordEditAction(): void {
+    this.historyActions.push(ACTION_EDIT);
+    this.redoActions.length = 0;
+    this.syncHistoryState();
+  }
+
+  private clearSelection(): void {
+    this.selectedIndex = -1;
+    this.selectedName = '';
+    this.labelValue = '';
+    this.facingValue = 'east';
+    this.widthValue = '';
+    this.inputsValue = '';
+  }
+
+  private cancelEditDrag(): void {
+    this.dragIndex = -1;
+    this.dragMoved = false;
+    this.dragLoc = null;
+  }
+
+  private refreshSelectionFields(): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || this.selectedIndex < 0 ||
+      this.selectedIndex >= circuit.components.length) {
+      this.clearSelection();
+      return;
+    }
+    const component: CircComponent = circuit.components[this.selectedIndex];
+    this.selectedName = component.name;
+    this.labelValue = CircDocumentPanel.attr(component, 'label', '');
+    this.facingValue = CircDocumentPanel.attr(component, 'facing', 'east');
+    this.widthValue = CircDocumentPanel.attr(component, 'width', '');
+    this.inputsValue = CircDocumentPanel.attr(component, 'inputs', '');
+  }
+
+  private selectComponent(index: number): void {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || index < 0 || index >= circuit.components.length) {
+      this.clearSelection();
+      return;
+    }
+    this.selectedIndex = index;
+    this.refreshSelectionFields();
+  }
+
+  toggleEditMode(): void {
+    if (!this.editMode && this.editor === null) {
+      this.status = '没有可编辑的电路';
+      return;
+    }
+    this.editMode = !this.editMode;
+    this.cancelEditDrag();
+    if (!this.editMode) {
+      this.catalogOpen = false;
+      this.clearSelection();
+    } else {
+      this.stopAuto();
+    }
+    this.redraw();
+  }
+
+  async toggleCatalog(): Promise<void> {
+    if (!this.editMode) {
+      this.status = '请先进入编辑模式';
+      return;
+    }
+    if (!this.catalogOpen && !this.catalogLoaded) {
+      await this.loadCatalog();
+    }
+    if (!this.catalogOpen && !this.catalogLoaded) {
+      this.status = this.catalogError.length > 0 ? this.catalogError : '器件目录尚未就绪';
+      return;
+    }
+    this.catalogOpen = !this.catalogOpen;
+    this.cancelEditDrag();
+    this.redraw();
+  }
+
+  private hitComponent(point: CircPoint): number {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null) {
+      return -1;
+    }
+    for (let i: number = circuit.components.length - 1; i >= 0; i--) {
+      const component: CircComponent = circuit.components[i];
+      const box: EditBox = editComponentBox(component, component.loc);
+      if (pointInEditBox(point, box)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private beginEditTouch(sx: number, sy: number): void {
+    this.cancelEditDrag();
+    const point: CircPoint = this.toWorld(sx, sy);
+    const hit: number = this.hitComponent(point);
+    if (hit < 0) {
+      return;
+    }
+    this.selectComponent(hit);
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit !== null && hit < circuit.components.length) {
+      const component: CircComponent = circuit.components[hit];
+      this.dragIndex = hit;
+      this.dragMoved = false;
+      this.dragLoc = null;
+      this.dragOrigX = component.loc.x;
+      this.dragOrigY = component.loc.y;
+      this.dragStartWorldX = point.x;
+      this.dragStartWorldY = point.y;
+    }
+    this.redraw();
+  }
+
+  private updateEditDrag(sx: number, sy: number): void {
+    if (this.dragIndex < 0) {
+      return;
+    }
+    const point: CircPoint = this.toWorld(sx, sy);
+    const nx: number = snapToGrid(this.dragOrigX + (point.x - this.dragStartWorldX));
+    const ny: number = snapToGrid(this.dragOrigY + (point.y - this.dragStartWorldY));
+    this.dragMoved = nx !== this.dragOrigX || ny !== this.dragOrigY;
+    if (this.dragLoc === null || this.dragLoc.x !== nx || this.dragLoc.y !== ny) {
+      this.dragLoc = { x: nx, y: ny };
+      this.redraw();
+    }
+  }
+
+  private finishEditDrag(): void {
+    const index: number = this.dragIndex;
+    const moved: boolean = this.dragMoved;
+    const loc: CircPoint | null = this.dragLoc;
+    const editor: CircProjectEditor | null = this.editor;
+    this.cancelEditDrag();
+    if (!moved || loc === null || index < 0 || editor === null) {
+      this.redraw();
+      return;
+    }
+    try {
+      if (editor.moveComponent(index, loc.x, loc.y)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已移动组件 #' + index);
+      } else {
+        this.redraw();
+      }
+    } catch (err) {
+      this.status = '移动失败：' + CircDocumentPanel.describe(err);
+      this.redraw();
+    }
+  }
+
+  private handleEditTap(sx: number, sy: number): void {
+    const point: CircPoint = this.toWorld(sx, sy);
+    const hit: number = this.hitComponent(point);
+    if (hit >= 0) {
+      this.selectComponent(hit);
+    } else {
+      this.clearSelection();
+    }
+    this.redraw();
+  }
+
+  private applyComponentEdits(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null || this.selectedIndex < 0) {
+      this.status = '请先选择一个组件';
+      return;
+    }
+    const changes: CircComponentChanges = {
+      label: this.labelValue,
+      facing: this.facingValue
+    };
+    if (this.widthValue.trim().length > 0) {
+      changes.width = this.widthValue;
+    }
+    if (this.inputsValue.trim().length > 0) {
+      changes.inputs = this.inputsValue;
+    }
+    try {
+      if (editor.updateComponent(this.selectedIndex, changes)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已更新组件 #' + this.selectedIndex + ' 属性');
+      } else {
+        this.status = '属性没有变化';
+      }
+    } catch (err) {
+      this.status = '属性无效：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private rotateSelected(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null || this.selectedIndex < 0) {
+      this.status = '请先选择一个组件';
+      return;
+    }
+    try {
+      if (editor.rotateComponent(this.selectedIndex)) {
+        this.recordEditAction();
+        this.rebuildAfterEdit('已旋转组件 #' + this.selectedIndex);
+      }
+    } catch (err) {
+      this.status = '旋转失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private deleteSelected(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null || this.selectedIndex < 0) {
+      this.status = '请先选择一个组件';
+      return;
+    }
+    const removed: number = this.selectedIndex;
+    try {
+      if (editor.deleteComponent(removed)) {
+        this.recordEditAction();
+        this.clearSelection();
+        this.rebuildAfterEdit('已删除组件 #' + removed);
+      }
+    } catch (err) {
+      this.status = '删除失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private undoEdit(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null || this.historyActions.length === 0) {
+      this.status = '没有可撤销的编辑';
+      return;
+    }
+    const action: string = this.historyActions[this.historyActions.length - 1];
+    try {
+      if (action === ACTION_MERGE) {
+        const merger: CircProjectMerger | null = this.merger;
+        if (merger === null || !merger.undo()) {
+          this.status = '没有可撤销的编辑';
+          return;
+        }
+        this.historyActions.pop();
+        this.redoActions.push(ACTION_MERGE);
+        this.rebuildAfterEdit('已撤销合并');
+        return;
+      }
+      if (editor.undo()) {
+        this.historyActions.pop();
+        this.redoActions.push(ACTION_EDIT);
+        this.rebuildAfterEdit('已撤销');
+      } else {
+        this.status = '没有可撤销的编辑';
+      }
+    } catch (err) {
+      this.status = '撤销失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private redoEdit(): void {
+    const editor: CircProjectEditor | null = this.editor;
+    if (editor === null || this.redoActions.length === 0) {
+      this.status = '没有可重做的编辑';
+      return;
+    }
+    const action: string = this.redoActions[this.redoActions.length - 1];
+    try {
+      if (action === ACTION_MERGE) {
+        const merger: CircProjectMerger | null = this.merger;
+        if (merger === null || !merger.redo()) {
+          this.status = '没有可重做的编辑';
+          return;
+        }
+        this.redoActions.pop();
+        this.historyActions.push(ACTION_MERGE);
+        this.rebuildAfterEdit('已重做合并');
+        return;
+      }
+      if (editor.redo()) {
+        this.redoActions.pop();
+        this.historyActions.push(ACTION_EDIT);
+        this.rebuildAfterEdit('已重做');
+      } else {
+        this.status = '没有可重做的编辑';
+      }
+    } catch (err) {
+      this.status = '重做失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  private placeCatalogEntry(entry: CatalogEntry): void {
+    const editor: CircProjectEditor | null = this.editor;
+    const circuit: CircCircuit | null = this.circuit;
+    if (editor === null || circuit === null) {
+      this.status = '请先加载并进入编辑模式';
+      return;
+    }
+    try {
+      const libName: string = editor.resolveLibraryName(entry.library);
+      let worldX: number = 200;
+      let worldY: number = 200;
+      if (this.ready && this.canvasCtx.width > 0 && this.canvasCtx.height > 0) {
+        const center: CircPoint = this.toWorld(this.canvasCtx.width / 2, this.canvasCtx.height / 2);
+        worldX = center.x;
+        worldY = center.y;
+      }
+      const loc: CircPoint = { x: snapToGrid(worldX), y: snapToGrid(worldY) };
+      const attributes: Record<string, string> =
+        defaultComponentAttributes(circuit, entry.componentName);
+      const index: number = editor.addComponent(libName, entry.componentName, loc, attributes);
+      this.recordEditAction();
+      this.catalogOpen = false;
+      this.selectComponent(index);
+      this.rebuildAfterEdit('已放置 ' + entry.componentName + ' #' + index);
+    } catch (err) {
+      this.status = '放置失败：' + CircDocumentPanel.describe(err);
+    }
+  }
+
+  /**
+   * Rebuilds mapping + TimedSimulation for the edited circuit, restores input
+   * Pin states by original id (label fallback) and reports any failure.
+   */
+  private rebuildAfterEdit(message: string): void {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可用的电路工程';
+      return;
+    }
+    const oldMapping: CircuitMappingResult | null = this.mapping;
+    const savedPins: SavedPinState[] = oldMapping !== null ?
+      captureInputPinStates(oldMapping) : [];
+    const previousTicks: number = this.tickCount;
+    const previousMillis: number = this.elapsedMs;
+    const name: string = this.currentCircuitName();
+    this.stopAuto();
+    this.controller.bind(null, 1);
+    this.cancelEditDrag();
+    const circuit: CircCircuit | null = project.circuit(name);
+    if (circuit === null) {
+      this.status = '编辑后找不到当前电路';
+      this.redraw();
+      return;
+    }
+    this.circuit = circuit;
+    this.circuitNames = project.circuitNames();
+    let failureText: string = '';
+    try {
+      const mapping: CircuitMappingResult = mapExpandedProject(project, name);
+      const restore: PinRestoreResult = restoreInputPinStates(mapping, savedPins);
+      if (restore.failures.length > 0) {
+        failureText = restore.failures.join('、');
+      }
+      const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
+      const timed: TimedSimulation = new TimedSimulation(mapping);
+      timed.setTime(previousTicks, previousMillis);
+      this.mapping = mapping;
+      this.simulator = simulator;
+      this.timedSimulation = timed;
+      this.controller.bind(timed, CircDocumentPanel.clockHalfStepTicks(mapping));
+      this.computeWireNets();
+      this.simulation = null;
+      this.runSimulation();
+      this.tickCount = timed.ticks();
+      this.elapsedMs = timed.millis();
+      const suffix: string = failureText.length > 0 ?
+        '；Pin 状态未恢复：' + failureText : '';
+      if (this.status.startsWith('仿真失败') || this.status.startsWith('仿真振荡') ||
+        this.simText.startsWith('振荡') || this.simText === '仿真错误') {
+        this.status = this.status + '；' + message + suffix;
+      } else {
+        this.status = message + suffix;
+      }
+    } catch (err) {
+      this.timedSimulation = null;
+      this.simulation = null;
+      this.controller.bind(null, 1);
+      this.status = '编辑后映射失败：' + CircDocumentPanel.describe(err) + '（可撤销）';
+      this.simText = '映射失败';
+      this.outputText = 'S = -   C = -';
+    }
+    this.refreshSelectionFields();
+    this.syncHistoryState();
+    this.redraw();
+  }
+
   /** Opens a .circ document through CircFileStore's system picker. */
   async openFile(): Promise<void> {
     this.stopAuto();
@@ -254,6 +756,117 @@ export struct CircDocumentPanel {
         this.status = '已取消导出';
       } else {
         this.status = '导出失败：' + CircDocumentPanel.describe(err);
+      }
+    }
+  }
+
+  /** Picks another .circ and opens the source-circuit chooser for merging. */
+  async startMerge(): Promise<void> {
+    if (this.project === null || this.editor === null) {
+      this.status = '没有可合并的当前电路工程';
+      return;
+    }
+    const store: CircFileStore | null = this.ensureStore();
+    if (store === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.stopAuto();
+    try {
+      const sourceProject: CircProject | null = await store.pickAndReadProject();
+      if (sourceProject === null) {
+        this.status = '已取消合并';
+        return;
+      }
+      const choices: string[] = mergeCircuitChoices(sourceProject);
+      if (choices.length === 0) {
+        this.status = '合并失败：所选 .circ 不包含任何电路';
+        this.redraw();
+        return;
+      }
+      this.pendingMergeProject = sourceProject;
+      this.mergeCircuitNames = choices;
+      this.mergeSourceLabel = sourceProject.source.length > 0 ?
+        sourceProject.source + ' · 选择一个电路及依赖合并到当前工程' :
+        '选择一个电路及依赖合并到当前工程';
+      this.mergeChooser = true;
+      this.circuitChooser = false;
+      this.catalogOpen = false;
+      this.status = '请选择要合并的电路';
+    } catch (err) {
+      if (err instanceof CircFileError && err.kind === CircFileErrorKind.Cancelled) {
+        this.status = '已取消合并';
+      } else {
+        this.status = '合并失败：' + describeMergeFailure(err);
+      }
+    }
+    this.redraw();
+  }
+
+  private cancelMerge(): void {
+    this.pendingMergeProject = null;
+    this.mergeCircuitNames = [];
+    this.mergeSourceLabel = '';
+    this.mergeChooser = false;
+    this.status = '已取消合并';
+    this.redraw();
+  }
+
+  private confirmMerge(circuitName: string): void {
+    const sourceProject: CircProject | null = this.pendingMergeProject;
+    const project: CircProject | null = this.project;
+    this.pendingMergeProject = null;
+    this.mergeCircuitNames = [];
+    this.mergeSourceLabel = '';
+    this.mergeChooser = false;
+    if (sourceProject === null || project === null || this.editor === null) {
+      this.status = '合并失败：当前工程已不可用';
+      this.redraw();
+      return;
+    }
+    if (this.merger === null) {
+      this.merger = new CircProjectMerger(project);
+    }
+    try {
+      const result: MergeResult = this.merger.merge(sourceProject, circuitName);
+      this.historyActions.push(ACTION_MERGE);
+      this.redoActions.length = 0;
+      this.stopAuto();
+      this.rebuildAfterEdit(formatMergeMessage(result));
+    } catch (err) {
+      this.status = '合并失败：' + describeMergeFailure(err);
+      this.redraw();
+    }
+  }
+
+  /** Exports the current circuit plus its recursive dependencies as one .circ. */
+  async exportSubcircuitFile(): Promise<void> {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const store: CircFileStore | null = this.ensureStore();
+    if (store === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    try {
+      const circuitName: string = this.circuit !== null ? this.circuit.name : '';
+      const exported: CircProject = exportSubcircuitProject(project, circuitName);
+      const rootName: string = exported.mainName;
+      const uri: string | null = await store.pickAndWriteProject(exported,
+        suggestCircFileName(rootName));
+      if (uri === null) {
+        this.status = '已取消导出子电路';
+        return;
+      }
+      this.status = formatExportMessage(exported, rootName);
+    } catch (err) {
+      if (err instanceof CircFileError && err.kind === CircFileErrorKind.Cancelled) {
+        this.status = '已取消导出子电路';
+      } else {
+        this.status = '导出子电路失败：' + describeMergeFailure(err);
       }
     }
   }
@@ -655,19 +1268,54 @@ export struct CircDocumentPanel {
     ctx.scale(this.zoom, this.zoom);
     this.drawWires(ctx, circuit);
     this.drawComponents(ctx, circuit);
+    if (this.editMode && this.selectedIndex >= 0 &&
+      this.selectedIndex < circuit.components.length) {
+      const selected: CircComponent = circuit.components[this.selectedIndex];
+      const loc: CircPoint = this.displayLoc(selected, this.selectedIndex);
+      const box: EditBox = editComponentBox(selected, loc);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fbbf24';
+      this.roundRect(ctx, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 6);
+      ctx.stroke();
+    }
     ctx.restore();
+  }
+
+  private displayLoc(component: CircComponent, index: number): CircPoint {
+    if (this.editMode && index === this.dragIndex && this.dragLoc !== null) {
+      return this.dragLoc;
+    }
+    return component.loc;
   }
 
   private applyProject(project: CircProject, circuitName: string, okMessage: string): void {
     this.stopAuto();
     this.controller.bind(null, 1);
+    this.cancelEditDrag();
+    this.clearSelection();
+    this.editMode = false;
+    this.catalogOpen = false;
+    this.mergeChooser = false;
+    this.pendingMergeProject = null;
+    this.mergeCircuitNames = [];
+    this.mergeSourceLabel = '';
+    this.hexChoiceIds = [];
+    this.hexMemory = null;
+    this.historyActions.length = 0;
+    this.redoActions.length = 0;
+    let targetName: string = circuitName.length > 0 ? circuitName : project.mainName;
+    if (project.circuit(targetName) === null) {
+      targetName = project.mainName;
+    }
     try {
-      const mapping: CircuitMappingResult = mapExpandedProject(project, circuitName);
+      const mapping: CircuitMappingResult = mapExpandedProject(project, targetName);
       const simulator: Simulator = new Simulator(mapping.nets, mapping.nodes());
+      this.editor = new CircProjectEditor(project, targetName);
+      this.merger = new CircProjectMerger(project);
       this.project = project;
       this.circuitNames = project.circuitNames();
       this.circuitChooser = false;
-      this.circuit = project.circuit(circuitName.length > 0 ? circuitName : project.mainName);
+      this.circuit = project.circuit(targetName);
       if (this.circuit === null) {
         this.circuit = project.mainCircuit();
       }
@@ -684,13 +1332,19 @@ export struct CircDocumentPanel {
       if (!this.status.startsWith('仿真失败') && !this.simText.startsWith('振荡')) {
         this.status = okMessage + '：' + (this.circuit !== null ? this.circuit.name : '');
       }
+      this.syncHistoryState();
       this.fitView();
     } catch (err) {
       this.timedSimulation = null;
       this.simulation = null;
+      this.editor = null;
+      this.merger = null;
+      this.historyActions.length = 0;
+      this.redoActions.length = 0;
       this.controller.bind(null, 1);
       this.tickCount = 0;
       this.elapsedMs = 0;
+      this.syncHistoryState();
       this.status = '映射失败：' + CircDocumentPanel.describe(err);
       this.simText = '映射失败';
       this.outputText = 'S = -   C = -';
@@ -769,6 +1423,7 @@ export struct CircDocumentPanel {
     const touches: TouchObject[] = event.touches;
     if (event.type === TouchType.Down) {
       if (touches.length >= 2) {
+        this.cancelEditDrag();
         this.beginPinch(touches);
         return;
       }
@@ -778,6 +1433,9 @@ export struct CircDocumentPanel {
         this.lastX = touches[0].x;
         this.lastY = touches[0].y;
         this.moved = false;
+        if (this.editMode) {
+          this.beginEditTouch(touches[0].x, touches[0].y);
+        }
       }
       return;
     }
@@ -799,9 +1457,13 @@ export struct CircDocumentPanel {
           }
         }
         if (this.moved) {
-          this.panX += tx - this.lastX;
-          this.panY += ty - this.lastY;
-          this.redraw();
+          if (this.editMode && this.dragIndex >= 0) {
+            this.updateEditDrag(tx, ty);
+          } else {
+            this.panX += tx - this.lastX;
+            this.panY += ty - this.lastY;
+            this.redraw();
+          }
         }
         this.lastX = tx;
         this.lastY = ty;
@@ -820,7 +1482,23 @@ export struct CircDocumentPanel {
         }
         return;
       }
-      if (event.type === TouchType.Up && !this.moved) {
+      if (event.type === TouchType.Cancel) {
+        this.cancelEditDrag();
+        this.moved = false;
+        this.redraw();
+        return;
+      }
+      if (this.moved) {
+        if (this.editMode && this.dragIndex >= 0) {
+          this.finishEditDrag();
+        }
+        this.moved = false;
+        return;
+      }
+      if (this.editMode) {
+        this.cancelEditDrag();
+        this.handleEditTap(this.downX, this.downY);
+      } else {
         this.handleTap(this.downX, this.downY);
       }
       this.moved = false;
@@ -881,8 +1559,11 @@ export struct CircDocumentPanel {
   }
 
   private pinBox(component: CircComponent): Box {
+    return this.pinBoxAt(component, component.loc);
+  }
+
+  private pinBoxAt(component: CircComponent, loc: CircPoint): Box {
     const facing: string = CircDocumentPanel.attr(component, 'facing', 'east');
-    const loc: CircPoint = component.loc;
     if (facing === 'west') {
       return { x: loc.x, y: loc.y - 20, w: 44, h: 40 };
     }
@@ -957,12 +1638,13 @@ export struct CircDocumentPanel {
     const components: CircComponent[] = circuit.components;
     for (let i: number = 0; i < components.length; i++) {
       const component: CircComponent = components[i];
+      const loc: CircPoint = this.displayLoc(component, i);
       if (component.name === 'Pin') {
-        this.drawPin(ctx, component, i);
+        this.drawPin(ctx, component, i, loc);
       } else if (component.name === 'Probe') {
-        this.drawProbe(ctx, component, i);
+        this.drawProbe(ctx, component, i, loc);
       } else {
-        this.drawGate(ctx, component, i);
+        this.drawGate(ctx, component, i, loc);
       }
     }
   }
@@ -1003,8 +1685,9 @@ export struct CircDocumentPanel {
     return value.toBinaryString();
   }
 
-  private drawPin(ctx: CanvasRenderer, component: CircComponent, index: number): void {
-    const box: Box = this.pinBox(component);
+  private drawPin(ctx: CanvasRenderer, component: CircComponent, index: number,
+    loc: CircPoint): void {
+    const box: Box = this.pinBoxAt(component, loc);
     const text: string = this.componentValueText(index);
     const isInput: boolean = CircDocumentPanel.attr(component, 'output', 'false') !== 'true' &&
       CircDocumentPanel.attr(component, 'type', 'input') !== 'output';
@@ -1027,15 +1710,15 @@ export struct CircDocumentPanel {
     ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 12);
 
     ctx.beginPath();
-    ctx.arc(component.loc.x, component.loc.y, 4, 0, Math.PI * 2);
+    ctx.arc(loc.x, loc.y, 4, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
   }
 
-  private drawProbe(ctx: CanvasRenderer, component: CircComponent, index: number): void {
+  private drawProbe(ctx: CanvasRenderer, component: CircComponent, index: number,
+    loc: CircPoint): void {
     const text: string = this.componentValueText(index);
     const color: string = CircDocumentPanel.valueColor(text);
-    const loc: CircPoint = component.loc;
     ctx.beginPath();
     ctx.arc(loc.x + 26, loc.y, 16, 0, Math.PI * 2);
     ctx.fillStyle = '#111c2e';
@@ -1053,8 +1736,8 @@ export struct CircDocumentPanel {
     ctx.fillText(CircDocumentPanel.attr(component, 'label', ''), loc.x + 26, loc.y + 26);
   }
 
-  private drawGate(ctx: CanvasRenderer, component: CircComponent, index: number): void {
-    const loc: CircPoint = component.loc;
+  private drawGate(ctx: CanvasRenderer, component: CircComponent, index: number,
+    loc: CircPoint): void {
     const text: string = this.componentValueText(index);
     const color: string = CircDocumentPanel.valueColor(text);
     const name: string = component.name;
@@ -1137,6 +1820,7 @@ export struct CircDocumentPanel {
         project: this.project,
         circuitName: this.currentCircuitName(),
         onBack: (): void => {
+          this.stopAuto();
           this.analysisMode = '';
         }
       })
@@ -1145,9 +1829,60 @@ export struct CircDocumentPanel {
         project: this.project as CircProject,
         circuitName: this.currentCircuitName(),
         onBack: (): void => {
+          this.stopAuto();
           this.analysisMode = '';
         }
       })
+    } else if (this.analysisMode === 'test' && this.project !== null) {
+      TestVectorPanel({
+        project: this.project,
+        circuitName: this.currentCircuitName(),
+        onBack: (): void => {
+          this.analysisMode = '';
+        }
+      })
+    } else if (this.analysisMode === 'hex' && this.project !== null) {
+      Column() {
+        Row({ space: 10 }) {
+          Text('← 返回')
+            .fontSize(13)
+            .fontColor('#cbd5e1')
+            .backgroundColor('#111c2e')
+            .borderRadius(9)
+            .padding(8)
+            .onClick(() => {
+              this.analysisMode = '';
+              this.hexMemory = null;
+            })
+          Text('存储器 HEX 编辑')
+            .fontSize(17)
+            .fontColor('#e2e8f0')
+        }
+        .width('100%')
+        .padding(10)
+        if (this.hexMemory === null) {
+          Text('选择要编辑的 RAM / ROM')
+            .fontSize(14)
+            .fontColor('#cbd5e1')
+            .padding(12)
+          ForEach(this.hexChoiceIds, (id: string) => {
+            Text(id)
+              .fontSize(14)
+              .fontColor('#7dd3fc')
+              .width('100%')
+              .padding(12)
+              .onClick(() => {
+                this.selectHexMemory(id);
+              })
+          }, (id: string) => id)
+        } else {
+          HexEditorPanel({ memory: this.hexMemory })
+            .layoutWeight(1)
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor('#0b1220')
     } else {
     Column() {
       Row() {
@@ -1205,7 +1940,23 @@ export struct CircDocumentPanel {
       .alignItems(VerticalAlign.Center)
       .padding({ left: 16, right: 16, bottom: 6 })
 
-      if (this.circuitChooser) {
+      if (this.mergeChooser) {
+        Column() {
+          CircCircuitChoicePanel({
+            title: '合并另一 .circ 的电路',
+            subtitle: this.mergeSourceLabel,
+            names: this.mergeCircuitNames,
+            onPick: (name: string): void => {
+              this.confirmMerge(name);
+            },
+            onCancel: (): void => {
+              this.cancelMerge();
+            }
+          })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (this.circuitChooser) {
         Scroll() {
           Column() {
             ForEach(this.circuitNames, (name: string) => {
@@ -1221,6 +1972,18 @@ export struct CircDocumentPanel {
           }
           .width('100%')
         }
+        .layoutWeight(1)
+      } else if (this.editMode && this.catalogOpen) {
+        Column() {
+          CircCatalogPanel({
+            entries: this.catalogEntries,
+            errorText: this.catalogError,
+            onPick: (entry: CatalogEntry): void => {
+              this.placeCatalogEntry(entry);
+            }
+          })
+        }
+        .width('100%')
         .layoutWeight(1)
       } else {
         Canvas(this.canvasCtx)
@@ -1238,6 +2001,91 @@ export struct CircDocumentPanel {
           .onTouch((event: TouchEvent) => {
             this.handleTouch(event);
           })
+      }
+
+      if (this.editMode && !this.catalogOpen) {
+        Column() {
+          if (this.selectedIndex >= 0) {
+            CircPropertyPanel({
+              selectedIndex: this.selectedIndex,
+              componentName: this.selectedName,
+              labelValue: this.labelValue,
+              facingValue: this.facingValue,
+              widthValue: this.widthValue,
+              inputsValue: this.inputsValue,
+              onLabelChange: (value: string): void => {
+                this.labelValue = value;
+              },
+              onFacingChange: (value: string): void => {
+                this.facingValue = value;
+              },
+              onWidthChange: (value: string): void => {
+                this.widthValue = value;
+              },
+              onInputsChange: (value: string): void => {
+                this.inputsValue = value;
+              },
+              onApply: (): void => {
+                this.applyComponentEdits();
+              },
+              onRotate: (): void => {
+                this.rotateSelected();
+              },
+              onDelete: (): void => {
+                this.deleteSelected();
+              }
+            })
+          } else {
+            Text('编辑模式：点选组件可拖动/旋转/编辑属性，点“目录”放置新器件')
+              .fontSize(12)
+              .fontColor('#8fa2ba')
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ left: 16, right: 16, top: 16 })
+          }
+        }
+        .width('100%')
+        .height(160)
+        .backgroundColor('#111c2e')
+        .border({ width: { top: 1, bottom: 1 }, color: '#23334d' })
+      }
+
+      if (this.editMode) {
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+          CircActionButton({
+            label: '撤销',
+            onTap: (): void => {
+              this.undoEdit();
+            }
+          })
+          CircActionButton({
+            label: '重做',
+            onTap: (): void => {
+              this.redoEdit();
+            }
+          })
+          CircActionButton({
+            label: '目录',
+            highlighted: this.catalogOpen,
+            onTap: (): void => {
+              this.toggleCatalog();
+            }
+          })
+          CircActionButton({
+            label: '旋转',
+            onTap: (): void => {
+              this.rotateSelected();
+            }
+          })
+          CircActionButton({
+            label: '删除',
+            onTap: (): void => {
+              this.deleteSelected();
+            }
+          })
+        }
+        .width('100%')
+        .padding({ left: 13, right: 13, top: 2 })
       }
 
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
@@ -1306,9 +2154,21 @@ export struct CircDocumentPanel {
           }
         })
         CircActionButton({
+          label: '合并',
+          onTap: (): void => {
+            this.startMerge();
+          }
+        })
+        CircActionButton({
           label: '导出',
           onTap: (): void => {
             this.exportFile();
+          }
+        })
+        CircActionButton({
+          label: '导出子电路',
+          onTap: (): void => {
+            this.exportSubcircuitFile();
           }
         })
         CircActionButton({
@@ -1345,9 +2205,28 @@ export struct CircDocumentPanel {
           }
         })
         CircActionButton({
+          label: '测试',
+          onTap: (): void => {
+            this.openAnalysis('test');
+          }
+        })
+        CircActionButton({
+          label: 'HEX',
+          onTap: (): void => {
+            this.openHexEditor();
+          }
+        })
+        CircActionButton({
           label: '图片',
           onTap: (): void => {
             this.exportImage();
+          }
+        })
+        CircActionButton({
+          label: this.editMode ? '退出编辑' : '编辑',
+          highlighted: this.editMode,
+          onTap: (): void => {
+            this.toggleEditMode();
           }
         })
       }

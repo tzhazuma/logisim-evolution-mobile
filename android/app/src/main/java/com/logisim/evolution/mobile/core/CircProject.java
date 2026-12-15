@@ -28,7 +28,59 @@ public final class CircProject {
     }
 
     /** A library declaration from the {@code <lib>} element. */
-    public record Library(String desc, String name) {
+    public static final class Library {
+        private final String desc;
+        private final String name;
+        private final Map<String, String> extraAttributes;
+        private final List<XmlNode> extraChildren;
+
+        public Library(String desc, String name) {
+            this(desc, name, Map.of(), List.of());
+        }
+
+        Library(String desc, String name, Map<String, String> extraAttributes,
+                List<XmlNode> extraChildren) {
+            this.desc = desc == null ? "" : desc;
+            this.name = Objects.requireNonNull(name, "name");
+            this.extraAttributes = copyAttributes(
+                    extraAttributes == null ? Map.of() : extraAttributes);
+            this.extraChildren = copyList(
+                    extraChildren == null ? List.of() : extraChildren, "extraChildren");
+        }
+
+        public String desc() {
+            return desc;
+        }
+
+        public String name() {
+            return name;
+        }
+
+        public Map<String, String> extraAttributes() {
+            return extraAttributes;
+        }
+
+        public List<XmlNode> extraChildren() {
+            return extraChildren;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Library library && desc.equals(library.desc)
+                    && name.equals(library.name)
+                    && extraAttributes.equals(library.extraAttributes)
+                    && extraChildren.equals(library.extraChildren);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(desc, name, extraAttributes, extraChildren);
+        }
+
+        @Override
+        public String toString() {
+            return "Library{desc=" + desc + ", name=" + name + "}";
+        }
     }
 
     private final Map<String, String> attributes;
@@ -36,6 +88,8 @@ public final class CircProject {
     private final List<Library> libraries;
     private final List<Circuit> circuits;
     private final List<XmlPart> parts;
+    private final Map<String, String> mainExtraAttributes;
+    private final List<XmlNode> mainExtraChildren;
 
     CircProject(Map<String, String> attributes, String mainCircuitName, List<Circuit> circuits) {
         this(attributes, mainCircuitName, List.of(), circuits);
@@ -48,6 +102,12 @@ public final class CircProject {
 
     CircProject(Map<String, String> attributes, String mainCircuitName,
             List<Library> libraries, List<Circuit> circuits, List<XmlPart> parts) {
+        this(attributes, mainCircuitName, libraries, circuits, parts, Map.of(), List.of());
+    }
+
+    CircProject(Map<String, String> attributes, String mainCircuitName,
+            List<Library> libraries, List<Circuit> circuits, List<XmlPart> parts,
+            Map<String, String> mainExtraAttributes, List<XmlNode> mainExtraChildren) {
         this.attributes = copyAttributes(attributes);
         this.mainCircuitName = mainCircuitName;
         this.libraries = copyList(libraries, "libraries");
@@ -55,6 +115,10 @@ public final class CircProject {
         this.parts = parts == null
                 ? defaultProjectParts(this.mainCircuitName, this.libraries.size(), this.circuits.size())
                 : copyList(parts, "parts");
+        this.mainExtraAttributes = copyAttributes(
+                mainExtraAttributes == null ? Map.of() : mainExtraAttributes);
+        this.mainExtraChildren = copyList(
+                mainExtraChildren == null ? List.of() : mainExtraChildren, "mainExtraChildren");
     }
 
     private static List<XmlPart> defaultProjectParts(String mainCircuitName,
@@ -88,6 +152,14 @@ public final class CircProject {
 
     public List<Circuit> circuits() {
         return circuits;
+    }
+
+    public Map<String, String> mainExtraAttributes() {
+        return mainExtraAttributes;
+    }
+
+    public List<XmlNode> mainExtraChildren() {
+        return mainExtraChildren;
     }
 
     /** Unknown or comment child nodes of {@code <project>}, in document order. */

@@ -42,6 +42,75 @@
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
+    <TextView
+        android:id="@+id/circ_edit_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel_dark"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="6dp"
+        android:text="@string/circ_edit_hint"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_panel"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <Button
+                android:id="@+id/btn_circ_edit"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_edit_button" />
+
+            <Button
+                android:id="@+id/btn_circ_undo"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_undo" />
+
+            <Button
+                android:id="@+id/btn_circ_redo"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_redo" />
+
+            <Button
+                android:id="@+id/btn_circ_delete"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_delete" />
+
+            <Button
+                android:id="@+id/btn_circ_rotate"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_rotate" />
+
+            <Button
+                android:id="@+id/btn_circ_props"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_props" />
+
+            <Button
+                android:id="@+id/btn_circ_catalog"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_catalog" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -111,6 +180,18 @@
                 android:text="@string/circ_export" />
 
             <Button
+                android:id="@+id/btn_circ_merge"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_merge" />
+
+            <Button
+                android:id="@+id/btn_circ_export_sub"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_export_sub" />
+
+            <Button
                 android:id="@+id/btn_circ_image"
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
@@ -133,6 +214,18 @@
                 style="@style/Widget.LogisimMobile.Button"
                 android:layout_width="wrap_content"
                 android:text="@string/circ_wave" />
+
+            <Button
+                android:id="@+id/btn_circ_test_vector"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_test_vector" />
+
+            <Button
+                android:id="@+id/btn_circ_hex"
+                style="@style/Widget.LogisimMobile.Button"
+                android:layout_width="wrap_content"
+                android:text="@string/circ_hex" />
 
             <Button
                 android:id="@+id/btn_circ_back"

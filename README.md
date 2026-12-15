@@ -9,10 +9,10 @@
 - 原生读取、写出和仿真 Logisim Evolution `.circ` 工程，保留未知 XML、工具栏和选项。
 - 上游目录中的 198 个可放置器件均可在两端建立默认仿真模型；逐器件属性变体和行为验收仍在继续。
 - 64 位四态信号、确定性事件传播、多比特总线、分线器、多驱动冲突和振荡检测。
-- 时序与存储器件、32/64 位浮点、TTL、受限 HDL/Tcl 和 SoC 模型。
-- 多电路切换、子电路展开、独立实例状态、Clock/POR 时间步进。
-- 真值表、布尔表达式与 Quine-McCluskey 最小化、1–4 变量 Karnaugh 图、带信号过滤和时间游标的 Chronogram、CSV 导出。
-- 触控编辑、标签、复制/粘贴、组件移动、撤销/重做、仿真速度与时间控制、保存恢复、完整电路 PNG 导出。
+- 时序与存储器件、8/16/32/64 位浮点、TTL、受限 HDL/BLIF/Tcl 和 SoC 模型。
+- 多电路切换、子电路展开、独立实例状态、Clock/POR 时间步进、项目合并与独立子电路导出。
+- 真值表、布尔表达式与 Quine-McCluskey 最小化、1–4 变量 Karnaugh 图、带采集选项和 WaveDrom 的 Chronogram、信号过滤、游标和 CSV 导出。
+- 测试向量组合/顺序执行、RAM/ROM HEX 编辑、触控结构编辑、标签、复制/粘贴、旋转、属性、撤销/重做、仿真速度与时间控制、完整电路 PNG 导出。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
 共享旧版 JSON 格式见 [`shared/circuit-schema.json`](shared/circuit-schema.json)，`.circ` 回归样例见 [`shared/examples/`](shared/examples/)。当前完成项、限制和剩余工作以 [`docs/remaining-tasks.md`](docs/remaining-tasks.md) 为准。

@@ -106,6 +106,8 @@ public final class CircXmlReader {
         final var circuits = new ArrayList<CircProject.Circuit>();
         final var parts = new ArrayList<CircProject.XmlPart>();
         String mainCircuitName = null;
+        Map<String, String> mainExtraAttributes = Map.of();
+        List<CircProject.XmlNode> mainExtraChildren = List.of();
 
         event = parser.next();
         while (event != XmlPullParser.END_TAG) {
@@ -127,16 +129,36 @@ public final class CircXmlReader {
                                 throw new IOException(
                                         "Malformed .circ: <lib> is missing the name attribute");
                             }
-                            libraries.add(new CircProject.Library(
-                                    desc == null ? "" : desc, name));
+                            final var node = captureElement(parser, 0);
+                            final var extraAttributes = new LinkedHashMap<>(node.attributes());
+                            extraAttributes.remove("desc");
+                            extraAttributes.remove("name");
+                            final var children = new ArrayList<CircProject.XmlNode>();
+                            for (final var child : node.children()) {
+                                if (child.kind() != CircProject.XmlNode.Kind.TEXT
+                                        || !isWhitespace(child.text())) {
+                                    children.add(child);
+                                }
+                            }
+                            libraries.add(new CircProject.Library(desc == null ? "" : desc, name,
+                                    extraAttributes, children));
                             parts.add(CircProject.XmlPart.library(libraries.size() - 1));
-                            skipElement(parser);
                         }
                         case "main" -> {
-                            mainCircuitName = emptyToNull(
-                                    parser.getAttributeValue(null, "name"));
+                            final var node = captureElement(parser, 0);
+                            mainCircuitName = emptyToNull(node.attributes().get("name"));
+                            final var extras = new LinkedHashMap<>(node.attributes());
+                            extras.remove("name");
+                            mainExtraAttributes = extras;
+                            final var children = new ArrayList<CircProject.XmlNode>();
+                            for (final var child : node.children()) {
+                                if (child.kind() != CircProject.XmlNode.Kind.TEXT
+                                        || !isWhitespace(child.text())) {
+                                    children.add(child);
+                                }
+                            }
+                            mainExtraChildren = children;
                             parts.add(CircProject.XmlPart.main());
-                            skipElement(parser);
                         }
                         default -> parts.add(CircProject.XmlPart.xml(captureElement(parser, 0)));
                     }
@@ -176,7 +198,8 @@ public final class CircXmlReader {
             }
             trailing = parser.next();
         }
-        return new CircProject(attributes, mainCircuitName, libraries, circuits, parts);
+        return new CircProject(attributes, mainCircuitName, libraries, circuits, parts,
+                mainExtraAttributes, mainExtraChildren);
     }
 
     private static CircProject.Circuit parseCircuit(XmlPullParser parser)

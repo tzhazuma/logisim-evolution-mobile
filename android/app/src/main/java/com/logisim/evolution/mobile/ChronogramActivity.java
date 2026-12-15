@@ -17,15 +17,21 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.ChronogramOptions;
+import com.logisim.evolution.mobile.core.ChronogramSampler;
 import com.logisim.evolution.mobile.core.CircFileStore;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
@@ -33,6 +39,7 @@ import com.logisim.evolution.mobile.core.SignalTrace;
 import com.logisim.evolution.mobile.core.SubcircuitExpander;
 import com.logisim.evolution.mobile.core.TimedSimulation;
 import com.logisim.evolution.mobile.core.Value;
+import com.logisim.evolution.mobile.core.WaveDromExporter;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -41,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -86,6 +94,11 @@ public final class ChronogramActivity extends Activity {
         }
     }
 
+    private enum ExportFormat {
+        CSV,
+        WAVEDROM
+    }
+
     private static final class Signal {
         final String name;
         final String componentId;
@@ -117,11 +130,17 @@ public final class ChronogramActivity extends Activity {
     private String filterQuery = "";
     private long cursorTick = -1L;
     private boolean exportVisibleOnly;
+    private ExportFormat exportFormat = ExportFormat.CSV;
+
+    private ChronogramOptions.Config options = ChronogramOptions.defaults();
+    private final List<String> clockIds = new ArrayList<>();
+    private final Map<String, String> clockNames = new LinkedHashMap<>();
 
     private String projectLabel = "";
     private CircSimulationMapper.MappingResult mapping;
     private TimedSimulation timed;
     private long tick;
+    private Value lastClockValue;
     private boolean running;
     private boolean limitReached;
     private boolean loaded;
@@ -216,7 +235,8 @@ public final class ChronogramActivity extends Activity {
         findViewById(R.id.btn_chrono_clear).setOnClickListener(view -> clearTrace());
         findViewById(R.id.btn_chrono_zoom_out).setOnClickListener(view -> canvas.zoomBy(0.75f));
         findViewById(R.id.btn_chrono_zoom_in).setOnClickListener(view -> canvas.zoomBy(1.33f));
-        findViewById(R.id.btn_chrono_export).setOnClickListener(view -> exportCsv());
+        findViewById(R.id.btn_chrono_export).setOnClickListener(view -> showExportDialog());
+        findViewById(R.id.btn_chrono_options).setOnClickListener(view -> showOptionsDialog());
         findViewById(R.id.btn_chrono_signals).setOnClickListener(view -> showSignalDialog());
         findViewById(R.id.btn_chrono_clear_filter)
                 .setOnClickListener(view -> filterInput.setText(""));
@@ -272,12 +292,36 @@ public final class ChronogramActivity extends Activity {
             }
             final String displayName = label == null ? "" : label;
             final List<Signal> built = buildSignals(mapped);
+            final List<String> clocks = new ArrayList<>();
+            final Map<String, String> clockLabels = new LinkedHashMap<>();
+            int clockIndex = 0;
+            for (String id : mapped.clockIds()) {
+                final var info = mapped.info(id);
+                clockIndex++;
+                final String clockLabel = info != null && info.label() != null
+                        && !info.label().isEmpty() ? info.label() : "Clock " + clockIndex;
+                clocks.add(id);
+                clockLabels.put(id, clockLabel);
+            }
+            String selectedClock = options.clockSource();
+            if (selectedClock != null && !clocks.contains(selectedClock)) {
+                selectedClock = null;
+            }
+            if (selectedClock == null && clocks.size() == 1) {
+                selectedClock = clocks.get(0);
+            }
+            final ChronogramOptions.Config loadedOptions = options.withClockSource(selectedClock);
             final TimedSimulation simulation = new TimedSimulation(mapped);
             final TimedSimulation.Snapshot initial = simulation.resetTime();
             synchronized (simLock) {
                 projectLabel = displayName;
                 mapping = mapped;
                 timed = simulation;
+                options = loadedOptions;
+                clockIds.clear();
+                clockIds.addAll(clocks);
+                clockNames.clear();
+                clockNames.putAll(clockLabels);
                 signals.clear();
                 signals.addAll(built);
                 selectedKeys.clear();
@@ -290,6 +334,7 @@ public final class ChronogramActivity extends Activity {
                 histories.clear();
                 lastValues.clear();
                 tick = initial.ticks();
+                lastClockValue = readClockValueLocked(initial);
                 limitReached = false;
                 loaded = true;
                 recordSnapshotLocked(initial);
@@ -367,8 +412,42 @@ public final class ChronogramActivity extends Activity {
         }
         final TimedSimulation.Snapshot snapshot = timed.advanceTime(1, 1);
         tick = snapshot.ticks();
-        recordSnapshotLocked(snapshot);
+        final Value clockNow = readClockValueLocked(snapshot);
+        final boolean record = ChronogramSampler.shouldRecord(
+                options, clockNow, lastClockValue);
+        lastClockValue = clockNow;
+        if (record) {
+            recordSnapshotLocked(snapshot);
+        }
         return true;
+    }
+
+    private Value readClockValueLocked(TimedSimulation.Snapshot snapshot) {
+        if (mapping == null || snapshot == null) {
+            return null;
+        }
+        final String source = options.clockSource();
+        if (source == null || source.isEmpty()) {
+            return null;
+        }
+        final var port = mapping.port(source, "out");
+        if (port == null) {
+            return null;
+        }
+        return snapshot.result().value(port.netId());
+    }
+
+    private ChronogramOptions.Error optionErrorLocked() {
+        return ChronogramOptions.validate(options, clockIds);
+    }
+
+    private String optionErrorMessage(ChronogramOptions.Error error) {
+        return switch (error) {
+            case HISTORY_LIMIT_RANGE -> getString(R.string.chrono_options_history_error,
+                    ChronogramOptions.MIN_HISTORY_LIMIT, ChronogramOptions.MAX_HISTORY_LIMIT);
+            case CLOCK_SOURCE_REQUIRED -> getString(R.string.chrono_options_clock_required);
+            case CLOCK_SOURCE_UNKNOWN -> getString(R.string.chrono_options_clock_unknown);
+        };
     }
 
     private int countUniqueNets() {
@@ -404,9 +483,13 @@ public final class ChronogramActivity extends Activity {
                     .add(new SignalTrace.Sample(snapshot.ticks(), netId, value));
             lastValues.put(netId, value);
         }
+        if (ChronogramModel.trimHistories(histories, options.historyLimit())) {
+            ChronogramModel.rebuildTrace(trace, histories);
+        }
     }
 
     private void toggleRun() {
+        ChronogramOptions.Error error = null;
         synchronized (simLock) {
             if (!loaded) {
                 return;
@@ -418,11 +501,19 @@ public final class ChronogramActivity extends Activity {
                 updateStatus();
                 return;
             }
-            if (limitReached || tick >= MAX_TICKS) {
+            error = optionErrorLocked();
+            if (error != null) {
+                // Report below without holding simLock.
+            } else if (limitReached || tick >= MAX_TICKS) {
                 Toast.makeText(this, "已达上限，请先清空", Toast.LENGTH_SHORT).show();
                 return;
+            } else {
+                running = true;
             }
-            running = true;
+        }
+        if (error != null) {
+            Toast.makeText(this, optionErrorMessage(error), Toast.LENGTH_SHORT).show();
+            return;
         }
         updateStartButton();
         updateStatus();
@@ -430,11 +521,19 @@ public final class ChronogramActivity extends Activity {
     }
 
     private void singleStep() {
+        ChronogramOptions.Error optionError = null;
         synchronized (simLock) {
             if (!loaded) {
                 return;
             }
-            running = false;
+            optionError = optionErrorLocked();
+            if (optionError == null) {
+                running = false;
+            }
+        }
+        if (optionError != null) {
+            Toast.makeText(this, optionErrorMessage(optionError), Toast.LENGTH_SHORT).show();
+            return;
         }
         handler.removeCallbacks(tickRunnable);
         updateStartButton();
@@ -480,9 +579,11 @@ public final class ChronogramActivity extends Activity {
                     tick = 0;
                     cursorTick = -1L;
                     limitReached = false;
+                    lastClockValue = null;
                     if (timed != null) {
                         final TimedSimulation.Snapshot initial = timed.resetTime();
                         tick = initial.ticks();
+                        lastClockValue = readClockValueLocked(initial);
                         recordSnapshotLocked(initial);
                     }
                 }
@@ -520,6 +621,222 @@ public final class ChronogramActivity extends Activity {
         updateStatus();
         updateCursorInfo();
         canvas.invalidate();
+    }
+
+    private String clockDisplayName(String id) {
+        if (id == null || id.isEmpty()) {
+            return getString(R.string.chrono_options_clock_source_none);
+        }
+        return clockNames.getOrDefault(id, id);
+    }
+
+    private void applyOptions(ChronogramOptions.Config next) {
+        synchronized (simLock) {
+            final String previousSource = options.clockSource();
+            options = next;
+            if (!Objects.equals(previousSource, next.clockSource())) {
+                lastClockValue = null;
+            }
+            if (ChronogramModel.trimHistories(histories, next.historyLimit())) {
+                ChronogramModel.rebuildTrace(trace, histories);
+            }
+        }
+        updateStatus();
+        updateCursorInfo();
+        canvas.invalidate();
+    }
+
+    private void showOptionsDialog() {
+        final ChronogramOptions.Config current;
+        final List<String> clocks;
+        final Map<String, String> names;
+        synchronized (simLock) {
+            current = options;
+            clocks = new ArrayList<>(clockIds);
+            names = new LinkedHashMap<>(clockNames);
+        }
+        final float density = getResources().getDisplayMetrics().density;
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding((int) (20f * density), (int) (8f * density),
+                (int) (20f * density), (int) (4f * density));
+
+        final TextView modeLabel = new TextView(this);
+        modeLabel.setText(R.string.chrono_options_mode_label);
+        modeLabel.setTextColor(COLOR_TEXT);
+        content.addView(modeLabel);
+
+        final RadioGroup modeGroup = new RadioGroup(this);
+        modeGroup.setOrientation(RadioGroup.HORIZONTAL);
+        final RadioButton stepRadio = new RadioButton(this);
+        stepRadio.setText(R.string.chrono_options_mode_step);
+        stepRadio.setTextColor(COLOR_TEXT);
+        final RadioButton realRadio = new RadioButton(this);
+        realRadio.setText(R.string.chrono_options_mode_real);
+        realRadio.setTextColor(COLOR_TEXT);
+        final RadioButton clockRadio = new RadioButton(this);
+        clockRadio.setText(R.string.chrono_options_mode_clock);
+        clockRadio.setTextColor(COLOR_TEXT);
+        modeGroup.addView(stepRadio);
+        modeGroup.addView(realRadio);
+        modeGroup.addView(clockRadio);
+        if (current.mode() == ChronogramOptions.Mode.CLOCK) {
+            clockRadio.setChecked(true);
+        } else if (current.mode() == ChronogramOptions.Mode.REAL) {
+            realRadio.setChecked(true);
+        } else {
+            stepRadio.setChecked(true);
+        }
+        content.addView(modeGroup);
+
+        final CheckBox fineCheck = new CheckBox(this);
+        fineCheck.setText(R.string.chrono_options_fine);
+        fineCheck.setTextColor(COLOR_TEXT);
+        fineCheck.setChecked(current.granularity() == ChronogramOptions.Granularity.FINE);
+        content.addView(fineCheck);
+
+        final TextView clockSourceLabel = new TextView(this);
+        clockSourceLabel.setText(R.string.chrono_options_clock_source_label);
+        clockSourceLabel.setTextColor(COLOR_TEXT);
+        content.addView(clockSourceLabel);
+
+        final Button clockSourceButton = new Button(this);
+        final String[] pickedClock = {current.clockSource()};
+        clockSourceButton.setText(clockDisplayName(pickedClock[0]));
+        clockSourceButton.setOnClickListener(view -> {
+            if (clocks.isEmpty()) {
+                Toast.makeText(this, R.string.chrono_options_clock_source_missing,
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final String[] labels = new String[clocks.size()];
+            for (int i = 0; i < clocks.size(); i++) {
+                labels[i] = names.getOrDefault(clocks.get(i), clocks.get(i));
+            }
+            int checked = clocks.indexOf(pickedClock[0]);
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.chrono_options_clock_source_title)
+                    .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                        pickedClock[0] = clocks.get(which);
+                        clockSourceButton.setText(labels[which]);
+                        dialog.dismiss();
+                    })
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .show();
+        });
+        content.addView(clockSourceButton);
+
+        final TextView disciplineLabel = new TextView(this);
+        disciplineLabel.setText(R.string.chrono_options_discipline_label);
+        disciplineLabel.setTextColor(COLOR_TEXT);
+        content.addView(disciplineLabel);
+
+        final String[] disciplineLabels = {
+                getString(R.string.chrono_options_discipline_dual),
+                getString(R.string.chrono_options_discipline_rising),
+                getString(R.string.chrono_options_discipline_falling),
+                getString(R.string.chrono_options_discipline_high),
+                getString(R.string.chrono_options_discipline_low)
+        };
+        final Spinner disciplineSpinner = new Spinner(this);
+        final ArrayAdapter<String> disciplineAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, disciplineLabels);
+        disciplineAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        disciplineSpinner.setAdapter(disciplineAdapter);
+        disciplineSpinner.setSelection(current.discipline().ordinal());
+        content.addView(disciplineSpinner);
+
+        final TextView historyLabel = new TextView(this);
+        historyLabel.setText(R.string.chrono_options_history_label);
+        historyLabel.setTextColor(COLOR_TEXT);
+        content.addView(historyLabel);
+
+        final CheckBox unlimitedCheck = new CheckBox(this);
+        unlimitedCheck.setText(R.string.chrono_options_history_unlimited);
+        unlimitedCheck.setTextColor(COLOR_TEXT);
+        unlimitedCheck.setChecked(current.historyLimit() == ChronogramOptions.UNLIMITED_HISTORY);
+        content.addView(unlimitedCheck);
+
+        final EditText limitInput = new EditText(this);
+        limitInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        limitInput.setSingleLine(true);
+        limitInput.setTextColor(COLOR_TEXT);
+        limitInput.setHint(String.valueOf(ChronogramOptions.DEFAULT_HISTORY_LIMIT));
+        limitInput.setText(String.valueOf(current.historyLimit() == ChronogramOptions.UNLIMITED_HISTORY
+                ? ChronogramOptions.DEFAULT_HISTORY_LIMIT : current.historyLimit()));
+        limitInput.setEnabled(!unlimitedCheck.isChecked());
+        content.addView(limitInput);
+
+        final TextView historyHint = new TextView(this);
+        historyHint.setText(getString(R.string.chrono_options_history_hint,
+                ChronogramOptions.MIN_HISTORY_LIMIT, ChronogramOptions.MAX_HISTORY_LIMIT));
+        historyHint.setTextColor(COLOR_TEXT_DIM);
+        historyHint.setTextSize(11f);
+        content.addView(historyHint);
+
+        unlimitedCheck.setOnCheckedChangeListener((button, checked) ->
+                limitInput.setEnabled(!checked));
+
+        final ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.chrono_options_title)
+                .setView(scroll)
+                .setPositiveButton(R.string.dialog_confirm, null)
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    final int historyLimit;
+                    if (unlimitedCheck.isChecked()) {
+                        historyLimit = ChronogramOptions.UNLIMITED_HISTORY;
+                    } else {
+                        try {
+                            historyLimit = ChronogramOptions.parseHistoryLimit(
+                                    limitInput.getText().toString());
+                        } catch (IllegalArgumentException error) {
+                            Toast.makeText(this, getString(
+                                    R.string.chrono_options_history_error,
+                                    ChronogramOptions.MIN_HISTORY_LIMIT,
+                                    ChronogramOptions.MAX_HISTORY_LIMIT),
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                    }
+                    final ChronogramOptions.Mode mode = clockRadio.isChecked()
+                            ? ChronogramOptions.Mode.CLOCK
+                            : realRadio.isChecked()
+                                    ? ChronogramOptions.Mode.REAL
+                                    : ChronogramOptions.Mode.STEP;
+                    if (mode == ChronogramOptions.Mode.CLOCK
+                            && (pickedClock[0] == null || pickedClock[0].isEmpty())
+                            && clocks.size() == 1) {
+                        pickedClock[0] = clocks.get(0);
+                    }
+                    final ChronogramOptions.Discipline discipline =
+                            ChronogramOptions.Discipline.values()[
+                                    Math.max(0, disciplineSpinner.getSelectedItemPosition())];
+                    final ChronogramOptions.Config next = new ChronogramOptions.Config(
+                            mode,
+                            fineCheck.isChecked()
+                                    ? ChronogramOptions.Granularity.FINE
+                                    : ChronogramOptions.Granularity.COARSE,
+                            discipline,
+                            pickedClock[0] == null || pickedClock[0].isEmpty()
+                                    ? null : pickedClock[0],
+                            historyLimit);
+                    final ChronogramOptions.Error error =
+                            ChronogramOptions.validate(next, clocks);
+                    if (error != null) {
+                        Toast.makeText(this, optionErrorMessage(error),
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    applyOptions(next);
+                    dialog.dismiss();
+                }));
+        dialog.show();
     }
 
     private void updateCursorInfo() {
@@ -639,7 +956,7 @@ public final class ChronogramActivity extends Activity {
                 .show();
     }
 
-    private void exportCsv() {
+    private void showExportDialog() {
         final int visibleCount;
         synchronized (simLock) {
             if (!loaded) {
@@ -662,26 +979,30 @@ public final class ChronogramActivity extends Activity {
                 return;
             }
         }
-        final String[] options = {
-                getString(R.string.chrono_export_visible) + " (" + visibleCount + ")",
-                getString(R.string.chrono_export_all)
+        final String[] formats = {
+                getString(R.string.chrono_export_csv_visible) + " (" + visibleCount + ")",
+                getString(R.string.chrono_export_csv_all),
+                getString(R.string.chrono_export_wavedrom_visible) + " (" + visibleCount + ")",
+                getString(R.string.chrono_export_wavedrom_all)
         };
         new AlertDialog.Builder(this)
                 .setTitle(R.string.chrono_export_title)
-                .setItems(options, (dialog, which) -> {
-                    exportVisibleOnly = which == 0;
+                .setItems(formats, (dialog, which) -> {
+                    exportFormat = which >= 2 ? ExportFormat.WAVEDROM : ExportFormat.CSV;
+                    exportVisibleOnly = which == 0 || which == 2;
                     launchExport();
                 })
                 .show();
     }
 
     private void launchExport() {
+        final boolean json = exportFormat == ExportFormat.WAVEDROM;
         final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/csv")
+                .setType(json ? "application/json" : "text/csv")
                 .putExtra(Intent.EXTRA_TITLE, (projectLabel.isEmpty() ? "chronogram" : projectLabel)
                         + (exportVisibleOnly ? "-visible" : "")
-                        + "-chronogram.csv");
+                        + (json ? "-chronogram.json" : "-chronogram.csv"));
         startActivityForResult(intent, REQUEST_EXPORT);
     }
 
@@ -693,26 +1014,42 @@ public final class ChronogramActivity extends Activity {
             return;
         }
         final Uri uri = data.getData();
-        final String csv;
+        final boolean json = exportFormat == ExportFormat.WAVEDROM;
+        final String payload;
         synchronized (simLock) {
-            if (exportVisibleOnly) {
+            if (json) {
+                final List<Signal> exported = exportVisibleOnly
+                        ? visibleSignalsLocked() : new ArrayList<>(signals);
+                final List<WaveDromExporter.Column> columns = new ArrayList<>();
+                for (Signal signal : exported) {
+                    columns.add(new WaveDromExporter.Column(
+                            signal.name, signal.netId, signal.width));
+                }
+                final SignalTrace.TimeRange range = trace.timeRange();
+                final long startTick = range == null ? 0L : range.start();
+                final long endTick = Math.max(tick, range == null ? 0L : range.end());
+                payload = WaveDromExporter.buildJson(histories, columns,
+                        startTick, endTick, 1L, projectLabel);
+            } else if (exportVisibleOnly) {
                 final Set<Integer> netIds = new LinkedHashSet<>();
                 for (Signal signal : visibleSignalsLocked()) {
                     netIds.add(signal.netId);
                 }
-                csv = ChronogramModel.csvForNets(histories, netIds);
+                payload = ChronogramModel.csvForNets(histories, netIds);
             } else {
-                csv = trace.toCsv();
+                payload = trace.toCsv();
             }
         }
         io.execute(() -> {
             try {
-                store.writeText(uri, csv);
+                store.writeText(uri, payload);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
-                    Toast.makeText(this, R.string.chrono_export_done,
+                    Toast.makeText(this,
+                            json ? R.string.chrono_export_json_done
+                                    : R.string.chrono_export_done,
                             Toast.LENGTH_SHORT).show();
                 });
             } catch (IOException | RuntimeException error) {
@@ -757,6 +1094,13 @@ public final class ChronogramActivity extends Activity {
                     builder.append(" · 筛选无匹配");
                 }
             }
+            builder.append(" · ").append(modeStatusLabelLocked());
+            if (options.historyLimit() == ChronogramOptions.UNLIMITED_HISTORY) {
+                builder.append(" · ").append(getString(R.string.chrono_status_history_unlimited));
+            } else {
+                builder.append(" · ").append(getString(
+                        R.string.chrono_status_history, options.historyLimit()));
+            }
             if (running) {
                 builder.append(" · 运行中");
             }
@@ -766,6 +1110,18 @@ public final class ChronogramActivity extends Activity {
             text = builder.toString();
         }
         updateStatus(text);
+    }
+
+    private String modeStatusLabelLocked() {
+        final boolean fine = options.granularity() == ChronogramOptions.Granularity.FINE;
+        return switch (options.mode()) {
+            case STEP -> getString(fine ? R.string.chrono_status_step_fine
+                    : R.string.chrono_status_step_coarse);
+            case REAL -> getString(fine ? R.string.chrono_status_real_fine
+                    : R.string.chrono_status_real_coarse);
+            case CLOCK -> getString(fine ? R.string.chrono_status_clock_fine
+                    : R.string.chrono_status_clock_coarse);
+        };
     }
 
     private void updateStatus(String text) {

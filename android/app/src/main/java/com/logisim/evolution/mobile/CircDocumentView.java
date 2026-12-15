@@ -22,6 +22,15 @@ public final class CircDocumentView extends View {
 
     public interface Listener {
         void onInputPinTapped(CircProject.Component component);
+
+        default void onComponentSelected(int index, CircProject.Component component) {
+        }
+
+        default void onComponentMoved(int index, int newX, int newY) {
+        }
+
+        default void onCanvasTapped(float worldX, float worldY) {
+        }
     }
 
     private static final float MIN_SCALE = 0.2f;
@@ -29,6 +38,7 @@ public final class CircDocumentView extends View {
     private static final int MAX_EXPORT_SIDE = 2048;
     private static final int MAX_EXPORT_PIXELS = 4_000_000;
     private static final float EXPORT_PADDING = 32f;
+    private static final int GRID = 10;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -48,6 +58,15 @@ public final class CircDocumentView extends View {
     private float lastY;
     private boolean moved;
     private boolean multiTouch;
+    private boolean editMode;
+    private boolean placementMode;
+    private int selectedIndex = -1;
+    private int pressedIndex = -1;
+    private boolean draggingComponent;
+    private int dragStartX;
+    private int dragStartY;
+    private int dragPreviewX;
+    private int dragPreviewY;
 
     public CircDocumentView(Context context) {
         this(context, null);
@@ -83,6 +102,8 @@ public final class CircDocumentView extends View {
     public void setCircuit(CircProject.Circuit circuit) {
         this.circuit = circuit;
         componentValues.clear();
+        selectedIndex = -1;
+        clearDragState();
         needsFit = true;
         if (getWidth() > 0 && getHeight() > 0) {
             fitToContent();
@@ -90,8 +111,49 @@ public final class CircDocumentView extends View {
         invalidate();
     }
 
+    /** Replaces the rendered circuit while keeping pan/zoom, used after edits. */
+    public void setCircuitKeepViewport(CircProject.Circuit circuit) {
+        this.circuit = circuit;
+        componentValues.clear();
+        if (selectedIndex >= (circuit == null ? 0 : circuit.components().size())) {
+            selectedIndex = -1;
+        }
+        clearDragState();
+        needsFit = false;
+        invalidate();
+    }
+
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    public void setEditMode(boolean editMode) {
+        this.editMode = editMode;
+        if (!editMode) {
+            clearDragState();
+        }
+        invalidate();
+    }
+
+    public boolean isEditMode() {
+        return editMode;
+    }
+
+    /** When armed, a tap anywhere reports a canvas coordinate for component placement. */
+    public void setPlacementMode(boolean placementMode) {
+        this.placementMode = placementMode;
+        if (placementMode) {
+            clearDragState();
+        }
+    }
+
+    public void setSelectedIndex(int selectedIndex) {
+        this.selectedIndex = selectedIndex;
+        invalidate();
+    }
+
+    public int selectedIndex() {
+        return selectedIndex;
     }
 
     public void setComponentValue(int componentIndex, Value value) {
@@ -151,7 +213,9 @@ public final class CircDocumentView extends View {
         if (circuit == null) {
             return;
         }
-        drawScene(canvas, circuit, componentValues, scale, offsetX, offsetY, paint, text);
+        drawScene(canvas, circuit, componentValues, scale, offsetX, offsetY, paint, text,
+                selectedIndex, draggingComponent ? pressedIndex : -1,
+                dragPreviewX, dragPreviewY);
     }
 
     /** Immutable capture of the visible circuit; safe to rasterize off the UI thread. */
@@ -193,7 +257,8 @@ public final class CircDocumentView extends View {
                 Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
                 text.setColor(0xffe2e8f0);
                 text.setTextAlign(Paint.Align.CENTER);
-                drawScene(target, circuit, values, renderScale, offsetX, offsetY, paint, text);
+                drawScene(target, circuit, values, renderScale, offsetX, offsetY, paint, text,
+                        -1, -1, 0, 0);
                 return bitmap;
             } catch (RuntimeException | OutOfMemoryError error) {
                 bitmap.recycle();
@@ -247,7 +312,8 @@ public final class CircDocumentView extends View {
 
     private static void drawScene(Canvas canvas, CircProject.Circuit circuit,
             Map<Integer, Value> values, float scale, float offsetX, float offsetY,
-            Paint paint, Paint text) {
+            Paint paint, Paint text, int selectedIndex, int dragIndex,
+            int dragX, int dragY) {
         canvas.save();
         canvas.translate(offsetX, offsetY);
         canvas.scale(scale, scale);
@@ -258,17 +324,27 @@ public final class CircDocumentView extends View {
             canvas.drawLine(wire.from().x(), wire.from().y(), wire.to().x(), wire.to().y(), paint);
         }
         for (var i = 0; i < circuit.components().size(); i++) {
-            drawComponent(canvas, circuit.components().get(i), values.get(i), paint, text);
+            final var component = circuit.components().get(i);
+            final boolean dragging = i == dragIndex;
+            final int x = dragging ? dragX : component.x();
+            final int y = dragging ? dragY : component.y();
+            drawComponent(canvas, component, x, y, values.get(i), i == selectedIndex,
+                    paint, text);
         }
         canvas.restore();
     }
 
     private static RectF componentBounds(CircProject.Component component) {
+        return componentBounds(component, component.x(), component.y());
+    }
+
+    private static RectF componentBounds(CircProject.Component component, int pointX,
+            int pointY) {
         boolean pin = "Pin".equals(component.name());
         float halfWidth = pin ? 30f : 40f;
         float halfHeight = pin ? 15f : 25f;
-        float centerX = component.x();
-        float centerY = component.y();
+        float centerX = pointX;
+        float centerY = pointY;
         String facing = component.attribute("facing");
         if ("east".equals(facing) || facing == null) {
             centerX -= halfWidth;
@@ -284,16 +360,18 @@ public final class CircDocumentView extends View {
     }
 
     private static void drawComponent(Canvas canvas, CircProject.Component component,
-            Value value, Paint paint, Paint text) {
+            int pointX, int pointY, Value value, boolean selected, Paint paint, Paint text) {
         boolean pin = "Pin".equals(component.name());
         boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
-        RectF bounds = componentBounds(component);
+        RectF bounds = componentBounds(component, pointX, pointY);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(outputPin ? 0xff172554 : pin ? 0xff14532d : 0xff1e293b);
         canvas.drawRoundRect(bounds, 5f, 5f, paint);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(0xff94a3b8);
+        paint.setStrokeWidth(selected ? 3f : 2f);
+        paint.setColor(selected ? 0xff38bdf8 : 0xff94a3b8);
         canvas.drawRoundRect(bounds, 5f, 5f, paint);
+        paint.setStrokeWidth(2f);
         String label = component.attribute("label");
         if (label == null || label.isEmpty()) {
             label = component.name().replace(" Gate", "");
@@ -305,7 +383,7 @@ public final class CircDocumentView extends View {
         canvas.drawText(label, bounds.centerX(), bounds.centerY() + 4f, text);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xff38bdf8);
-        canvas.drawCircle(component.x(), component.y(), 3f, paint);
+        canvas.drawCircle(pointX, pointY, 3f, paint);
     }
 
     @Override
@@ -319,11 +397,24 @@ public final class CircDocumentView extends View {
                 downY = lastY = y;
                 moved = false;
                 multiTouch = false;
+                clearDragState();
+                if (editMode && !placementMode && circuit != null) {
+                    pressedIndex = findComponentAt(toWorldX(x), toWorldY(y));
+                    if (pressedIndex >= 0) {
+                        final var component = circuit.components().get(pressedIndex);
+                        dragStartX = component.x();
+                        dragStartY = component.y();
+                        dragPreviewX = dragStartX;
+                        dragPreviewY = dragStartY;
+                    }
+                }
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN -> {
                 multiTouch = true;
                 moved = true;
+                draggingComponent = false;
+                pressedIndex = -1;
                 return true;
             }
             case MotionEvent.ACTION_MOVE -> {
@@ -331,27 +422,78 @@ public final class CircDocumentView extends View {
                     moved = true;
                 }
                 if (moved) {
-                    offsetX += x - lastX;
-                    offsetY += y - lastY;
-                    invalidate();
+                    if (editMode && !placementMode && !multiTouch && pressedIndex >= 0
+                            && circuit != null && pressedIndex < circuit.components().size()) {
+                        draggingComponent = true;
+                        dragPreviewX = snapGrid(dragStartX + (x - downX) / scale);
+                        dragPreviewY = snapGrid(dragStartY + (y - downY) / scale);
+                        invalidate();
+                    } else {
+                        offsetX += x - lastX;
+                        offsetY += y - lastY;
+                        invalidate();
+                    }
                 }
                 lastX = x;
                 lastY = y;
                 return true;
             }
             case MotionEvent.ACTION_UP -> {
+                final float worldX = toWorldX(x);
+                final float worldY = toWorldY(y);
+                final boolean wasDragging = draggingComponent;
+                final int dragIndex = pressedIndex;
+                final int newX = dragPreviewX;
+                final int newY = dragPreviewY;
+                clearDragState();
                 if (!moved && !multiTouch && listener != null) {
-                    CircProject.Component pin = findInputPin(toWorldX(x), toWorldY(y));
-                    if (pin != null) {
-                        listener.onInputPinTapped(pin);
+                    if (editMode) {
+                        if (placementMode) {
+                            listener.onCanvasTapped(worldX, worldY);
+                        } else if (circuit != null) {
+                            final int hit = findComponentAt(worldX, worldY);
+                            if (hit >= 0) {
+                                listener.onComponentSelected(hit, circuit.components().get(hit));
+                            } else {
+                                listener.onCanvasTapped(worldX, worldY);
+                            }
+                        }
+                    } else {
+                        CircProject.Component pin = findInputPin(worldX, worldY);
+                        if (pin != null) {
+                            listener.onInputPinTapped(pin);
+                        }
                     }
+                } else if (wasDragging && !multiTouch && listener != null && dragIndex >= 0) {
+                    listener.onComponentMoved(dragIndex, newX, newY);
                 }
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL -> {
+                clearDragState();
                 return true;
             }
             default -> {
                 return true;
             }
         }
+    }
+
+    private void clearDragState() {
+        pressedIndex = -1;
+        draggingComponent = false;
+    }
+
+    private int findComponentAt(float x, float y) {
+        if (circuit == null) {
+            return -1;
+        }
+        for (int i = circuit.components().size() - 1; i >= 0; i--) {
+            if (componentBounds(circuit.components().get(i)).contains(x, y)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private CircProject.Component findInputPin(float x, float y) {
@@ -382,6 +524,10 @@ public final class CircDocumentView extends View {
 
     private float toWorldY(float y) {
         return (y - offsetY) / scale;
+    }
+
+    private static int snapGrid(float value) {
+        return Math.round(value / GRID) * GRID;
     }
 
     private static float clamp(float value, float min, float max) {
