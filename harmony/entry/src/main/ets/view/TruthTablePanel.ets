@@ -8,6 +8,10 @@ import {
 } from '../core/CircSimulationMapper';
 import { mapExpandedProject } from '../core/ExpandedProjectMapper';
 import { Simulator, SimulationResult } from '../core/Simulator';
+import {
+  ColumnExpression,
+  deriveBooleanExpressions
+} from '../core/BooleanExpression';
 import { MAX_TRUTH_TABLE_INPUTS, Row as TruthTableRow, TruthTable } from '../core/TruthTable';
 import { Value } from '../core/Value';
 
@@ -29,6 +33,26 @@ class OutputColumn {
     this.label = label;
     this.width = width;
     this.netId = netId;
+  }
+}
+
+class ExpressionItem {
+  readonly label: string;
+  readonly expression: string;
+  readonly available: boolean;
+  readonly minimized: boolean;
+  readonly message: string;
+  readonly termCount: number;
+  readonly literalCount: number;
+
+  constructor(source: ColumnExpression) {
+    this.label = source.label;
+    this.expression = source.expression;
+    this.available = source.available;
+    this.minimized = source.minimized;
+    this.message = source.message;
+    this.termCount = source.termCount;
+    this.literalCount = source.literalCount;
   }
 }
 
@@ -115,6 +139,7 @@ export struct TruthTablePanel {
   @State inputColumns: string[] = [];
   @State outputColumns: string[] = [];
   @State rows: TableRowData[] = [];
+  @State expressions: ExpressionItem[] = [];
   @State showChooser: boolean = false;
   @State cellWidth: number = 64;
   @State tableWidth: number = 0;
@@ -149,6 +174,7 @@ export struct TruthTablePanel {
     this.inputColumns = [];
     this.outputColumns = [];
     this.rows = [];
+    this.expressions = [];
     this.tableWidth = 0;
 
     const project: CircProject | null = this.project;
@@ -293,9 +319,16 @@ export struct TruthTablePanel {
       }
       const cellWidth: number = Math.min(220, Math.max(56, maxChars * 9 + 14));
 
+      const derived: ColumnExpression[] = deriveBooleanExpressions(table);
+      const expressionItems: ExpressionItem[] = new Array<ExpressionItem>(derived.length);
+      for (let i: number = 0; i < derived.length; i++) {
+        expressionItems[i] = new ExpressionItem(derived[i]);
+      }
+
       this.inputColumns = inputNames;
       this.outputColumns = outputNames;
       this.rows = tableRows;
+      this.expressions = expressionItems;
       this.cellWidth = cellWidth;
       this.tableWidth = cellWidth * (inputNames.length + outputNames.length) + 2;
       this.status = '已生成 ' + tableRows.length + ' 行 · ' + inputNames.length +
@@ -426,11 +459,83 @@ export struct TruthTablePanel {
         .width('92%')
       } else {
         Column() {
-          Text('输出逐位显示 0 / 1 / X / E；表达式：当前内核未提供逻辑表达式生成接口')
+          Text('输出逐位显示 0 / 1 / X / E；下方按输出列给出布尔表达式（SOP）')
             .fontSize(11)
             .fontColor('#7c8ba1')
             .width('100%')
             .padding({ left: 16, right: 16, bottom: 6 })
+
+          Column() {
+            Text('布尔表达式（逐输出列）')
+              .fontSize(12)
+              .fontWeight(600)
+              .fontColor('#94a3b8')
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 8, bottom: 4 })
+            Scroll() {
+              Column() {
+                ForEach(this.expressions, (item: ExpressionItem, index: number) => {
+                  Column() {
+                    Row() {
+                      Text(item.label)
+                        .fontSize(12)
+                        .fontWeight(600)
+                        .fontColor('#cbd5e1')
+                        .layoutWeight(1)
+                      if (item.available && !item.minimized) {
+                        Text('未最小化')
+                          .fontSize(10)
+                          .fontColor('#fbbf24')
+                          .backgroundColor('#3a2f14')
+                          .borderRadius(6)
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      }
+                    }
+                    .width('100%')
+
+                    if (item.available) {
+                      Text(item.label + ' = ' + item.expression)
+                        .fontSize(13)
+                        .fontColor('#7dd3fc')
+                        .lineHeight(20)
+                        .width('100%')
+                        .wordBreak(WordBreak.BREAK_ALL)
+                        .margin({ top: 4 })
+                      if (item.message.length > 0) {
+                        Text(item.message)
+                          .fontSize(10)
+                          .fontColor('#fbbf24')
+                          .width('100%')
+                          .wordBreak(WordBreak.BREAK_ALL)
+                          .margin({ top: 2 })
+                      }
+                    } else {
+                      Text('无法生成：' + item.message)
+                        .fontSize(12)
+                        .fontColor('#fbbf24')
+                        .lineHeight(18)
+                        .width('100%')
+                        .wordBreak(WordBreak.BREAK_ALL)
+                        .margin({ top: 4 })
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .border({ width: { bottom: 1 }, color: BORDER_COLOR })
+                }, (item: ExpressionItem, index: number) => index + ':' + item.label)
+              }
+              .width('100%')
+            }
+            .scrollable(ScrollDirection.Vertical)
+            .scrollBar(BarState.Auto)
+            .constraintSize({ maxHeight: 180 })
+            .width('100%')
+          }
+          .width('100%')
+          .margin({ left: 16, right: 16, bottom: 8 })
+          .backgroundColor(PANEL_COLOR)
+          .border({ width: 1, color: BORDER_COLOR })
+          .borderRadius(10)
 
           Scroll() {
             Column() {

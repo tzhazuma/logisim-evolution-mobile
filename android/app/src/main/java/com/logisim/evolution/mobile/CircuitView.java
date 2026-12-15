@@ -26,6 +26,8 @@ public class CircuitView extends View {
         void onCircuitUpdated(Circuit circuit, CircuitSimulator.Result result);
 
         void onEditingStateChanged(Mode mode, ComponentType addType);
+
+        void onHistoryChanged(boolean canUndo, boolean canRedo);
     }
 
     private static final int COLOR_BG = 0xFF0F172A;
@@ -63,6 +65,7 @@ public class CircuitView extends View {
     private Circuit circuit;
     private CircuitSimulator.Result simulation;
     private Listener listener;
+    private final CircuitHistory history = new CircuitHistory(CircuitHistory.DEFAULT_LIMIT);
 
     private Mode mode = Mode.SELECT;
     private ComponentType addType;
@@ -75,6 +78,8 @@ public class CircuitView extends View {
     private CircuitComponent selected;
     private CircuitComponent wireSource;
     private CircuitComponent dragging;
+    private Circuit dragSnapshot;
+    private String dragComponentId;
     private float dragOffsetX;
     private float dragOffsetY;
 
@@ -147,12 +152,28 @@ public class CircuitView extends View {
     }
 
     public void setCircuit(Circuit circuit) {
-        this.circuit = circuit;
+        history.clear();
+        installCircuit(circuit, true);
+        notifyHistoryChanged();
+    }
+
+    /** Replaces the circuit as a single undoable edit (clear/reset). */
+    public void applyEdit(Circuit newCircuit) {
+        if (circuit != null) {
+            history.record(circuit);
+        }
+        installCircuit(newCircuit, true);
+        notifyHistoryChanged();
+    }
+
+    private void installCircuit(Circuit newCircuit, boolean fit) {
+        this.circuit = newCircuit;
         this.selected = null;
         this.wireSource = null;
         this.dragging = null;
-        this.needsFit = true;
-        if (getWidth() > 0 && getHeight() > 0) {
+        clearDragSnapshot();
+        this.needsFit = fit;
+        if (fit && getWidth() > 0 && getHeight() > 0) {
             fitToContent();
             needsFit = false;
         }
@@ -161,6 +182,89 @@ public class CircuitView extends View {
 
     public Circuit getCircuit() {
         return circuit;
+    }
+
+    public boolean canUndo() {
+        return history.canUndo();
+    }
+
+    public boolean canRedo() {
+        return history.canRedo();
+    }
+
+    public boolean undo() {
+        if (circuit == null) {
+            return false;
+        }
+        Circuit previous = history.undo(circuit);
+        if (previous == null) {
+            return false;
+        }
+        restoreCircuit(previous);
+        return true;
+    }
+
+    public boolean redo() {
+        if (circuit == null) {
+            return false;
+        }
+        Circuit next = history.redo(circuit);
+        if (next == null) {
+            return false;
+        }
+        restoreCircuit(next);
+        return true;
+    }
+
+    private void restoreCircuit(Circuit restored) {
+        String selectedId = selected == null ? null : selected.id;
+        String wireSourceId = wireSource == null ? null : wireSource.id;
+        circuit = restored;
+        dragging = null;
+        clearDragSnapshot();
+        selected = restored.findComponent(selectedId);
+        wireSource = restored.findComponent(wireSourceId);
+        recompute();
+        notifyHistoryChanged();
+    }
+
+    private void recordEdit(Circuit snapshot) {
+        history.record(snapshot);
+        notifyHistoryChanged();
+    }
+
+    private void notifyHistoryChanged() {
+        if (listener != null) {
+            listener.onHistoryChanged(history.canUndo(), history.canRedo());
+        }
+    }
+
+    private void clearDragSnapshot() {
+        dragSnapshot = null;
+        dragComponentId = null;
+    }
+
+    private void restoreDragPosition() {
+        if (dragSnapshot != null && dragComponentId != null && circuit != null) {
+            CircuitComponent original = dragSnapshot.findComponent(dragComponentId);
+            CircuitComponent current = circuit.findComponent(dragComponentId);
+            if (original != null && current != null) {
+                current.x = original.x;
+                current.y = original.y;
+            }
+        }
+        clearDragSnapshot();
+    }
+
+    private boolean dragPositionChanged() {
+        if (dragSnapshot == null || dragComponentId == null || circuit == null) {
+            return false;
+        }
+        CircuitComponent original = dragSnapshot.findComponent(dragComponentId);
+        CircuitComponent current = circuit.findComponent(dragComponentId);
+        return original != null && current != null
+                && (Double.compare(original.x, current.x) != 0
+                || Double.compare(original.y, current.y) != 0);
     }
 
     public Mode getMode() {
@@ -516,10 +620,13 @@ public class CircuitView extends View {
                 moved = false;
                 multiTouch = false;
                 dragging = null;
+                clearDragSnapshot();
                 if (mode == Mode.SELECT && addType == null && circuit != null) {
                     CircuitComponent hit = hitComponent(previewX, previewY);
                     if (hit != null) {
                         dragging = hit;
+                        dragSnapshot = circuit.copy();
+                        dragComponentId = hit.id;
                         dragOffsetX = (float) hit.x - previewX;
                         dragOffsetY = (float) hit.y - previewY;
                     }
@@ -527,6 +634,10 @@ public class CircuitView extends View {
                 return true;
 
             case MotionEvent.ACTION_POINTER_DOWN:
+                if (dragging != null) {
+                    restoreDragPosition();
+                    invalidate();
+                }
                 dragging = null;
                 multiTouch = true;
                 moved = true;
@@ -566,19 +677,31 @@ public class CircuitView extends View {
 
             case MotionEvent.ACTION_POINTER_UP:
                 dragging = null;
+                clearDragSnapshot();
                 multiTouch = false;
                 moved = true;
                 return true;
 
             case MotionEvent.ACTION_UP:
                 if (!moved && !multiTouch) {
+                    dragging = null;
+                    clearDragSnapshot();
                     handleTap(x, y);
+                } else {
+                    if (dragging != null && dragSnapshot != null && dragPositionChanged()) {
+                        recordEdit(dragSnapshot);
+                    }
+                    clearDragSnapshot();
+                    dragging = null;
                 }
-                dragging = null;
                 multiTouch = false;
                 return true;
 
             case MotionEvent.ACTION_CANCEL:
+                if (dragging != null) {
+                    restoreDragPosition();
+                    invalidate();
+                }
                 dragging = null;
                 multiTouch = false;
                 return true;
@@ -611,6 +734,7 @@ public class CircuitView extends View {
             if (addType == ComponentType.INPUT) {
                 component.value = false;
             }
+            recordEdit(circuit);
             circuit.addComponent(component);
             selected = component;
             recompute();
@@ -693,6 +817,7 @@ public class CircuitView extends View {
         }
 
         int existingDrivers = circuit.connectionCountTo(hit.id, port);
+        recordEdit(circuit);
         circuit.connections.add(new Connection(wireSource.id, hit.id, port));
         wireSource = null;
         selected = hit;
@@ -706,6 +831,7 @@ public class CircuitView extends View {
     private void handleDeleteTap(float x, float y) {
         CircuitComponent hit = hitComponent(x, y);
         if (hit != null) {
+            recordEdit(circuit);
             circuit.removeComponent(hit.id);
             if (selected == hit) {
                 selected = null;
@@ -720,6 +846,7 @@ public class CircuitView extends View {
         }
         int connectionIndex = hitConnection(x, y);
         if (connectionIndex >= 0) {
+            recordEdit(circuit);
             circuit.removeConnectionAt(connectionIndex);
             recompute();
             notifyEditingState();

@@ -190,6 +190,21 @@ export class CircuitCanvas {
     this.redraw();
   }
 
+  /** Refreshes canvas state after engine undo/redo without stale selection refs. */
+  afterHistoryChange(message: string): void {
+    this.dragComp = null;
+    this.dragging = false;
+    this.moved = false;
+    this.pendingSource = '';
+    if (this.selectedId.length > 0 && this.engine.findById(this.selectedId) === undefined) {
+      this.selectedId = '';
+    }
+    this.onStatus(message);
+    this.onChanged();
+    this.onZoom(this.zoom);
+    this.redraw();
+  }
+
   /* ---------------- touch ---------------- */
 
   handleTouch(event: TouchEvent): void {
@@ -232,7 +247,11 @@ export class CircuitCanvas {
         }
         return;
       }
-      this.endSingle();
+      if (event.type === TouchType.Cancel) {
+        this.cancelSingle();
+      } else {
+        this.endSingle();
+      }
     }
   }
 
@@ -265,9 +284,14 @@ export class CircuitCanvas {
     }
     if (this.moved) {
       if (this.dragComp !== null) {
+        if (!this.dragging) {
+          if (!this.engine.beginDrag(this.dragComp.id)) {
+            return;
+          }
+          this.dragging = true;
+        }
         this.dragComp.x = Math.round(this.dragOriginX + (touch.x - this.downX) / this.zoom);
         this.dragComp.y = Math.round(this.dragOriginY + (touch.y - this.downY) / this.zoom);
-        this.dragging = true;
       } else {
         this.panX += touch.x - this.lastX;
         this.panY += touch.y - this.lastY;
@@ -286,14 +310,35 @@ export class CircuitCanvas {
     if (!wasMoved) {
       this.handleTap(this.downX, this.downY);
     } else if (wasDragging) {
+      this.engine.endDrag();
       this.onChanged();
       this.onStatus('元件位置已更新');
+      this.redraw();
+    }
+  }
+
+  private cancelSingle(): void {
+    const wasDragging: boolean = this.dragging;
+    this.moved = false;
+    this.dragging = false;
+    this.dragComp = null;
+    if (wasDragging) {
+      this.engine.cancelDrag();
+      this.onChanged();
+      this.onStatus('已取消拖动');
+      this.redraw();
     }
   }
 
   private beginPinch(touches: TouchObject[]): void {
+    if (this.dragging) {
+      this.engine.cancelDrag();
+      this.onChanged();
+      this.redraw();
+    }
     this.pinching = true;
     this.dragComp = null;
+    this.dragging = false;
     this.moved = true;
     const dx: number = touches[0].x - touches[1].x;
     const dy: number = touches[0].y - touches[1].y;

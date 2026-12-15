@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -20,6 +21,8 @@ public class MainActivity extends Activity implements CircuitView.Listener {
     private Button selectButton;
     private Button wireButton;
     private Button deleteButton;
+    private Button undoButton;
+    private Button redoButton;
     private Button[] addButtons;
     private final ComponentType[] addTypes = {
             ComponentType.INPUT,
@@ -59,6 +62,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         }
         circuitView.setCircuit(circuit);
         updateModeButtons(CircuitView.Mode.SELECT, null);
+        updateHistoryButtons(false, false);
         hintText.setText(R.string.hint_select);
     }
 
@@ -70,6 +74,10 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         selectButton.setOnClickListener(view -> circuitView.setMode(CircuitView.Mode.SELECT));
         wireButton.setOnClickListener(view -> circuitView.setMode(CircuitView.Mode.WIRE));
         deleteButton.setOnClickListener(view -> circuitView.setMode(CircuitView.Mode.DELETE));
+        undoButton = findViewById(R.id.btn_undo);
+        redoButton = findViewById(R.id.btn_redo);
+        undoButton.setOnClickListener(view -> circuitView.undo());
+        redoButton.setOnClickListener(view -> circuitView.redo());
 
         findViewById(R.id.btn_fit).setOnClickListener(view -> circuitView.fitToContent());
         findViewById(R.id.btn_clear).setOnClickListener(view -> confirmClear());
@@ -126,9 +134,10 @@ public class MainActivity extends Activity implements CircuitView.Listener {
                     if (circuit == null) {
                         return;
                     }
-                    circuit.clear();
-                    circuit.name = "未命名电路";
-                    circuitView.setCircuit(circuit);
+                    Circuit cleared = circuit.copy();
+                    cleared.clear();
+                    cleared.name = "未命名电路";
+                    circuitView.applyEdit(cleared);
                     circuitView.setMode(CircuitView.Mode.SELECT);
                     Toast.makeText(this, R.string.toast_circuit_cleared, Toast.LENGTH_SHORT).show();
                 })
@@ -142,7 +151,7 @@ public class MainActivity extends Activity implements CircuitView.Listener {
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .setPositiveButton(R.string.dialog_confirm, (dialog, which) -> {
                     Circuit circuit = CircuitStore.loadDefault(this);
-                    circuitView.setCircuit(circuit);
+                    circuitView.applyEdit(circuit);
                     circuitView.setMode(CircuitView.Mode.SELECT);
                     store.save(circuit);
                     Toast.makeText(this, R.string.toast_loaded_default, Toast.LENGTH_SHORT).show();
@@ -179,6 +188,45 @@ public class MainActivity extends Activity implements CircuitView.Listener {
             text += getString(R.string.status_oscillating);
         }
         statusText.setText(text);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.isCtrlPressed()
+                && circuitView != null) {
+            int keyCode = event.getKeyCode();
+            if (keyCode == KeyEvent.KEYCODE_Z) {
+                if (event.isShiftPressed()) {
+                    circuitView.redo();
+                } else {
+                    circuitView.undo();
+                }
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_Y) {
+                circuitView.redo();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public void onHistoryChanged(boolean canUndo, boolean canRedo) {
+        updateHistoryButtons(canUndo, canRedo);
+    }
+
+    private void updateHistoryButtons(boolean canUndo, boolean canRedo) {
+        setHistoryButtonEnabled(undoButton, canUndo);
+        setHistoryButtonEnabled(redoButton, canRedo);
+    }
+
+    private void setHistoryButtonEnabled(Button button, boolean enabled) {
+        if (button == null) {
+            return;
+        }
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.4f);
     }
 
     @Override

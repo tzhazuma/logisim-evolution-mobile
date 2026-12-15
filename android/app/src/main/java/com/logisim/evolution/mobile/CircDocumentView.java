@@ -1,6 +1,7 @@
 package com.logisim.evolution.mobile;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
@@ -25,6 +26,9 @@ public final class CircDocumentView extends View {
 
     private static final float MIN_SCALE = 0.2f;
     private static final float MAX_SCALE = 4f;
+    private static final int MAX_EXPORT_SIDE = 2048;
+    private static final int MAX_EXPORT_PIXELS = 4_000_000;
+    private static final float EXPORT_PADDING = 32f;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -147,6 +151,103 @@ public final class CircDocumentView extends View {
         if (circuit == null) {
             return;
         }
+        drawScene(canvas, circuit, componentValues, scale, offsetX, offsetY, paint, text);
+    }
+
+    /** Immutable capture of the visible circuit; safe to rasterize off the UI thread. */
+    public static final class ExportSnapshot {
+        private final CircProject.Circuit circuit;
+        private final Map<Integer, Value> values;
+        private final RectF bounds;
+        private final int width;
+        private final int height;
+
+        private ExportSnapshot(CircProject.Circuit circuit, Map<Integer, Value> values,
+                RectF bounds, int width, int height) {
+            this.circuit = circuit;
+            this.values = values;
+            this.bounds = bounds;
+            this.width = width;
+            this.height = height;
+        }
+
+        public int width() {
+            return width;
+        }
+
+        public int height() {
+            return height;
+        }
+
+        public Bitmap render() {
+            Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas target = new Canvas(bitmap);
+                target.drawColor(0xff0f172a);
+                float renderScale = Math.min(width / bounds.width(), height / bounds.height());
+                float offsetX = (width - bounds.width() * renderScale) / 2f
+                        - bounds.left * renderScale;
+                float offsetY = (height - bounds.height() * renderScale) / 2f
+                        - bounds.top * renderScale;
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+                text.setColor(0xffe2e8f0);
+                text.setTextAlign(Paint.Align.CENTER);
+                drawScene(target, circuit, values, renderScale, offsetX, offsetY, paint, text);
+                return bitmap;
+            } catch (RuntimeException | OutOfMemoryError error) {
+                bitmap.recycle();
+                throw error;
+            }
+        }
+    }
+
+    /** Captures an export sized from the full circuit content bounds, or null when empty. */
+    public ExportSnapshot snapshotForExport() {
+        if (circuit == null) {
+            return null;
+        }
+        RectF bounds = contentBounds(circuit, EXPORT_PADDING);
+        if (bounds == null) {
+            return null;
+        }
+        float worldWidth = bounds.width();
+        float worldHeight = bounds.height();
+        float scale = MAX_EXPORT_SIDE / Math.max(worldWidth, worldHeight);
+        int pixelWidth = Math.max(1, Math.round(worldWidth * scale));
+        int pixelHeight = Math.max(1, Math.round(worldHeight * scale));
+        long pixels = (long) pixelWidth * pixelHeight;
+        if (pixels > MAX_EXPORT_PIXELS) {
+            float factor = (float) Math.sqrt((double) MAX_EXPORT_PIXELS / pixels);
+            pixelWidth = Math.max(1, Math.round(pixelWidth * factor));
+            pixelHeight = Math.max(1, Math.round(pixelHeight * factor));
+        }
+        return new ExportSnapshot(circuit, new HashMap<>(componentValues), bounds,
+                pixelWidth, pixelHeight);
+    }
+
+    private static RectF contentBounds(CircProject.Circuit circuit, float padding) {
+        if (circuit.components().isEmpty() && circuit.wires().isEmpty()) {
+            return null;
+        }
+        RectF bounds = new RectF(Float.MAX_VALUE, Float.MAX_VALUE,
+                -Float.MAX_VALUE, -Float.MAX_VALUE);
+        for (var component : circuit.components()) {
+            bounds.union(componentBounds(component));
+        }
+        for (var wire : circuit.wires()) {
+            bounds.union(Math.min(wire.from().x(), wire.to().x()),
+                    Math.min(wire.from().y(), wire.to().y()),
+                    Math.max(wire.from().x(), wire.to().x()),
+                    Math.max(wire.from().y(), wire.to().y()));
+        }
+        bounds.inset(-padding, -padding);
+        return bounds;
+    }
+
+    private static void drawScene(Canvas canvas, CircProject.Circuit circuit,
+            Map<Integer, Value> values, float scale, float offsetX, float offsetY,
+            Paint paint, Paint text) {
         canvas.save();
         canvas.translate(offsetX, offsetY);
         canvas.scale(scale, scale);
@@ -157,14 +258,13 @@ public final class CircDocumentView extends View {
             canvas.drawLine(wire.from().x(), wire.from().y(), wire.to().x(), wire.to().y(), paint);
         }
         for (var i = 0; i < circuit.components().size(); i++) {
-            drawComponent(canvas, circuit.components().get(i), componentValues.get(i));
+            drawComponent(canvas, circuit.components().get(i), values.get(i), paint, text);
         }
         canvas.restore();
     }
 
-    private void drawComponent(Canvas canvas, CircProject.Component component, Value value) {
+    private static RectF componentBounds(CircProject.Component component) {
         boolean pin = "Pin".equals(component.name());
-        boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
         float halfWidth = pin ? 30f : 40f;
         float halfHeight = pin ? 15f : 25f;
         float centerX = component.x();
@@ -179,8 +279,15 @@ public final class CircDocumentView extends View {
         } else if ("north".equals(facing)) {
             centerY += halfHeight;
         }
-        RectF bounds = new RectF(centerX - halfWidth, centerY - halfHeight,
+        return new RectF(centerX - halfWidth, centerY - halfHeight,
                 centerX + halfWidth, centerY + halfHeight);
+    }
+
+    private static void drawComponent(Canvas canvas, CircProject.Component component,
+            Value value, Paint paint, Paint text) {
+        boolean pin = "Pin".equals(component.name());
+        boolean outputPin = pin && Boolean.parseBoolean(component.attribute("output"));
+        RectF bounds = componentBounds(component);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(outputPin ? 0xff172554 : pin ? 0xff14532d : 0xff1e293b);
         canvas.drawRoundRect(bounds, 5f, 5f, paint);

@@ -32,6 +32,8 @@ struct Index {
   @State outputText: string = '';
   @State compCount: number = 0;
   @State connCount: number = 0;
+  @State undoEnabled: boolean = false;
+  @State redoEnabled: boolean = false;
   @State zoomText: string = '100%';
   @State showCirc: boolean = false;
   private migrationProject: CircProject | null = null;
@@ -67,6 +69,8 @@ struct Index {
     const engine = this.canvas.engine;
     this.compCount = engine.circuit.components.length;
     this.connCount = engine.circuit.connections.length;
+    this.undoEnabled = engine.canUndo();
+    this.redoEnabled = engine.canRedo();
     this.outputText = engine.outputText();
     if (engine.sim.hasOscillation()) {
       this.simText = '振荡';
@@ -130,13 +134,29 @@ struct Index {
   }
 
   private loadSample(): void {
-    this.canvas.engine.loadSample();
+    this.canvas.engine.resetSample();
     this.canvas.selectedId = '';
     this.canvas.pendingSource = '';
     this.status = '已加载默认半加器：A、B 为输入，S 为和，C 为进位';
     this.canvas.fitView();
     this.canvas.redraw();
     this.refreshInfo();
+  }
+
+  private undoAction(): void {
+    if (!this.canvas.engine.undo()) {
+      this.toast('没有可撤销的操作');
+      return;
+    }
+    this.canvas.afterHistoryChange('已撤销上一步编辑');
+  }
+
+  private redoAction(): void {
+    if (!this.canvas.engine.redo()) {
+      this.toast('没有可重做的操作');
+      return;
+    }
+    this.canvas.afterHistoryChange('已重做编辑');
   }
 
   private clearCircuit(): void {
@@ -175,9 +195,13 @@ struct Index {
     } else if (actionId === 4) {
       this.migrationProject = null;
       this.showCirc = true;
-    } else {
+    } else if (actionId === 5) {
       this.migrationProject = LegacyCircMigrator.toProject(this.canvas.engine.circuit);
       this.showCirc = true;
+    } else if (actionId === 6) {
+      this.undoAction();
+    } else {
+      this.redoAction();
     }
   }
 
@@ -211,17 +235,19 @@ struct Index {
   }
 
   @Builder
-  fileButton(label: string, actionId: number) {
+  fileButton(label: string, actionId: number, enabled: boolean) {
     Text(label)
-      .fontSize(13)
-      .fontColor('#cbd5e1')
+      .fontSize(12)
+      .fontColor(enabled ? '#cbd5e1' : '#475569')
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
       .padding({ top: 9, bottom: 9 })
-      .backgroundColor('#111c2e')
+      .backgroundColor(enabled ? '#111c2e' : '#0a1322')
       .borderRadius(9)
       .onClick(() => {
-        this.onFileAction(actionId);
+        if (enabled) {
+          this.onFileAction(actionId);
+        }
       })
   }
 
@@ -353,13 +379,15 @@ struct Index {
       .width('100%')
       .padding({ bottom: 6 })
 
-      Row({ space: 8 }) {
-        this.fileButton('保存', 0)
-        this.fileButton('读取', 1)
-        this.fileButton('重置示例', 2)
-        this.fileButton('清空', 3)
-        this.fileButton('.circ 仿真', 4)
-        this.fileButton('迁移到 .circ', 5)
+      Row({ space: 5 }) {
+        this.fileButton('撤销', 6, this.undoEnabled)
+        this.fileButton('重做', 7, this.redoEnabled)
+        this.fileButton('保存', 0, true)
+        this.fileButton('读取', 1, true)
+        this.fileButton('重置', 2, true)
+        this.fileButton('清空', 3, true)
+        this.fileButton('.circ', 4, true)
+        this.fileButton('迁移', 5, true)
       }
       .width('100%')
       .padding({ left: 12, right: 12, bottom: 10 })

@@ -14,6 +14,7 @@ import android.widget.TableRow;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.logisim.evolution.mobile.core.BooleanExpression;
 import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.Simulator;
@@ -264,13 +265,28 @@ public final class TruthTableActivity extends Activity {
         final String inputDesc = String.join(", ", inputPinDescriptions);
         final String outputDesc = outputPinDescriptions.isEmpty()
                 ? "（无）" : String.join(", ", outputPinDescriptions);
-        final String summary = "电路: " + circuitLabel
-                + " | 输入 Pin: " + inputDesc
-                + " | 输出 Pin: " + outputDesc
-                + "\n输入位: " + inputBitNames.size()
-                + " | 输出位: " + table.outputNames().size()
-                + " | 组合数: " + table.size()
-                + "\n表达式: 现有 TruthTable 未提供布尔表达式生成（仅提供 CSV）";
+        if (Thread.currentThread().isInterrupted()) {
+            throw new IllegalStateException("已取消");
+        }
+        final List<BooleanExpression.Result> expressions =
+                BooleanExpression.generateAll(table);
+        final StringBuilder expressionText = new StringBuilder();
+        expressionText.append("电路: ").append(circuitLabel)
+                .append(" | 输入 Pin: ").append(inputDesc)
+                .append(" | 输出 Pin: ").append(outputDesc)
+                .append("\n输入位: ").append(inputBitNames.size())
+                .append(" | 输出位: ").append(table.outputNames().size())
+                .append(" | 组合数: ").append(table.size())
+                .append("\n输入顺序: ").append(String.join(", ", table.inputNames()))
+                .append(" | 优先级: ¬ > · > +");
+        if (expressions.isEmpty()) {
+            expressionText.append("\n（无输出列）");
+        } else {
+            for (final BooleanExpression.Result result : expressions) {
+                expressionText.append('\n').append(result.displayText());
+            }
+        }
+        final String summary = expressionText.toString();
         final List<String> headers = table.header();
         final String[][] cells = new String[table.size()][headers.size()];
         for (int rowIndex = 0; rowIndex < table.size(); rowIndex++) {

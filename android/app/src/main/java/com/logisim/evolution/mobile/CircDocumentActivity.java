@@ -2,6 +2,7 @@ package com.logisim.evolution.mobile;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.widget.TextView;
@@ -17,6 +18,7 @@ import com.logisim.evolution.mobile.core.TimedSimulation;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -25,6 +27,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private static final int REQUEST_OPEN = 41;
     private static final int REQUEST_EXPORT = 42;
+    private static final int REQUEST_EXPORT_IMAGE = 43;
     private static CircProject pendingProject;
 
     /** Opens a project produced in memory, such as a migrated legacy circuit. */
@@ -60,6 +63,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         canvas.setListener(this);
         findViewById(R.id.btn_circ_open).setOnClickListener(view -> openProject());
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
+        findViewById(R.id.btn_circ_image).setOnClickListener(view -> exportImageDocument());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
         findViewById(R.id.btn_circ_step).setOnClickListener(view -> {
             if (timedSimulation != null) {
@@ -153,6 +157,72 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         startActivityForResult(intent, REQUEST_EXPORT);
     }
 
+    private void exportImageDocument() {
+        if (project == null || circuit == null) {
+            Toast.makeText(this, R.string.circ_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (circuit.components().isEmpty() && circuit.wires().isEmpty()) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_TITLE, circuit.name() + ".png");
+        startActivityForResult(intent, REQUEST_EXPORT_IMAGE);
+    }
+
+    private void writeImage(Uri uri) {
+        final CircDocumentView.ExportSnapshot snapshot = canvas.snapshotForExport();
+        if (snapshot == null) {
+            Toast.makeText(this, R.string.circ_no_content, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        io.execute(() -> {
+            try {
+                Bitmap bitmap = snapshot.render();
+                try {
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
+                        if (out == null) {
+                            throw new IOException("Cannot open output stream");
+                        }
+                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            throw new IOException("PNG encoding failed");
+                        }
+                    }
+                } finally {
+                    bitmap.recycle();
+                }
+                runOnUiThread(() -> {
+                    if (isAlive()) {
+                        Toast.makeText(this, R.string.circ_image_exported,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                showImageError(error);
+            }
+        });
+    }
+
+    private void showImageError(Throwable error) {
+        final String message = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        runOnUiThread(() -> {
+            if (!isAlive()) {
+                return;
+            }
+            status.setText(getString(R.string.circ_image_error, message));
+            Toast.makeText(this, getString(R.string.circ_image_error, message),
+                    Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private boolean isAlive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -164,6 +234,8 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             getContentResolver().takePersistableUriPermission(uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION);
             loadUri(uri);
+        } else if (requestCode == REQUEST_EXPORT_IMAGE) {
+            writeImage(uri);
         } else if (requestCode == REQUEST_EXPORT) {
             io.execute(() -> {
                 try {

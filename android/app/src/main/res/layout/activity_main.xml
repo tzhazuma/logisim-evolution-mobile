@@ -80,6 +80,16 @@
                     android:text="@string/btn_delete" />
 
                 <Button
+                    android:id="@+id/btn_undo"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_undo" />
+
+                <Button
+                    android:id="@+id/btn_redo"
+                    style="@style/Widget.LogisimMobile.Button"
+                    android:text="@string/btn_redo" />
+
+                <Button
                     android:id="@+id/btn_fit"
                     style="@style/Widget.LogisimMobile.Button"
                     android:text="@string/btn_fit" />

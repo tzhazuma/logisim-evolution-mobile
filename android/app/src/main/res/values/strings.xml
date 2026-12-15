@@ -15,6 +15,8 @@
     <string name="btn_reset">重置示例</string>
     <string name="btn_save">保存</string>
     <string name="btn_fit">适应画布</string>
+    <string name="btn_undo">撤销</string>
+    <string name="btn_redo">重做</string>
 
     <string name="label_add_row">添加组件</string>
     <string name="label_mode_row">工具</string>
@@ -55,6 +57,10 @@
     <string name="circ_wave">波形</string>
     <string name="circ_none">请先打开一个工程</string>
     <string name="circ_exported">.circ 工程已导出</string>
+    <string name="circ_image">图片</string>
+    <string name="circ_no_content">当前电路没有可导出的内容</string>
+    <string name="circ_image_exported">PNG 图片已导出</string>
+    <string name="circ_image_error">无法导出图片：%1$s</string>
     <string name="circ_error">无法读取工程：%1$s</string>
     <string name="circ_status">%1$s · %2$d 个组件 · %3$d 段导线 · 迭代 %4$d 次</string>
 </resources>

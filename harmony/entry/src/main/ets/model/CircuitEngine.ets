@@ -6,6 +6,9 @@
  * input ports and exactly one output port, matching shared/circuit-schema.json.
  */
 
+import { CircuitEditHistory, cloneSnapshot, snapshotEquals } from './CircuitEditHistory';
+import type { CircuitSnapshot } from './CircuitEditHistory';
+
 export type CompType = 'input' | 'output' | 'and' | 'or' | 'xor' | 'not' | 'nand' | 'nor';
 
 export enum Sig {
@@ -493,6 +496,8 @@ export class CircuitEngine {
   circuit: Circuit = emptyCircuit();
   sim: SimResult = new SimResult();
   private idSeq: number = 0;
+  private history: CircuitEditHistory = new CircuitEditHistory(100);
+  private dragSnapshot: CircuitSnapshot | null = null;
 
   constructor() {
     this.loadSample();
@@ -504,6 +509,120 @@ export class CircuitEngine {
 
   recompute(): void {
     this.sim = simulate(this.circuit);
+  }
+
+  captureSnapshot(): CircuitSnapshot {
+    return cloneSnapshot({
+      name: this.circuit.name,
+      components: this.circuit.components,
+      connections: this.circuit.connections,
+      idSeq: this.idSeq
+    });
+  }
+
+  private applySnapshot(snapshot: CircuitSnapshot): void {
+    const keptValues: Map<string, boolean> = new Map();
+    for (let i = 0; i < this.circuit.components.length; i++) {
+      const comp: Component = this.circuit.components[i];
+      if (comp.type === 'input') {
+        keptValues.set(comp.id, comp.value);
+      }
+    }
+    const components: Component[] = [];
+    for (let i = 0; i < snapshot.components.length; i++) {
+      const src: Component = snapshot.components[i];
+      let value: boolean = src.value;
+      if (src.type === 'input' && keptValues.has(src.id)) {
+        const kept: boolean | undefined = keptValues.get(src.id);
+        value = kept === undefined ? src.value : kept;
+      }
+      components.push({
+        id: src.id,
+        type: src.type,
+        label: src.label,
+        x: src.x,
+        y: src.y,
+        value: value
+      });
+    }
+    const connections: Connection[] = [];
+    for (let i = 0; i < snapshot.connections.length; i++) {
+      const src: Connection = snapshot.connections[i];
+      connections.push({ from: src.from, to: src.to, input: src.input });
+    }
+    this.circuit = { name: snapshot.name, components: components, connections: connections };
+    this.idSeq = snapshot.idSeq;
+    this.recompute();
+  }
+
+  canUndo(): boolean {
+    return this.history.canUndo();
+  }
+
+  canRedo(): boolean {
+    return this.history.canRedo();
+  }
+
+  historySize(): number {
+    return this.history.size();
+  }
+
+  redoHistorySize(): number {
+    return this.history.redoSize();
+  }
+
+  undo(): boolean {
+    const previous: CircuitSnapshot | null = this.history.undo(this.captureSnapshot());
+    if (previous === null) {
+      return false;
+    }
+    this.dragSnapshot = null;
+    this.applySnapshot(previous);
+    return true;
+  }
+
+  redo(): boolean {
+    const next: CircuitSnapshot | null = this.history.redo(this.captureSnapshot());
+    if (next === null) {
+      return false;
+    }
+    this.dragSnapshot = null;
+    this.applySnapshot(next);
+    return true;
+  }
+
+  /** Starts grouping a canvas drag; the current snapshot is held until endDrag/cancelDrag. */
+  beginDrag(id: string): boolean {
+    if (this.dragSnapshot !== null || this.findById(id) === undefined) {
+      return false;
+    }
+    this.dragSnapshot = this.captureSnapshot();
+    return true;
+  }
+
+  /** Commits the active drag as one history entry when geometry changed. */
+  endDrag(): boolean {
+    if (this.dragSnapshot === null) {
+      return false;
+    }
+    const before: CircuitSnapshot = this.dragSnapshot;
+    this.dragSnapshot = null;
+    if (snapshotEquals(before, this.captureSnapshot())) {
+      return false;
+    }
+    this.history.record(before);
+    this.recompute();
+    return true;
+  }
+
+  /** Reverts the active drag without recording history. */
+  cancelDrag(): void {
+    if (this.dragSnapshot === null) {
+      return;
+    }
+    const before: CircuitSnapshot = this.dragSnapshot;
+    this.dragSnapshot = null;
+    this.applySnapshot(before);
   }
 
   private computeId(type: CompType): string {
@@ -532,6 +651,7 @@ export class CircuitEngine {
   }
 
   addComponent(type: CompType, x: number, y: number): Component {
+    const before: CircuitSnapshot = this.captureSnapshot();
     const comp: Component = {
       id: this.computeId(type),
       type: type,
@@ -541,18 +661,20 @@ export class CircuitEngine {
       value: false
     };
     this.circuit.components.push(comp);
+    this.history.record(before);
     this.recompute();
     return comp;
   }
 
   removeComponent(id: string): boolean {
-    const before: number = this.circuit.components.length;
-    this.circuit.components = this.circuit.components.filter((c: Component) => c.id !== id);
-    if (this.circuit.components.length === before) {
+    if (this.findById(id) === undefined) {
       return false;
     }
+    const before: CircuitSnapshot = this.captureSnapshot();
+    this.circuit.components = this.circuit.components.filter((c: Component) => c.id !== id);
     this.circuit.connections = this.circuit.connections.filter(
       (conn: Connection) => conn.from !== id && conn.to !== id);
+    this.history.record(before);
     this.recompute();
     return true;
   }
@@ -588,7 +710,9 @@ export class CircuitEngine {
         return false;
       }
     }
+    const before: CircuitSnapshot = this.captureSnapshot();
     this.circuit.connections.push({ from: from, to: to, input: input });
+    this.history.record(before);
     this.recompute();
     return true;
   }
@@ -597,12 +721,20 @@ export class CircuitEngine {
     if (index < 0 || index >= this.circuit.connections.length) {
       return false;
     }
+    const before: CircuitSnapshot = this.captureSnapshot();
     this.circuit.connections.splice(index, 1);
+    this.history.record(before);
     this.recompute();
     return true;
   }
 
   clear(): void {
+    const before: CircuitSnapshot = this.captureSnapshot();
+    if (before.name === '未命名' && before.components.length === 0 && before.connections.length === 0) {
+      return;
+    }
+    this.history.record(before);
+    this.dragSnapshot = null;
     this.circuit = { name: '未命名', components: [], connections: [] };
     this.idSeq = 0;
     this.recompute();
@@ -612,6 +744,23 @@ export class CircuitEngine {
     const parsed: Circuit | null = parseCircuitJson(HALF_ADDER_JSON);
     this.circuit = parsed === null ? emptyCircuit() : parsed;
     this.idSeq = 0;
+    this.history.clear();
+    this.dragSnapshot = null;
+    this.recompute();
+  }
+
+  /** Resets to the built-in half adder as one undoable edit. */
+  resetSample(): void {
+    const before: CircuitSnapshot = this.captureSnapshot();
+    const parsed: Circuit | null = parseCircuitJson(HALF_ADDER_JSON);
+    this.circuit = parsed === null ? emptyCircuit() : parsed;
+    this.idSeq = 0;
+    this.dragSnapshot = null;
+    if (!snapshotEquals(before, this.captureSnapshot())) {
+      this.history.record(before);
+    } else {
+      this.history.clearRedo();
+    }
     this.recompute();
   }
 
@@ -623,6 +772,8 @@ export class CircuitEngine {
     }
     this.circuit = parsed;
     this.idSeq = 0;
+    this.history.clear();
+    this.dragSnapshot = null;
     this.recompute();
     return null;
   }

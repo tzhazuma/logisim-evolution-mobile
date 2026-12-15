@@ -15,7 +15,9 @@ import type { Point } from '../core/Net';
 import { Simulator, SimulationResult } from '../core/Simulator';
 import { TimedSimulation } from '../core/TimedSimulation';
 import { Value } from '../core/Value';
+import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ChronogramPanel } from './ChronogramPanel';
+import { CircPngExporter } from './CircImageExport';
 import { TruthTablePanel } from './TruthTablePanel';
 
 const EXAMPLE_FILE: string = 'half-adder.circ';
@@ -24,6 +26,9 @@ const MIN_ZOOM: number = 0.3;
 const MAX_ZOOM: number = 3.0;
 const PIN_HIT_PAD: number = 12;
 const BACKGROUND_COLOR: string = '#070d17';
+const IMAGE_PADDING: number = 24;
+const IMAGE_MAX_DIM: number = 4096;
+const IMAGE_MAX_SCALE: number = 2;
 
 interface Box {
   x: number;
@@ -64,6 +69,7 @@ export struct CircDocumentPanel {
   private ready: boolean = false;
   private viewFitted: boolean = false;
   private busy: boolean = false;
+  private exportingImage: boolean = false;
 
   private zoom: number = 1;
   private panX: number = 0;
@@ -210,6 +216,114 @@ export struct CircDocumentPanel {
     }
   }
 
+  /**
+   * Renders the whole circuit into an offscreen canvas and saves it as PNG
+   * through the system save picker.
+   */
+  async exportImage(): Promise<void> {
+    const project: CircProject | null = this.project;
+    if (project === null) {
+      this.status = '没有可导出的电路';
+      return;
+    }
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit === null || (circuit.components.length === 0 && circuit.wires.length === 0)) {
+      this.status = '电路为空，没有可导出的图片';
+      return;
+    }
+    if (this.exportingImage) {
+      this.status = '正在导出图片，请稍候';
+      return;
+    }
+    if (this.ensureStore() === null) {
+      this.status = '无法获取应用上下文';
+      return;
+    }
+    this.exportingImage = true;
+    this.status = '正在导出图片…';
+    try {
+      const bounds: Box = this.circuitBounds(circuit);
+      const contentW: number = bounds.w + IMAGE_PADDING * 2;
+      const contentH: number = bounds.h + IMAGE_PADDING * 2;
+      const fitScale: number = IMAGE_MAX_DIM / Math.max(contentW, contentH);
+      const scale: number = Math.max(0.1, Math.min(IMAGE_MAX_SCALE, fitScale));
+      const pxW: number = Math.max(1, Math.ceil(contentW * scale));
+      const pxH: number = Math.max(1, Math.ceil(contentH * scale));
+      const offscreen: OffscreenCanvas = new OffscreenCanvas(pxW, pxH, LengthMetricsUnit.PX);
+      const ctx: OffscreenCanvasRenderingContext2D | undefined = offscreen.getContext('2d',
+        new RenderingContextSettings(true));
+      if (ctx === undefined) {
+        throw new Error('无法创建离屏画布');
+      }
+      ctx.fillStyle = BACKGROUND_COLOR;
+      ctx.fillRect(0, 0, pxW, pxH);
+      ctx.save();
+      ctx.scale(scale, scale);
+      ctx.translate(IMAGE_PADDING - bounds.x, IMAGE_PADDING - bounds.y);
+      this.drawWires(ctx, circuit);
+      this.drawComponents(ctx, circuit);
+      ctx.restore();
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const uri: string | null = await CircPngExporter.saveCanvas(context, ctx, pxW, pxH,
+        circuit.name.length > 0 ? circuit.name : 'circuit');
+      if (uri === null) {
+        this.status = '已取消导出图片';
+        return;
+      }
+      this.status = '已导出图片 ' + CircPngExporter.fileName(circuit.name);
+    } catch (err) {
+      this.status = '图片导出失败：' + CircDocumentPanel.describe(err);
+    } finally {
+      this.exportingImage = false;
+    }
+  }
+
+  /** Bounding box of all drawn circuit elements in circuit coordinates. */
+  private circuitBounds(circuit: CircCircuit): Box {
+    let minX: number = Number.MAX_VALUE;
+    let maxX: number = -Number.MAX_VALUE;
+    let minY: number = Number.MAX_VALUE;
+    let maxY: number = -Number.MAX_VALUE;
+    const components: CircComponent[] = circuit.components;
+    for (let i: number = 0; i < components.length; i++) {
+      const component: CircComponent = components[i];
+      const loc: CircPoint = component.loc;
+      if (component.name === 'Pin') {
+        const box: Box = this.pinBox(component);
+        minX = Math.min(minX, box.x);
+        maxX = Math.max(maxX, box.x + box.w);
+        minY = Math.min(minY, box.y);
+        maxY = Math.max(maxY, box.y + box.h);
+      } else if (component.name === 'Probe') {
+        minX = Math.min(minX, loc.x + 26 - 20);
+        maxX = Math.max(maxX, loc.x + 26 + 20);
+        minY = Math.min(minY, loc.y - 20);
+        maxY = Math.max(maxY, loc.y + 44);
+      } else {
+        const sizeText: string = CircDocumentPanel.attr(component, 'size', '50');
+        const parsedSize: number = Number(sizeText);
+        const size: number = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 50;
+        const halfH: number = Math.max(20, size * 0.6);
+        minX = Math.min(minX, loc.x - size - 8);
+        maxX = Math.max(maxX, loc.x + size);
+        minY = Math.min(minY, loc.y - halfH - 8);
+        maxY = Math.max(maxY, loc.y + halfH + 30);
+      }
+    }
+    const wires: CircWire[] = circuit.wires;
+    for (let i: number = 0; i < wires.length; i++) {
+      const wire: CircWire = wires[i];
+      minX = Math.min(minX, wire.from.x, wire.to.x);
+      maxX = Math.max(maxX, wire.from.x, wire.to.x);
+      minY = Math.min(minY, wire.from.y, wire.to.y);
+      maxY = Math.max(maxY, wire.from.y, wire.to.y);
+    }
+    if (minX > maxX || minY > maxY) {
+      return { x: 0, y: 0, w: 1, h: 1 };
+    }
+    return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+  }
+
   /** Fits the circuit geometry into the canvas viewport. */
   fitView(): void {
     if (!this.ready) {
@@ -354,8 +468,8 @@ export struct CircDocumentPanel {
     ctx.save();
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
-    this.drawWires(circuit);
-    this.drawComponents(circuit);
+    this.drawWires(ctx, circuit);
+    this.drawComponents(ctx, circuit);
     ctx.restore();
   }
 
@@ -594,8 +708,7 @@ export struct CircDocumentPanel {
   /* Drawing                                                           */
   /* ---------------------------------------------------------------- */
 
-  private drawWires(circuit: CircCircuit): void {
-    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+  private drawWires(ctx: CanvasRenderer, circuit: CircCircuit): void {
     const wires: CircWire[] = circuit.wires;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -644,16 +757,16 @@ export struct CircDocumentPanel {
     return '#64748b';
   }
 
-  private drawComponents(circuit: CircCircuit): void {
+  private drawComponents(ctx: CanvasRenderer, circuit: CircCircuit): void {
     const components: CircComponent[] = circuit.components;
     for (let i: number = 0; i < components.length; i++) {
       const component: CircComponent = components[i];
       if (component.name === 'Pin') {
-        this.drawPin(component, i);
+        this.drawPin(ctx, component, i);
       } else if (component.name === 'Probe') {
-        this.drawProbe(component, i);
+        this.drawProbe(ctx, component, i);
       } else {
-        this.drawGate(component, i);
+        this.drawGate(ctx, component, i);
       }
     }
   }
@@ -694,15 +807,14 @@ export struct CircDocumentPanel {
     return value.toBinaryString();
   }
 
-  private drawPin(component: CircComponent, index: number): void {
-    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+  private drawPin(ctx: CanvasRenderer, component: CircComponent, index: number): void {
     const box: Box = this.pinBox(component);
     const text: string = this.componentValueText(index);
     const isInput: boolean = CircDocumentPanel.attr(component, 'output', 'false') !== 'true' &&
       CircDocumentPanel.attr(component, 'type', 'input') !== 'output';
     const color: string = CircDocumentPanel.valueColor(text);
     const label: string = CircDocumentPanel.attr(component, 'label', '');
-    this.roundRect(box.x, box.y, box.w, box.h, 8);
+    this.roundRect(ctx, box.x, box.y, box.w, box.h, 8);
     ctx.fillStyle = text.indexOf('1') >= 0 ? '#123a25' : '#111c2e';
     ctx.fill();
     ctx.lineWidth = 2;
@@ -724,8 +836,7 @@ export struct CircDocumentPanel {
     ctx.fill();
   }
 
-  private drawProbe(component: CircComponent, index: number): void {
-    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+  private drawProbe(ctx: CanvasRenderer, component: CircComponent, index: number): void {
     const text: string = this.componentValueText(index);
     const color: string = CircDocumentPanel.valueColor(text);
     const loc: CircPoint = component.loc;
@@ -746,8 +857,7 @@ export struct CircDocumentPanel {
     ctx.fillText(CircDocumentPanel.attr(component, 'label', ''), loc.x + 26, loc.y + 26);
   }
 
-  private drawGate(component: CircComponent, index: number): void {
-    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+  private drawGate(ctx: CanvasRenderer, component: CircComponent, index: number): void {
     const loc: CircPoint = component.loc;
     const text: string = this.componentValueText(index);
     const color: string = CircDocumentPanel.valueColor(text);
@@ -811,8 +921,7 @@ export struct CircDocumentPanel {
     ctx.fillText(name, x0, loc.y + halfH + 14);
   }
 
-  private roundRect(x: number, y: number, w: number, h: number, r: number): void {
-    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+  private roundRect(ctx: CanvasRenderer, x: number, y: number, w: number, h: number, r: number): void {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
     ctx.lineTo(x + w - r, y);
@@ -1010,6 +1119,17 @@ export struct CircDocumentPanel {
           .borderRadius(9)
           .onClick(() => {
             this.openAnalysis('chrono');
+          })
+        Text('图片')
+          .fontSize(13)
+          .fontColor('#cbd5e1')
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .padding({ top: 9, bottom: 9 })
+          .backgroundColor('#111c2e')
+          .borderRadius(9)
+          .onClick(() => {
+            this.exportImage();
           })
       }
       .width('100%')
