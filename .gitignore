@@ -33,3 +33,6 @@ harmony/.signing/
 
 # Temporary local verification
 **/.manual-check/
+
+# Release staging output
+dist/

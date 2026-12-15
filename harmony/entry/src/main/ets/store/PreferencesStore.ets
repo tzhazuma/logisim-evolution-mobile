@@ -13,6 +13,10 @@ export const PREF_KEY_VHDL_SIM_PATH: string = 'pref_vhdl_sim_path';
 export const PREF_KEY_YOSYS_PATH: string = 'pref_yosys_path';
 export const PREF_KEY_FPGA_TOOLS_PATH: string = 'pref_fpga_tools_path';
 export const PREF_KEY_EXPERIMENTAL_FEATURES: string = 'pref_experimental_features';
+export const PREF_KEY_SHOW_GRID: string = 'pref_show_grid';
+export const PREF_KEY_SNAP_TO_GRID: string = 'pref_snap_to_grid';
+export const PREF_KEY_GRID_SIZE: string = 'pref_grid_size';
+export const PREF_KEY_AUTOSAVE_INTERVAL: string = 'pref_autosave_interval';
 
 export const PREF_LANGUAGE_SYSTEM: string = 'system';
 export const PREF_LANGUAGE_ZH: string = 'zh';
@@ -31,6 +35,19 @@ export const PREF_DEFAULT_SIM_SPEED_INDEX: number = 1;
 export const PREF_DEFAULT_SHOW_PIN_VALUES: boolean = true;
 export const PREF_DEFAULT_SHOW_WIRE_VALUES: boolean = true;
 export const PREF_DEFAULT_EXPERIMENTAL_FEATURES: boolean = false;
+
+export const PREF_DEFAULT_SHOW_GRID: boolean = true;
+export const PREF_DEFAULT_SNAP_TO_GRID: boolean = true;
+export const PREF_GRID_SIZES: number[] = [10, 20];
+export const PREF_GRID_SIZE_LABELS: string[] = ['10 px', '20 px'];
+export const PREF_DEFAULT_GRID_SIZE_INDEX: number = 0;
+
+export const PREF_AUTOSAVE_INTERVAL_LABELS: string[] =
+  ['默认', '15 秒', '30 秒', '60 秒', '关闭'];
+// 0 = legacy debounce default; 4 = effectively off (24h) while hide/page flushes still save.
+export const PREF_AUTOSAVE_INTERVAL_MILLIS: number[] =
+  [0, 15000, 30000, 60000, 86400000];
+export const PREF_DEFAULT_AUTOSAVE_INTERVAL_INDEX: number = 0;
 
 /**
  * Preferences-backed application settings. Circuit data lives in
@@ -132,6 +149,68 @@ export class PreferencesStore {
     return this.writeBoolean(PREF_KEY_EXPERIMENTAL_FEATURES, enabled);
   }
 
+  getShowGrid(): boolean {
+    return this.readBoolean(PREF_KEY_SHOW_GRID, PREF_DEFAULT_SHOW_GRID);
+  }
+
+  setShowGrid(show: boolean): boolean {
+    return this.writeBoolean(PREF_KEY_SHOW_GRID, show);
+  }
+
+  getSnapToGrid(): boolean {
+    return this.readBoolean(PREF_KEY_SNAP_TO_GRID, PREF_DEFAULT_SNAP_TO_GRID);
+  }
+
+  setSnapToGrid(snap: boolean): boolean {
+    return this.writeBoolean(PREF_KEY_SNAP_TO_GRID, snap);
+  }
+
+  getGridSizeIndex(): number {
+    const stored: number = this.readNumber(PREF_KEY_GRID_SIZE, PREF_DEFAULT_GRID_SIZE_INDEX);
+    return PreferencesStore.clampGridSizeIndex(Math.floor(stored));
+  }
+
+  setGridSizeIndex(index: number): boolean {
+    return this.writeNumber(PREF_KEY_GRID_SIZE,
+      PreferencesStore.clampGridSizeIndex(Math.floor(index)));
+  }
+
+  getGridSize(): number {
+    return PREF_GRID_SIZES[this.getGridSizeIndex()];
+  }
+
+  getAutoSaveIntervalIndex(): number {
+    const stored: number = this.readNumber(PREF_KEY_AUTOSAVE_INTERVAL,
+      PREF_DEFAULT_AUTOSAVE_INTERVAL_INDEX);
+    return PreferencesStore.clampAutoSaveIntervalIndex(Math.floor(stored));
+  }
+
+  setAutoSaveIntervalIndex(index: number): boolean {
+    return this.writeNumber(PREF_KEY_AUTOSAVE_INTERVAL,
+      PreferencesStore.clampAutoSaveIntervalIndex(Math.floor(index)));
+  }
+
+  getAutoSaveDelayMs(legacyDefaultMs: number): number {
+    const index: number = this.getAutoSaveIntervalIndex();
+    if (index === 0) {
+      return legacyDefaultMs;
+    }
+    return PREF_AUTOSAVE_INTERVAL_MILLIS[index];
+  }
+
+  resetToDefaults(): boolean {
+    if (this.prefs === null) {
+      return false;
+    }
+    try {
+      this.prefs.clearSync();
+      this.prefs.flushSync();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
   resolveEffectiveLanguage(): string {
     const language: string = this.getLanguage();
     if (language === PREF_LANGUAGE_ZH || language === PREF_LANGUAGE_EN) {
@@ -194,6 +273,28 @@ export class PreferencesStore {
     const rounded: number = Math.floor(index);
     if (rounded < 0 || rounded >= PREF_SPEED_VALUES.length) {
       return PREF_DEFAULT_SIM_SPEED_INDEX;
+    }
+    return rounded;
+  }
+
+  static clampGridSizeIndex(index: number): number {
+    if (!Number.isFinite(index)) {
+      return PREF_DEFAULT_GRID_SIZE_INDEX;
+    }
+    const rounded: number = Math.floor(index);
+    if (rounded < 0 || rounded >= PREF_GRID_SIZES.length) {
+      return PREF_DEFAULT_GRID_SIZE_INDEX;
+    }
+    return rounded;
+  }
+
+  static clampAutoSaveIntervalIndex(index: number): number {
+    if (!Number.isFinite(index)) {
+      return PREF_DEFAULT_AUTOSAVE_INTERVAL_INDEX;
+    }
+    const rounded: number = Math.floor(index);
+    if (rounded < 0 || rounded >= PREF_AUTOSAVE_INTERVAL_LABELS.length) {
+      return PREF_DEFAULT_AUTOSAVE_INTERVAL_INDEX;
     }
     return rounded;
   }

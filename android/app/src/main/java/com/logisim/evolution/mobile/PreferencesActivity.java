@@ -39,10 +39,19 @@ public final class PreferencesActivity extends Activity {
     private TextView fpgaLabel;
     private TextView experimentalLabel;
     private TextView experimentalHint;
+    private TextView canvasLabel;
+    private TextView canvasHint;
+    private TextView gridSizeLabel;
+    private TextView autoSaveLabel;
+    private TextView aboutLabel;
+    private TextView aboutVersion;
+    private TextView aboutHint;
 
     private RadioGroup languageGroup;
     private RadioGroup themeGroup;
     private RadioGroup speedGroup;
+    private RadioGroup gridSizeGroup;
+    private RadioGroup autoSaveGroup;
     private RadioButton languageSystem;
     private RadioButton languageZh;
     private RadioButton languageEn;
@@ -52,6 +61,8 @@ public final class PreferencesActivity extends Activity {
     private CheckBox showPinValues;
     private CheckBox showWireValues;
     private CheckBox experimental;
+    private CheckBox showGrid;
+    private CheckBox snapToGrid;
     private EditText vhdlPath;
     private EditText yosysPath;
     private EditText fpgaPath;
@@ -77,8 +88,10 @@ public final class PreferencesActivity extends Activity {
 
         Button saveButton = findViewById(R.id.pref_save_button);
         Button backButton = findViewById(R.id.pref_back_button);
+        Button resetButton = findViewById(R.id.pref_reset_button);
         saveButton.setOnClickListener(view -> savePreferences());
         backButton.setOnClickListener(view -> finish());
+        resetButton.setOnClickListener(view -> resetPreferences());
     }
 
     private void bindViews() {
@@ -98,10 +111,21 @@ public final class PreferencesActivity extends Activity {
         fpgaLabel = findViewById(R.id.pref_fpga_label);
         experimentalLabel = findViewById(R.id.pref_experimental_label);
         experimentalHint = findViewById(R.id.pref_experimental_hint);
+        canvasLabel = findViewById(R.id.pref_canvas_label);
+        canvasHint = findViewById(R.id.pref_canvas_hint);
+        gridSizeLabel = findViewById(R.id.pref_grid_size_label);
+        autoSaveLabel = findViewById(R.id.pref_autosave_label);
+        aboutLabel = findViewById(R.id.pref_about_label);
+        aboutVersion = findViewById(R.id.pref_about_version);
+        aboutHint = findViewById(R.id.pref_about_hint);
 
         languageGroup = findViewById(R.id.pref_language_group);
         themeGroup = findViewById(R.id.pref_theme_group);
         speedGroup = findViewById(R.id.pref_speed_group);
+        gridSizeGroup = findViewById(R.id.pref_grid_size_group);
+        autoSaveGroup = findViewById(R.id.pref_autosave_group);
+        showGrid = findViewById(R.id.pref_show_grid);
+        snapToGrid = findViewById(R.id.pref_snap_to_grid);
         languageSystem = findViewById(R.id.pref_language_system);
         languageZh = findViewById(R.id.pref_language_zh);
         languageEn = findViewById(R.id.pref_language_en);
@@ -150,6 +174,42 @@ public final class PreferencesActivity extends Activity {
         yosysPath.setText(store.getYosysPath());
         fpgaPath.setText(store.getFpgaToolsPath());
         experimental.setChecked(store.getExperimentalFeatures());
+        showGrid.setChecked(store.getShowGrid());
+        snapToGrid.setChecked(store.getSnapToGrid());
+        int[] gridIds = {R.id.pref_grid_size_0, R.id.pref_grid_size_1};
+        gridSizeGroup.check(gridIds[PreferencesStore.clampGridSizeIndex(
+                store.getGridSizeIndex())]);
+        int[] autoIds = {
+                R.id.pref_autosave_0,
+                R.id.pref_autosave_1,
+                R.id.pref_autosave_2,
+                R.id.pref_autosave_3,
+                R.id.pref_autosave_4
+        };
+        autoSaveGroup.check(autoIds[PreferencesStore.clampAutoSaveIntervalIndex(
+                store.getAutoSaveIntervalIndex())]);
+        aboutVersion.setText("Logisim Evolution Mobile · v" + appVersionName());
+    }
+
+    private String appVersionName() {
+        try {
+            final String name = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+            if (name != null && !name.isEmpty()) {
+                return name;
+            }
+        } catch (Exception ignored) {
+            // Fall back to resource string below.
+        }
+        return getString(R.string.pref_about_version);
+    }
+
+    private void resetPreferences() {
+        store.resetToDefaults();
+        loadFromStore();
+        applyLanguage(store.resolveEffectiveLanguage());
+        applyTheme(store.resolveEffectiveTheme(this));
+        Toast.makeText(this, R.string.pref_reset_done, Toast.LENGTH_SHORT).show();
     }
 
     private void savePreferences() {
@@ -190,6 +250,22 @@ public final class PreferencesActivity extends Activity {
         store.setYosysPath(yosysPath.getText().toString());
         store.setFpgaToolsPath(fpgaPath.getText().toString());
         store.setExperimentalFeatures(experimental.isChecked());
+        store.setShowGrid(showGrid.isChecked());
+        store.setSnapToGrid(snapToGrid.isChecked());
+        store.setGridSizeIndex(gridSizeGroup.getCheckedRadioButtonId() == R.id.pref_grid_size_1
+                ? 1 : 0);
+        int autoIndex = 0;
+        int autoId = autoSaveGroup.getCheckedRadioButtonId();
+        if (autoId == R.id.pref_autosave_1) {
+            autoIndex = 1;
+        } else if (autoId == R.id.pref_autosave_2) {
+            autoIndex = 2;
+        } else if (autoId == R.id.pref_autosave_3) {
+            autoIndex = 3;
+        } else if (autoId == R.id.pref_autosave_4) {
+            autoIndex = 4;
+        }
+        store.setAutoSaveIntervalIndex(autoIndex);
 
         applyLanguage(store.resolveEffectiveLanguage());
         applyTheme(store.resolveEffectiveTheme(this));
@@ -212,7 +288,8 @@ public final class PreferencesActivity extends Activity {
         PreferenceApplier.applyActivityTheme(this, palette);
         for (int id : new int[] {
                 R.id.pref_language_hint, R.id.pref_theme_hint, R.id.pref_speed_hint,
-                R.id.pref_tools_hint, R.id.pref_experimental_hint }) {
+                R.id.pref_tools_hint, R.id.pref_experimental_hint,
+                R.id.pref_canvas_hint, R.id.pref_about_hint }) {
             View hint = findViewById(id);
             if (hint instanceof TextView) {
                 ((TextView) hint).setTextColor(palette.textSecondary);
@@ -235,7 +312,7 @@ public final class PreferencesActivity extends Activity {
             themeLight.setText("Light");
             themeSystem.setText("System");
             speedLabel.setText("Default simulation speed");
-            speedHint.setText("Stored as the default speed; existing simulation screens keep their own selector.");
+            speedHint.setText("Stored as the default speed; simulation screens keep their own selector.");
             displayLabel.setText("Simulation display");
             showPinValues.setText("Show pin values");
             showWireValues.setText("Show wire values");
@@ -249,7 +326,23 @@ public final class PreferencesActivity extends Activity {
             fpgaPath.setHint("e.g. /opt/oss-cad-suite/bin");
             experimentalLabel.setText("Experimental features");
             experimental.setText("Enable experimental features");
-            experimentalHint.setText("Reserved toggle; no experimental behaviour is enabled yet.");
+            experimentalHint.setText("Shows experimental entries such as the External Tools workbench on main screens.");
+            canvasLabel.setText("Canvas & editor defaults");
+            showGrid.setText("Show grid");
+            snapToGrid.setText("Snap to grid");
+            gridSizeLabel.setText("Grid size");
+            autoSaveLabel.setText("Auto-save interval");
+            ((RadioButton) findViewById(R.id.pref_grid_size_0)).setText("10 px");
+            ((RadioButton) findViewById(R.id.pref_grid_size_1)).setText("20 px");
+            ((RadioButton) findViewById(R.id.pref_autosave_0)).setText("Default");
+            ((RadioButton) findViewById(R.id.pref_autosave_1)).setText("15s");
+            ((RadioButton) findViewById(R.id.pref_autosave_2)).setText("30s");
+            ((RadioButton) findViewById(R.id.pref_autosave_3)).setText("60s");
+            ((RadioButton) findViewById(R.id.pref_autosave_4)).setText("Off");
+            canvasHint.setText("Grid/snap apply to .circ and legacy canvases; grid size applies to .circ editing; Default keeps the original ~1s debounce and Off keeps only lifecycle/manual saves.");
+            aboutLabel.setText("About");
+            aboutHint.setText("Preferences are stored locally; Reset restores every preference to its default.");
+            ((Button) findViewById(R.id.pref_reset_button)).setText("Reset to defaults");
             ((Button) findViewById(R.id.pref_save_button)).setText("Save");
             ((Button) findViewById(R.id.pref_back_button)).setText("Back");
         } else {
@@ -282,6 +375,22 @@ public final class PreferencesActivity extends Activity {
             experimentalLabel.setText(R.string.pref_experimental_label);
             experimental.setText(R.string.pref_experimental_toggle);
             experimentalHint.setText(R.string.pref_experimental_hint);
+            canvasLabel.setText(R.string.pref_canvas_label);
+            showGrid.setText(R.string.pref_show_grid);
+            snapToGrid.setText(R.string.pref_snap_to_grid);
+            gridSizeLabel.setText(R.string.pref_grid_size_label);
+            autoSaveLabel.setText(R.string.pref_autosave_label);
+            ((RadioButton) findViewById(R.id.pref_grid_size_0)).setText("10 px");
+            ((RadioButton) findViewById(R.id.pref_grid_size_1)).setText("20 px");
+            ((RadioButton) findViewById(R.id.pref_autosave_0)).setText(R.string.pref_autosave_default);
+            ((RadioButton) findViewById(R.id.pref_autosave_1)).setText("15s");
+            ((RadioButton) findViewById(R.id.pref_autosave_2)).setText("30s");
+            ((RadioButton) findViewById(R.id.pref_autosave_3)).setText("60s");
+            ((RadioButton) findViewById(R.id.pref_autosave_4)).setText(R.string.pref_autosave_off);
+            canvasHint.setText(R.string.pref_canvas_hint);
+            aboutLabel.setText(R.string.pref_about_label);
+            aboutHint.setText(R.string.pref_about_hint);
+            ((Button) findViewById(R.id.pref_reset_button)).setText(R.string.pref_reset);
             ((Button) findViewById(R.id.pref_save_button)).setText(R.string.pref_save);
             ((Button) findViewById(R.id.pref_back_button)).setText(R.string.pref_back);
         }

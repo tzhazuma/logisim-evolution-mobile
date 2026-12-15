@@ -34,6 +34,7 @@ import {
   effectiveAppearanceMode,
   effectivePinLabel,
   pinLabelOverride,
+  pinPositionOverride,
   previewAppearanceLines,
   readAppearanceShapes,
   readCircuitAppearance,
@@ -167,8 +168,7 @@ import {
   defaultComponentAttributes,
   editComponentBox,
   loadComponentCatalog,
-  pointInEditBox,
-  snapToGrid
+  pointInEditBox
 } from './CircEditSupport';
 import { CircPropertyPanel } from './CircEditPanel';
 import { FavoritesCatalogPanel, CircLibraryManagerPanel } from './CircWorkflowPanels';
@@ -290,6 +290,11 @@ struct CircActionButton {
   }
 }
 
+interface SvgPathSample {
+  points: number[];
+  closed: boolean;
+}
+
 /**
  * View and controller for one parsed .circ document mapped onto the
  * Simulator. Draws the original circuit geometry, toggles input pins on tap
@@ -318,6 +323,9 @@ export struct CircDocumentPanel {
   @State english: boolean = false;
   @State showPinValues: boolean = true;
   @State showWireValues: boolean = true;
+  @State showGrid: boolean = true;
+  @State snapToGridEnabled: boolean = true;
+  @State gridSize: number = EDIT_GRID;
   @State editMode: boolean = false;
   @State catalogOpen: boolean = false;
   @State catalogEntries: CatalogEntry[] = [];
@@ -381,6 +389,11 @@ export struct CircDocumentPanel {
   @State appearanceEditFacing: string = 'east';
   @State appearanceEditDir: string = 'in';
   @State appearanceEditPin: string = '0,0';
+  @State appearanceEditPathD: string = 'M0,0 Q40,30 80,0';
+  @State appearanceEditControlX: string = '40';
+  @State appearanceEditControlY: string = '30';
+  @State appearanceEditHref: string = '';
+  @State appearanceEditScale: string = 'fit';
   @State hierarchyOpen: boolean = false;
   @State hierarchyRows: HierarchyRow[] = [];
   @State hierarchyBreadcrumb: string = '';
@@ -556,6 +569,9 @@ export struct CircDocumentPanel {
     this.english = isEnglishLanguage(this.preferencesStore);
     this.showPinValues = this.preferencesStore.getShowPinValues();
     this.showWireValues = this.preferencesStore.getShowWireValues();
+    this.showGrid = this.preferencesStore.getShowGrid();
+    this.snapToGridEnabled = this.preferencesStore.getSnapToGrid();
+    this.gridSize = this.preferencesStore.getGridSize();
     if (!this.userChangedSpeed) {
       this.applyPreferenceSpeed();
     }
@@ -629,7 +645,7 @@ export struct CircDocumentPanel {
     const session: AutoSaveSession = new AutoSaveSession(
       this.draftStore,
       new SystemTimerScheduler(),
-      AUTO_SAVE_DELAY_MS,
+      this.preferencesStore.getAutoSaveDelayMs(AUTO_SAVE_DELAY_MS),
       DEFAULT_RECENT_LIMIT,
       {
         projectKey: CIRC_DOC_DRAFT_KEY,
@@ -1581,7 +1597,11 @@ export struct CircDocumentPanel {
         }
         continue;
       }
-      const box: EditBox = editComponentBox(component, component.loc);
+      let box: EditBox = editComponentBox(component, component.loc);
+      if (component.name === 'Pin') {
+        const pinBox: Box = this.pinBoxAt(component, component.loc, i);
+        box = { x: pinBox.x, y: pinBox.y, w: pinBox.w, h: pinBox.h };
+      }
       if (pointInEditBox(point, box)) {
         return i;
       }
@@ -1641,8 +1661,8 @@ export struct CircDocumentPanel {
       return;
     }
     const point: CircPoint = this.toWorld(sx, sy);
-    const nx: number = snapToGrid(this.dragOrigX + (point.x - this.dragStartWorldX));
-    const ny: number = snapToGrid(this.dragOrigY + (point.y - this.dragStartWorldY));
+    const nx: number = this.snapNumber(this.dragOrigX + (point.x - this.dragStartWorldX));
+    const ny: number = this.snapNumber(this.dragOrigY + (point.y - this.dragStartWorldY));
     const dx: number = nx - this.dragOrigX;
     const dy: number = ny - this.dragOrigY;
     this.dragMoved = dx !== 0 || dy !== 0;
@@ -1786,7 +1806,7 @@ export struct CircDocumentPanel {
       this.redraw();
       return;
     }
-    const snapped: CircPoint = snapPointToGrid(point, EDIT_GRID);
+    const snapped: CircPoint = this.snapPoint(point);
     if (this.wireAnchor === null) {
       this.wireAnchor = snapped;
       this.status = '连线起点 ' + WireEdit.formatPoint(snapped) + '，请点击终点';
@@ -1823,7 +1843,7 @@ export struct CircDocumentPanel {
     const from: CircPoint | null = this.wireDragFrom;
     const wireIndex: number = this.wireDragFromIndex;
     const fromIsFrom: boolean = this.wireDragFromIsFrom;
-    const target: CircPoint = snapPointToGrid(this.toWorld(this.lastX, this.lastY), EDIT_GRID);
+    const target: CircPoint = this.snapPoint(this.toWorld(this.lastX, this.lastY));
     const editor: CircProjectEditor | null = this.editor;
     const circuit: CircCircuit | null = this.circuit;
     this.cancelEditDrag();
@@ -2503,6 +2523,11 @@ export struct CircDocumentPanel {
     this.appearanceEditFacing = shape.facing;
     this.appearanceEditDir = shape.dir;
     this.appearanceEditPin = shape.pin;
+    this.appearanceEditPathD = shape.pathD;
+    this.appearanceEditControlX = String(shape.controlX);
+    this.appearanceEditControlY = String(shape.controlY);
+    this.appearanceEditHref = shape.href;
+    this.appearanceEditScale = shape.scale;
   }
 
   private selectedAppearanceShapeUnknown(): boolean {
@@ -2545,6 +2570,15 @@ export struct CircDocumentPanel {
     if (shape.kind === 'circ-port') {
       return ['x', 'y', 'dir', 'pin'];
     }
+    if (shape.kind === 'path') {
+      return ['pathD', 'stroke', 'fill', 'strokeWidth'];
+    }
+    if (shape.kind === 'curve') {
+      return ['x1', 'y1', 'controlX', 'controlY', 'x2', 'y2', 'stroke', 'fill', 'strokeWidth'];
+    }
+    if (shape.kind === 'image') {
+      return ['x', 'y', 'width', 'height', 'href', 'scale'];
+    }
     return [];
   }
 
@@ -2575,6 +2609,11 @@ export struct CircDocumentPanel {
     if (key === 'facing') return '朝向（east/south/west/north）';
     if (key === 'dir') return '方向（in/out）';
     if (key === 'pin') return '引脚坐标（x,y）';
+    if (key === 'pathD') return '路径 d（SVG 子集，如 M0,0 Q40,30 80,0）';
+    if (key === 'controlX') return '控制点 X';
+    if (key === 'controlY') return '控制点 Y';
+    if (key === 'href') return '图片地址（href / xlink:href）';
+    if (key === 'scale') return '缩放（如 fit/cover/stretch）';
     return key;
   }
 
@@ -2605,6 +2644,11 @@ export struct CircDocumentPanel {
     if (key === 'facing') return this.appearanceEditFacing;
     if (key === 'dir') return this.appearanceEditDir;
     if (key === 'pin') return this.appearanceEditPin;
+    if (key === 'pathD') return this.appearanceEditPathD;
+    if (key === 'controlX') return this.appearanceEditControlX;
+    if (key === 'controlY') return this.appearanceEditControlY;
+    if (key === 'href') return this.appearanceEditHref;
+    if (key === 'scale') return this.appearanceEditScale;
     return '';
   }
 
@@ -2645,6 +2689,16 @@ export struct CircDocumentPanel {
       this.appearanceEditDir = value;
     } else if (key === 'pin') {
       this.appearanceEditPin = value;
+    } else if (key === 'pathD') {
+      this.appearanceEditPathD = value;
+    } else if (key === 'controlX') {
+      this.appearanceEditControlX = value;
+    } else if (key === 'controlY') {
+      this.appearanceEditControlY = value;
+    } else if (key === 'href') {
+      this.appearanceEditHref = value;
+    } else if (key === 'scale') {
+      this.appearanceEditScale = value;
     }
   }
 
@@ -2708,6 +2762,28 @@ export struct CircDocumentPanel {
       edited.y = this.parseShapeIntField(this.appearanceEditY, 'Y');
       edited.dir = this.appearanceEditDir.trim();
       edited.pin = this.appearanceEditPin.trim();
+    } else if (st === 'path') {
+      edited.pathD = this.appearanceEditPathD.trim();
+      edited.stroke = this.appearanceEditStroke.trim();
+      edited.fill = this.appearanceEditFill.trim();
+      edited.strokeWidth = this.parseShapeIntField(this.appearanceEditStrokeWidth, '线宽');
+    } else if (st === 'curve') {
+      edited.x1 = this.parseShapeIntField(this.appearanceEditX, 'X1');
+      edited.y1 = this.parseShapeIntField(this.appearanceEditY, 'Y1');
+      edited.controlX = this.parseShapeIntField(this.appearanceEditControlX, '控制点 X');
+      edited.controlY = this.parseShapeIntField(this.appearanceEditControlY, '控制点 Y');
+      edited.x2 = this.parseShapeIntField(this.appearanceEditWidth, 'X2');
+      edited.y2 = this.parseShapeIntField(this.appearanceEditHeight, 'Y2');
+      edited.stroke = this.appearanceEditStroke.trim();
+      edited.fill = this.appearanceEditFill.trim();
+      edited.strokeWidth = this.parseShapeIntField(this.appearanceEditStrokeWidth, '线宽');
+    } else if (st === 'image') {
+      edited.x = this.parseShapeIntField(this.appearanceEditX, 'X');
+      edited.y = this.parseShapeIntField(this.appearanceEditY, 'Y');
+      edited.width = this.parseShapeIntField(this.appearanceEditWidth, '宽');
+      edited.height = this.parseShapeIntField(this.appearanceEditHeight, '高');
+      edited.href = this.appearanceEditHref.trim();
+      edited.scale = this.appearanceEditScale.trim();
     }
     return edited;
   }
@@ -2857,6 +2933,26 @@ export struct CircDocumentPanel {
         minY = Math.min(minY, s.y - 4);
         maxX = Math.max(maxX, s.x + 4);
         maxY = Math.max(maxY, s.y + 4);
+      } else if (s.kind === 'path') {
+        const sample: SvgPathSample | null = this.sampleSvgPath(s.pathD);
+        if (sample !== null) {
+          for (let p: number = 0; p + 1 < sample.points.length; p += 2) {
+            minX = Math.min(minX, sample.points[p]);
+            minY = Math.min(minY, sample.points[p + 1]);
+            maxX = Math.max(maxX, sample.points[p]);
+            maxY = Math.max(maxY, sample.points[p + 1]);
+          }
+        }
+      } else if (s.kind === 'curve') {
+        minX = Math.min(minX, s.x1, s.controlX, s.x2);
+        minY = Math.min(minY, s.y1, s.controlY, s.y2);
+        maxX = Math.max(maxX, s.x1, s.controlX, s.x2);
+        maxY = Math.max(maxY, s.y1, s.controlY, s.y2);
+      } else if (s.kind === 'image') {
+        minX = Math.min(minX, s.x);
+        minY = Math.min(minY, s.y);
+        maxX = Math.max(maxX, s.x + s.width);
+        maxY = Math.max(maxY, s.y + s.height);
       }
     }
     if (minX > maxX || minY > maxY) {
@@ -2985,6 +3081,312 @@ export struct CircDocumentPanel {
       ctx.textAlign = 'center';
       ctx.fillText(shape.dir === 'out' ? 'O' : 'I', px, py + 3);
       ctx.textAlign = 'left';
+    } else if (shape.kind === 'path') {
+      const sample: SvgPathSample | null = this.sampleSvgPath(shape.pathD);
+      if (sample === null || sample.points.length < 2) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('path', originX + 4, originY + 14);
+        return;
+      }
+      ctx.beginPath();
+      ctx.moveTo(originX + sample.points[0] * scale, originY + sample.points[1] * scale);
+      for (let p: number = 2; p + 1 < sample.points.length; p += 2) {
+        ctx.lineTo(originX + sample.points[p] * scale, originY + sample.points[p + 1] * scale);
+      }
+      if (sample.closed) {
+        ctx.closePath();
+      }
+      if (shape.fill !== 'none') {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (shape.stroke !== 'none') {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+      }
+    } else if (shape.kind === 'curve') {
+      const x0: number = originX + shape.x1 * scale;
+      const y0: number = originY + shape.y1 * scale;
+      const qx: number = originX + shape.controlX * scale;
+      const qy: number = originY + shape.controlY * scale;
+      const x1: number = originX + shape.x2 * scale;
+      const y1: number = originY + shape.y2 * scale;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      for (let step: number = 1; step <= 16; step++) {
+        const t: number = step / 16;
+        const u: number = 1 - t;
+        ctx.lineTo(u * u * x0 + 2 * u * t * qx + t * t * x1,
+          u * u * y0 + 2 * u * t * qy + t * t * y1);
+      }
+      if (shape.fill !== 'none') {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (shape.stroke !== 'none') {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+      }
+    } else if (shape.kind === 'image') {
+      const rx: number = originX + shape.x * scale;
+      const ry: number = originY + shape.y * scale;
+      const rw: number = shape.width * scale;
+      const rh: number = shape.height * scale;
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx + rw, ry + rh);
+      ctx.moveTo(rx, ry + rh);
+      ctx.lineTo(rx + rw, ry);
+      ctx.stroke();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.font = String(Math.max(7, Math.min(11, rw / 6))) + 'px sans-serif';
+      ctx.fillText('Image', rx + rw / 2, ry + rh / 2 - 2);
+      ctx.font = String(Math.max(6, Math.min(9, rw / 8))) + 'px sans-serif';
+      ctx.fillText(shape.href.length === 0 ? '(no href)' : annotationImageSourceName(shape.href),
+        rx + rw / 2, ry + rh / 2 + 12);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  private sampleSvgPath(d: string): SvgPathSample | null {
+    const out: SvgPathSample = { points: [], closed: false };
+    let cx: number = 0;
+    let cy: number = 0;
+    let startX: number = 0;
+    let startY: number = 0;
+    let lastCtrlX: number = 0;
+    let lastCtrlY: number = 0;
+    let lastCmd: string = '';
+    let cmd: string = '';
+    let i: number = 0;
+    let guard: number = 0;
+    const n: number = d.length;
+    while (i < n && guard++ < 8192) {
+      const ch: string = d.charAt(i);
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === ',') {
+        i++;
+        continue;
+      }
+      if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+        cmd = ch;
+        i++;
+        if (cmd === 'Z' || cmd === 'z') {
+          out.closed = true;
+          cx = startX;
+          cy = startY;
+          lastCmd = cmd;
+        }
+        continue;
+      }
+      const first: number[] | null = this.readSvgNumber(d, i);
+      if (first === null) {
+        return out.points.length > 0 ? out : null;
+      }
+      i = first[1];
+      const x: number = first[0];
+      if (cmd.length === 0) {
+        return null;
+      }
+      const rel: boolean = cmd >= 'a' && cmd <= 'z';
+      const up: string = cmd.toUpperCase();
+      if (up === 'M') {
+        const second: number[] | null = this.readSvgNumber(d, i);
+        if (second === null) {
+          return out.points.length > 0 ? out : null;
+        }
+        i = second[1];
+        const y: number = second[0];
+        cx = rel ? cx + x : x;
+        cy = rel ? cy + y : y;
+        startX = cx;
+        startY = cy;
+        out.points.push(cx, cy);
+        cmd = rel ? 'l' : 'L';
+        lastCmd = up;
+        continue;
+      }
+      if (up === 'H') {
+        cx = rel ? cx + x : x;
+        out.points.push(cx, cy);
+        lastCmd = up;
+        continue;
+      }
+      if (up === 'V') {
+        cy = rel ? cy + x : x;
+        out.points.push(cx, cy);
+        lastCmd = up;
+        continue;
+      }
+      const second: number[] | null = this.readSvgNumber(d, i);
+      if (second === null) {
+        return out.points.length > 0 ? out : null;
+      }
+      i = second[1];
+      const y: number = second[0];
+      if (up === 'L') {
+        cx = rel ? cx + x : x;
+        cy = rel ? cy + y : y;
+        out.points.push(cx, cy);
+        lastCmd = up;
+        continue;
+      }
+      if (up === 'Q' || up === 'T') {
+        let qx: number = 0;
+        let qy: number = 0;
+        let ex: number = 0;
+        let ey: number = 0;
+        if (up === 'Q') {
+          const third: number[] | null = this.readSvgNumber(d, i);
+          if (third === null) {
+            return out.points.length > 0 ? out : null;
+          }
+          i = third[1];
+          const fourth: number[] | null = this.readSvgNumber(d, i);
+          if (fourth === null) {
+            return out.points.length > 0 ? out : null;
+          }
+          i = fourth[1];
+          qx = rel ? cx + x : x;
+          qy = rel ? cy + y : y;
+          ex = rel ? cx + third[0] : third[0];
+          ey = rel ? cy + fourth[0] : fourth[0];
+        } else {
+          qx = (lastCmd === 'Q' || lastCmd === 'T') ? 2 * cx - lastCtrlX : cx;
+          qy = (lastCmd === 'Q' || lastCmd === 'T') ? 2 * cy - lastCtrlY : cy;
+          ex = rel ? cx + x : x;
+          ey = rel ? cy + y : y;
+        }
+        lastCtrlX = qx;
+        lastCtrlY = qy;
+        this.sampleQuad(out.points, cx, cy, qx, qy, ex, ey);
+        cx = ex;
+        cy = ey;
+        lastCmd = up;
+        continue;
+      }
+      if (up === 'C' || up === 'S') {
+        let c1x: number = 0;
+        let c1y: number = 0;
+        let c2x: number = 0;
+        let c2y: number = 0;
+        let ex: number = 0;
+        let ey: number = 0;
+        if (up === 'C') {
+          const third: number[] | null = this.readSvgNumber(d, i);
+          const fourth: number[] | null = third === null ? null : this.readSvgNumber(d, third[1]);
+          const fifth: number[] | null = fourth === null ? null : this.readSvgNumber(d, fourth[1]);
+          const sixth: number[] | null = fifth === null ? null : this.readSvgNumber(d, fifth[1]);
+          if (third === null || fourth === null || fifth === null || sixth === null) {
+            return out.points.length > 0 ? out : null;
+          }
+          i = sixth[1];
+          c1x = rel ? cx + x : x;
+          c1y = rel ? cy + y : y;
+          c2x = rel ? cx + third[0] : third[0];
+          c2y = rel ? cy + fourth[0] : fourth[0];
+          ex = rel ? cx + fifth[0] : fifth[0];
+          ey = rel ? cy + sixth[0] : sixth[0];
+        } else {
+          c1x = (lastCmd === 'C' || lastCmd === 'S') ? 2 * cx - lastCtrlX : cx;
+          c1y = (lastCmd === 'C' || lastCmd === 'S') ? 2 * cy - lastCtrlY : cy;
+          c2x = rel ? cx + x : x;
+          c2y = rel ? cy + y : y;
+          const third: number[] | null = this.readSvgNumber(d, i);
+          const fourth: number[] | null = third === null ? null : this.readSvgNumber(d, third[1]);
+          if (third === null || fourth === null) {
+            return out.points.length > 0 ? out : null;
+          }
+          i = fourth[1];
+          ex = rel ? cx + third[0] : third[0];
+          ey = rel ? cy + fourth[0] : fourth[0];
+        }
+        lastCtrlX = c2x;
+        lastCtrlY = c2y;
+        this.sampleCubic(out.points, cx, cy, c1x, c1y, c2x, c2y, ex, ey);
+        cx = ex;
+        cy = ey;
+        lastCmd = up;
+        continue;
+      }
+      return out.points.length > 0 ? out : null;
+    }
+    return out;
+  }
+
+  private readSvgNumber(text: string, start: number): number[] | null {
+    let i: number = start;
+    const n: number = text.length;
+    while (i < n && (text.charAt(i) === ' ' || text.charAt(i) === ',' ||
+      text.charAt(i) === '\t' || text.charAt(i) === '\n' || text.charAt(i) === '\r')) {
+      i++;
+    }
+    const begin: number = i;
+    if (i < n && (text.charAt(i) === '+' || text.charAt(i) === '-')) {
+      i++;
+    }
+    let dot: boolean = false;
+    while (i < n) {
+      const c: string = text.charAt(i);
+      if (c >= '0' && c <= '9') {
+        i++;
+      } else if (c === '.' && !dot) {
+        dot = true;
+        i++;
+      } else {
+        break;
+      }
+    }
+    if (i < n && (text.charAt(i) === 'e' || text.charAt(i) === 'E')) {
+      const save: number = i;
+      i++;
+      if (i < n && (text.charAt(i) === '+' || text.charAt(i) === '-')) {
+        i++;
+      }
+      const digitsStart: number = i;
+      while (i < n && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
+        i++;
+      }
+      if (i === digitsStart) {
+        i = save;
+      }
+    }
+    if (i === begin) {
+      return null;
+    }
+    const value: number = Number(text.substring(begin, i));
+    if (Number.isNaN(value)) {
+      return null;
+    }
+    return [value, i];
+  }
+
+  private sampleQuad(points: number[], x0: number, y0: number, cx: number, cy: number,
+    x1: number, y1: number): void {
+    for (let step: number = 1; step <= 12; step++) {
+      const t: number = step / 12;
+      const u: number = 1 - t;
+      points.push(u * u * x0 + 2 * u * t * cx + t * t * x1,
+        u * u * y0 + 2 * u * t * cy + t * t * y1);
+    }
+  }
+
+  private sampleCubic(points: number[], x0: number, y0: number, c1x: number, c1y: number,
+    c2x: number, c2y: number, x1: number, y1: number): void {
+    for (let step: number = 1; step <= 16; step++) {
+      const t: number = step / 16;
+      const u: number = 1 - t;
+      points.push(u * u * u * x0 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x1,
+        u * u * u * y0 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y1);
     }
   }
 
@@ -3076,11 +3478,11 @@ export struct CircDocumentPanel {
     let wy: number = 100;
     if (width > 0 && height > 0) {
       const point: CircPoint = this.toWorld(width / 2, height / 2);
-      wx = snapToGrid(point.x);
-      wy = snapToGrid(point.y);
+      wx = this.snapNumber(point.x);
+      wy = this.snapNumber(point.y);
     } else {
-      wx = snapToGrid(this.panX * -1 / Math.max(0.1, this.zoom) + 100);
-      wy = snapToGrid(this.panY * -1 / Math.max(0.1, this.zoom) + 100);
+      wx = this.snapNumber(this.panX * -1 / Math.max(0.1, this.zoom) + 100);
+      wy = this.snapNumber(this.panY * -1 / Math.max(0.1, this.zoom) + 100);
     }
     return { x: wx, y: wy };
   }
@@ -3245,7 +3647,7 @@ export struct CircDocumentPanel {
         if (pin === null || pin.output) {
           continue;
         }
-        const box: Box = this.pinBox(component);
+        const box: Box = this.pinBox(component, i);
         if (point.x >= box.x - PIN_HIT_PAD && point.x <= box.x + box.w + PIN_HIT_PAD &&
           point.y >= box.y - PIN_HIT_PAD && point.y <= box.y + box.h + PIN_HIT_PAD) {
           this.applyPokeMapped('c' + String(i), component);
@@ -3456,7 +3858,7 @@ export struct CircDocumentPanel {
         worldX = center.x;
         worldY = center.y;
       }
-      const loc: CircPoint = { x: snapToGrid(worldX), y: snapToGrid(worldY) };
+      const loc: CircPoint = { x: this.snapNumber(worldX), y: this.snapNumber(worldY) };
       const attributes: Record<string, string> =
         defaultComponentAttributes(circuit, entry.componentName);
       const index: number = editor.addComponent(libName, entry.componentName, loc, attributes);
@@ -4502,7 +4904,7 @@ export struct CircDocumentPanel {
       const component: CircComponent = components[i];
       const loc: CircPoint = component.loc;
       if (component.name === 'Pin') {
-        const box: Box = this.pinBox(component);
+        const box: Box = this.pinBox(component, i);
         minX = Math.min(minX, box.x);
         maxX = Math.max(maxX, box.x + box.w);
         minY = Math.min(minY, box.y);
@@ -4839,6 +5241,9 @@ export struct CircDocumentPanel {
     ctx.save();
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
+    if (this.showGrid) {
+      this.drawGrid(ctx, w, h);
+    }
     this.drawWires(ctx, circuit, viewport);
     if (this.editMode) {
       this.drawWireEditHighlights(ctx, circuit);
@@ -4848,6 +5253,43 @@ export struct CircDocumentPanel {
       this.drawEditOverlays(ctx, circuit);
     }
     ctx.restore();
+  }
+
+  private drawGrid(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    if (this.zoom <= 0 || this.gridSize <= 0) {
+      return;
+    }
+    const step: number = this.gridSize;
+    const left: number = Math.floor((-this.panX) / this.zoom / step) * step;
+    const top: number = Math.floor((-this.panY) / this.zoom / step) * step;
+    const right: number = (-this.panX + w) / this.zoom;
+    const bottom: number = (-this.panY + h) / this.zoom;
+    ctx.strokeStyle = this.lightMode ? '#e2e8f0' : '#16233a';
+    ctx.lineWidth = 1 / this.zoom;
+    ctx.beginPath();
+    for (let x: number = left; x <= right; x += step) {
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+    }
+    for (let y: number = top; y <= bottom; y += step) {
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+    }
+    ctx.stroke();
+  }
+
+  private snapNumber(value: number): number {
+    if (!this.snapToGridEnabled || this.gridSize <= 0) {
+      return Math.round(value);
+    }
+    return Math.round(value / this.gridSize) * this.gridSize;
+  }
+
+  private snapPoint(point: CircPoint): CircPoint {
+    if (!this.snapToGridEnabled || this.gridSize <= 0) {
+      return { x: Math.round(point.x), y: Math.round(point.y) };
+    }
+    return snapPointToGrid(point, this.gridSize);
   }
 
   private displayLoc(component: CircComponent, index: number): CircPoint {
@@ -4956,7 +5398,11 @@ export struct CircDocumentPanel {
         }
         continue;
       }
-      const box: EditBox = editComponentBox(component, loc);
+      let box: EditBox = editComponentBox(component, loc);
+      if (component.name === 'Pin') {
+        const pinBox: Box = this.pinBoxAt(component, loc, indices[i]);
+        box = { x: pinBox.x, y: pinBox.y, w: pinBox.w, h: pinBox.h };
+      }
       this.roundRect(ctx, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 6);
       ctx.stroke();
     }
@@ -5283,12 +5729,23 @@ export struct CircDocumentPanel {
     this.pokeAtWorld(p);
   }
 
-  private pinBox(component: CircComponent): Box {
-    return this.pinBoxAt(component, component.loc);
+  private pinBox(component: CircComponent, index: number): Box {
+    return this.pinBoxAt(component, component.loc, index);
   }
 
-  private pinBoxAt(component: CircComponent, loc: CircPoint): Box {
-    const facing: string = CircDocumentPanel.attr(component, 'facing', 'east');
+  private pinFacing(component: CircComponent, index: number): string {
+    const circuit: CircCircuit | null = this.circuit;
+    if (circuit !== null) {
+      const override: string = pinPositionOverride(circuit, index);
+      if (override.length > 0) {
+        return override;
+      }
+    }
+    return CircDocumentPanel.attr(component, 'facing', 'east');
+  }
+
+  private pinBoxAt(component: CircComponent, loc: CircPoint, index: number): Box {
+    const facing: string = this.pinFacing(component, index);
     if (facing === 'west') {
       return { x: loc.x, y: loc.y - 20, w: 44, h: 40 };
     }
@@ -5536,7 +5993,7 @@ export struct CircDocumentPanel {
 
   private drawPin(ctx: CanvasRenderer, component: CircComponent, index: number,
     loc: CircPoint): void {
-    const box: Box = this.pinBoxAt(component, loc);
+    const box: Box = this.pinBoxAt(component, loc, index);
     const text: string = this.showPinValues ? this.componentValueText(index) : '';
     const isInput: boolean = CircDocumentPanel.attr(component, 'output', 'false') !== 'true' &&
       CircDocumentPanel.attr(component, 'type', 'input') !== 'output';

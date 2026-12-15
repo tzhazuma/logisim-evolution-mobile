@@ -134,6 +134,10 @@ public final class CircDocumentView extends View {
     private boolean lightTheme;
     private boolean showPinValues = true;
     private boolean showWireValues = true;
+    private boolean showGrid = true;
+    private boolean snapToGridEnabled = true;
+    private int gridSize = GRID;
+    private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RenderState frameState = new RenderState();
     private final RectF scratchBounds = new RectF();
     private final RectF scratchMarquee = new RectF();
@@ -231,6 +235,46 @@ public final class CircDocumentView extends View {
             cachedRenderCache.invalidateLabels();
         }
         invalidate();
+    }
+
+    /** Applies canvas/editor grid and snapping preferences. */
+    public void setCanvasPreferences(boolean showGrid, boolean snapToGrid, int gridSize) {
+        this.showGrid = showGrid;
+        this.snapToGridEnabled = snapToGrid;
+        this.gridSize = (gridSize == 20 || gridSize == 10) ? gridSize : GRID;
+        invalidate();
+    }
+
+    private void drawGrid(Canvas canvas) {
+        if (!showGrid || gridSize <= 0 || scale <= 0f) {
+            return;
+        }
+        float step = gridSize * scale;
+        if (step < 8f) {
+            return;
+        }
+        if (step < 16f) {
+            step *= 2f;
+        }
+        gridPaint.setStyle(Paint.Style.STROKE);
+        gridPaint.setStrokeWidth(1f);
+        gridPaint.setColor(lightTheme ? 0xffcbd5e1 : 0xff1b2740);
+        float startX = offsetX % step;
+        if (startX < 0) {
+            startX += step;
+        }
+        float startY = offsetY % step;
+        if (startY < 0) {
+            startY += step;
+        }
+        final int width = getWidth();
+        final int height = getHeight();
+        for (float x = startX; x < width; x += step) {
+            canvas.drawLine(x, 0, x, height, gridPaint);
+        }
+        for (float y = startY; y < height; y += step) {
+            canvas.drawLine(0, y, width, y, gridPaint);
+        }
     }
 
     /** Replaces the rendered circuit while keeping pan/zoom, used after edits. */
@@ -396,6 +440,7 @@ public final class CircDocumentView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.drawColor(lightTheme ? 0xfff8fafc : 0xff0f172a);
+        drawGrid(canvas);
         if (circuit == null) {
             return;
         }
@@ -637,16 +682,18 @@ public final class CircDocumentView extends View {
     private static final class RenderCache {
         final boolean evolution;
         final String[] pinLabelOverrides;
+        final String[] pinPositions;
         final String[] baseLabels;
         final boolean[] pin;
         final boolean[] outputPin;
         Value[] cachedValues;
         String[] cachedLabels;
 
-        RenderCache(boolean evolution, String[] pinLabelOverrides, String[] baseLabels,
-                boolean[] pin, boolean[] outputPin) {
+        RenderCache(boolean evolution, String[] pinLabelOverrides, String[] pinPositions,
+                String[] baseLabels, boolean[] pin, boolean[] outputPin) {
             this.evolution = evolution;
             this.pinLabelOverrides = pinLabelOverrides;
+            this.pinPositions = pinPositions;
             this.baseLabels = baseLabels;
             this.pin = pin;
             this.outputPin = outputPin;
@@ -683,9 +730,15 @@ public final class CircDocumentView extends View {
         final boolean evolution = CircuitAppearance.MODE_EVOLUTION.equals(appearance.mode);
         final int count = circuit.components().size();
         final String[] pinLabels = new String[count];
+        final String[] pinPositions = new String[count];
         for (final var pin : appearance.pins) {
-            if (pin.index >= 0 && pin.index < count && !pin.labelOverride.isEmpty()) {
-                pinLabels[pin.index] = pin.labelOverride;
+            if (pin.index >= 0 && pin.index < count) {
+                if (!pin.labelOverride.isEmpty()) {
+                    pinLabels[pin.index] = pin.labelOverride;
+                }
+                if (!"auto".equals(pin.position)) {
+                    pinPositions[pin.index] = pin.position;
+                }
             }
         }
         final String[] baseLabels = new String[count];
@@ -702,7 +755,8 @@ public final class CircDocumentView extends View {
             }
             baseLabels[i] = label;
         }
-        return new RenderCache(evolution, pinLabels, baseLabels, pinFlags, outputFlags);
+        return new RenderCache(evolution, pinLabels, pinPositions, baseLabels, pinFlags,
+                outputFlags);
     }
 
     private static void drawScene(Canvas canvas, CircProject.Circuit circuit,
@@ -835,7 +889,13 @@ public final class CircDocumentView extends View {
         final float halfHeight = pin ? 15f : 25f;
         float centerX = pointX;
         float centerY = pointY;
-        final String facing = component.attribute("facing");
+        String facing = component.attribute("facing");
+        if (pin && cache != null && index >= 0 && index < cache.pinPositions.length) {
+            final String override = cache.pinPositions[index];
+            if (override != null && !override.isEmpty()) {
+                facing = override;
+            }
+        }
         if ("east".equals(facing) || facing == null) {
             centerX -= halfWidth;
         } else if ("west".equals(facing)) {
@@ -1271,12 +1331,23 @@ public final class CircDocumentView extends View {
         wireEndpointDragging = false;
     }
 
+    private RectF componentBoundsForIndex(int index, int pointX, int pointY) {
+        ensureRenderCache();
+        final RectF bounds = new RectF();
+        if (circuit != null && index >= 0 && index < circuit.components().size()) {
+            componentBounds(cachedRenderCache, circuit.components().get(index), index,
+                    pointX, pointY, bounds);
+        }
+        return bounds;
+    }
+
     private int findComponentAt(float x, float y) {
         if (circuit == null) {
             return -1;
         }
         for (int i = circuit.components().size() - 1; i >= 0; i--) {
-            if (componentBounds(circuit.components().get(i)).contains(x, y)) {
+            final var component = circuit.components().get(i);
+            if (componentBoundsForIndex(i, component.x(), component.y()).contains(x, y)) {
                 return i;
             }
         }
@@ -1351,7 +1422,9 @@ public final class CircDocumentView extends View {
         }
         final java.util.ArrayList<Integer> hits = new java.util.ArrayList<>();
         for (int i = 0; i < circuit.components().size(); i++) {
-            if (RectF.intersects(rect, componentBounds(circuit.components().get(i)))) {
+            final var component = circuit.components().get(i);
+            if (RectF.intersects(rect,
+                    componentBoundsForIndex(i, component.x(), component.y()))) {
                 hits.add(i);
             }
         }
@@ -1373,13 +1446,15 @@ public final class CircDocumentView extends View {
         }
         CircProject.Component nearest = null;
         double nearestDistance = Double.MAX_VALUE;
-        for (var component : circuit.components()) {
+        for (int i = 0; i < circuit.components().size(); i++) {
+            final var component = circuit.components().get(i);
             boolean output = Boolean.parseBoolean(component.attribute("output"))
                     || "output".equals(component.attribute("type"));
             if ("Pin".equals(component.name()) && !output) {
-                double dx = (component.x() - x) / 60.0;
-                double dy = (component.y() - y) / 25.0;
-                double distance = dx * dx + dy * dy;
+                final RectF box = componentBoundsForIndex(i, component.x(), component.y());
+                final double dx = (x - box.centerX()) / Math.max(30.0, box.width() / 2.0);
+                final double dy = (y - box.centerY()) / Math.max(15.0, box.height() / 2.0);
+                final double distance = dx * dx + dy * dy;
                 if (distance <= 1.0 && distance < nearestDistance) {
                     nearest = component;
                     nearestDistance = distance;
@@ -1397,8 +1472,11 @@ public final class CircDocumentView extends View {
         return (y - offsetY) / scale;
     }
 
-    private static int snapGrid(float value) {
-        return Math.round(value / GRID) * GRID;
+    private int snapGrid(float value) {
+        if (!snapToGridEnabled || gridSize <= 0) {
+            return Math.round(value);
+        }
+        return Math.round(value / gridSize) * gridSize;
     }
 
     private static float clamp(float value, float min, float max) {

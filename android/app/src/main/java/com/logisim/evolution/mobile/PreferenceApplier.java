@@ -65,6 +65,16 @@ public final class PreferenceApplier {
                 DARK_TEXT_PRIMARY, DARK_TEXT_SECONDARY, DARK_CANVAS);
     }
 
+    /** Pixel spacing used by the canvas grid and snap operations. */
+    public static int resolveGridSize(PreferencesStore store) {
+        return store != null ? store.getGridSizePx() : PreferencesStore.GRID_SIZES[0];
+    }
+
+    /** Whether experimental workbench entries (for example External Tools) are shown. */
+    public static boolean showExperimentalEntries(PreferencesStore store) {
+        return store != null && store.getExperimentalFeatures();
+    }
+
     public static boolean isEnglish(PreferencesStore store) {
         return store != null
                 && PreferencesStore.LANGUAGE_EN.equals(store.resolveEffectiveLanguage());

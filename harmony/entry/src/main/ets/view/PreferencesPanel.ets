@@ -1,6 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import {
+  PREF_AUTOSAVE_INTERVAL_LABELS,
+  PREF_DEFAULT_AUTOSAVE_INTERVAL_INDEX,
+  PREF_DEFAULT_GRID_SIZE_INDEX,
   PREF_DEFAULT_SIM_SPEED_INDEX,
+  PREF_GRID_SIZE_LABELS,
   PREF_LANGUAGE_EN,
   PREF_LANGUAGE_SYSTEM,
   PREF_LANGUAGE_ZH,
@@ -38,6 +42,10 @@ export struct PreferencesPanel {
   @State yosysPath: string = '';
   @State fpgaPath: string = '';
   @State experimental: boolean = false;
+  @State showGrid: boolean = true;
+  @State snapToGrid: boolean = true;
+  @State gridSizeIndex: number = PREF_DEFAULT_GRID_SIZE_INDEX;
+  @State autoSaveIndex: number = PREF_DEFAULT_AUTOSAVE_INTERVAL_INDEX;
   @State effectiveLanguage: string = PREF_LANGUAGE_ZH;
   @State lightMode: boolean = false;
   @State savedText: string = '';
@@ -58,6 +66,10 @@ export struct PreferencesPanel {
     this.yosysPath = this.store.getYosysPath();
     this.fpgaPath = this.store.getFpgaToolsPath();
     this.experimental = this.store.getExperimentalFeatures();
+    this.showGrid = this.store.getShowGrid();
+    this.snapToGrid = this.store.getSnapToGrid();
+    this.gridSizeIndex = this.store.getGridSizeIndex();
+    this.autoSaveIndex = this.store.getAutoSaveIntervalIndex();
     this.effectiveLanguage = this.store.resolveEffectiveLanguage();
     this.lightMode = this.store.resolveEffectiveTheme(this.getUIContext().getHostContext()) === PREF_THEME_LIGHT;
   }
@@ -76,9 +88,23 @@ export struct PreferencesPanel {
     this.store.setYosysPath(this.yosysPath);
     this.store.setFpgaToolsPath(this.fpgaPath);
     this.store.setExperimentalFeatures(this.experimental);
+    this.store.setShowGrid(this.showGrid);
+    this.store.setSnapToGrid(this.snapToGrid);
+    this.store.setGridSizeIndex(this.gridSizeIndex);
+    this.store.setAutoSaveIntervalIndex(this.autoSaveIndex);
     this.effectiveLanguage = this.store.resolveEffectiveLanguage();
     this.lightMode = this.store.resolveEffectiveTheme(this.getUIContext().getHostContext()) === PREF_THEME_LIGHT;
     this.savedText = this.t('已保存', 'Saved');
+  }
+
+  private resetAll(): void {
+    if (!this.store.isOpen()) {
+      this.savedText = this.t('本机存储不可用', 'Local storage unavailable');
+      return;
+    }
+    this.store.resetToDefaults();
+    this.loadFromStore();
+    this.savedText = this.t('已恢复默认设置', 'Reset to defaults');
   }
 
   private t(zh: string, en: string): string {
@@ -122,8 +148,12 @@ export struct PreferencesPanel {
       } else {
         this.theme = PREF_THEME_SYSTEM;
       }
-    } else {
+    } else if (groupId === 2) {
       this.speedIndex = value;
+    } else if (groupId === 3) {
+      this.gridSizeIndex = value;
+    } else {
+      this.autoSaveIndex = value;
     }
     this.saveAll();
   }
@@ -133,8 +163,12 @@ export struct PreferencesPanel {
       this.showPinValues = value;
     } else if (toggleId === 1) {
       this.showWireValues = value;
-    } else {
+    } else if (toggleId === 2) {
       this.experimental = value;
+    } else if (toggleId === 3) {
+      this.showGrid = value;
+    } else {
+      this.snapToGrid = value;
     }
     this.saveAll();
   }
@@ -168,7 +202,19 @@ export struct PreferencesPanel {
       }
       return this.t('跟随系统', 'System');
     }
-    return PREF_SPEED_LABELS[value];
+    if (groupId === 2) {
+      return PREF_SPEED_LABELS[value];
+    }
+    if (groupId === 3) {
+      return PREF_GRID_SIZE_LABELS[value];
+    }
+    if (value === 0) {
+      return this.t(PREF_AUTOSAVE_INTERVAL_LABELS[0], 'Default');
+    }
+    if (value === 4) {
+      return this.t(PREF_AUTOSAVE_INTERVAL_LABELS[4], 'Off');
+    }
+    return (value * 15) + 's';
   }
 
   private optionSelected(groupId: number, value: number): boolean {
@@ -190,7 +236,13 @@ export struct PreferencesPanel {
       }
       return this.theme === PREF_THEME_SYSTEM;
     }
-    return this.speedIndex === value;
+    if (groupId === 2) {
+      return this.speedIndex === value;
+    }
+    if (groupId === 3) {
+      return this.gridSizeIndex === value;
+    }
+    return this.autoSaveIndex === value;
   }
 
   @Builder
@@ -360,6 +412,40 @@ export struct PreferencesPanel {
           .margin({ bottom: 12 })
 
           Column() {
+            this.sectionTitle(this.t('画布与编辑器默认值', 'Canvas & editor defaults'))
+            this.toggleRow(this.t('显示网格', 'Show grid'), this.showGrid, 3)
+            this.toggleRow(this.t('吸附到网格', 'Snap to grid'), this.snapToGrid, 4)
+            Text(this.t('网格大小', 'Grid size'))
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .margin({ top: 6, bottom: 4 })
+            Row() {
+              ForEach(PREF_GRID_SIZE_LABELS, (label: string, index: number) => {
+                this.optionChip(3, index)
+              }, (label: string) => label)
+            }
+            Text(this.t('自动保存间隔', 'Auto-save interval'))
+              .fontSize(12)
+              .fontColor(this.mutedColor())
+              .margin({ top: 6, bottom: 4 })
+            Row() {
+              ForEach(PREF_AUTOSAVE_INTERVAL_LABELS, (label: string, index: number) => {
+                this.optionChip(4, index)
+              }, (label: string) => label)
+            }
+            this.sectionHint(this.t(
+              '网格显示与吸附应用于 .circ 画布与旧版画布；网格大小仅应用于 .circ 建模；自动保存“默认”沿用原有防抖，关闭后仅保留切后台/手动保存',
+              'Grid/snap apply to .circ and legacy canvases; grid size applies to .circ editing; Default keeps legacy debounce and Off keeps lifecycle/manual saves'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .padding(12)
+          .backgroundColor(this.cardColor())
+          .border({ width: 1, color: this.resolveBorderColor() })
+          .borderRadius(10)
+          .margin({ bottom: 12 })
+
+          Column() {
             this.sectionTitle(this.t('外部工具路径', 'External tool paths'))
             this.sectionHint(this.t('仅以字符串保存路径，暂不调用外部工具',
               'Paths are stored as strings only; no external tool is launched'))
@@ -381,8 +467,8 @@ export struct PreferencesPanel {
           Column() {
             this.sectionTitle(this.t('实验性功能', 'Experimental features'))
             this.toggleRow(this.t('启用实验性功能', 'Enable experimental features'), this.experimental, 2)
-            this.sectionHint(this.t('预留开关，暂未启用实验性行为',
-              'Reserved toggle; no experimental behaviour is enabled yet'))
+            this.sectionHint(this.t('开启后在主界面显示外部工具工作台入口等实验性功能',
+              'Shows experimental entries such as the External Tools workbench on main screens'))
           }
           .alignItems(HorizontalAlign.Start)
           .width('100%')
@@ -391,6 +477,38 @@ export struct PreferencesPanel {
           .border({ width: 1, color: this.resolveBorderColor() })
           .borderRadius(10)
           .margin({ bottom: 12 })
+
+          Column() {
+            this.sectionTitle(this.t('关于', 'About'))
+            Text('Logisim Evolution Mobile · v0.1.0')
+              .fontSize(13)
+              .fontColor(this.textColor())
+              .margin({ top: 2 })
+            this.sectionHint(this.t('设置保存在本机；恢复默认设置会重置全部偏好',
+              'Preferences are stored locally; reset restores every preference to default'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .padding(12)
+          .backgroundColor(this.cardColor())
+          .border({ width: 1, color: this.resolveBorderColor() })
+          .borderRadius(10)
+          .margin({ bottom: 12 })
+
+          Text(this.t('恢复默认设置', 'Reset to defaults'))
+            .fontSize(13)
+            .fontWeight(600)
+            .fontColor('#fca5a5')
+            .textAlign(TextAlign.Center)
+            .width('100%')
+            .backgroundColor(this.cardColor())
+            .border({ width: 1, color: this.resolveBorderColor() })
+            .borderRadius(9)
+            .padding({ top: 9, bottom: 9 })
+            .margin({ bottom: 12 })
+            .onClick(() => {
+              this.resetAll();
+            })
 
           Row() {
             Text(this.t('保存', 'Save'))

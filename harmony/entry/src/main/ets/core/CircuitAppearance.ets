@@ -292,6 +292,17 @@ export function pinLabelOverride(circuit: CircCircuit, index: number): string {
   return '';
 }
 
+/** Returns the explicit appearance-pins side override, or '' when auto. */
+export function pinPositionOverride(circuit: CircCircuit, index: number): string {
+  const state: AppearanceState = readCircuitAppearance(circuit);
+  for (let i: number = 0; i < state.pins.length; i++) {
+    if (state.pins[i].index === index) {
+      return state.pins[i].position === 'auto' ? '' : state.pins[i].position;
+    }
+  }
+  return '';
+}
+
 export function withAppearanceMode(circuit: CircCircuit, mode: string): CircCircuit {
   const normalized: string = mode.trim().toLowerCase() === APPEARANCE_CLASSIC ?
     APPEARANCE_CLASSIC : APPEARANCE_EVOLUTION;
@@ -364,10 +375,13 @@ export function previewAppearanceLines(circuit: CircCircuit): string[] {
 /* ------------------------------------------------------------------ */
 
 export const SHAPE_KINDS: string[] = [
-  'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'circ-anchor', 'circ-port'
+  'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'circ-anchor', 'circ-port',
+  'path', 'curve', 'image'
 ];
 export const SHAPE_UNKNOWN: string = 'unknown';
 const MAX_COORD: number = 100000;
+const MAX_PATH_LENGTH: number = 4096;
+const MAX_HREF_LENGTH: number = 2000000;
 
 export interface AppearanceShape {
   kind: string;
@@ -397,6 +411,12 @@ export interface AppearanceShape {
   facing: string;
   dir: string;
   pin: string;
+  pathD: string;
+  controlX: number;
+  controlY: number;
+  href: string;
+  hrefAttribute: string;
+  scale: string;
   extraAttributes: CircExtraAttribute[];
   unknown: boolean;
   unknownTag: string;
@@ -438,6 +458,12 @@ export function defaultAppearanceShape(kind: string): AppearanceShape {
     facing: 'east',
     dir: 'in',
     pin: '0,0',
+    pathD: 'M0,0 Q40,30 80,0',
+    controlX: 40,
+    controlY: 30,
+    href: '',
+    hrefAttribute: 'href',
+    scale: '',
     extraAttributes: [],
     unknown: false,
     unknownTag: '',
@@ -455,6 +481,23 @@ export function defaultAppearanceShape(kind: string): AppearanceShape {
   } else if (kind === 'circ-anchor') {
     shape.x = 40;
     shape.y = 30;
+  } else if (kind === 'path') {
+    shape.stroke = '#000000';
+    shape.fill = 'none';
+  } else if (kind === 'curve') {
+    shape.x1 = 0;
+    shape.y1 = 0;
+    shape.controlX = 40;
+    shape.controlY = 30;
+    shape.x2 = 80;
+    shape.y2 = 0;
+    shape.stroke = '#000000';
+    shape.fill = 'none';
+  } else if (kind === 'image') {
+    shape.width = 60;
+    shape.height = 60;
+    shape.href = '';
+    shape.scale = 'fit';
   }
   return shape;
 }
@@ -492,6 +535,12 @@ export function copyAppearanceShape(shape: AppearanceShape): AppearanceShape {
     facing: shape.facing,
     dir: shape.dir,
     pin: shape.pin,
+    pathD: shape.pathD,
+    controlX: shape.controlX,
+    controlY: shape.controlY,
+    href: shape.href,
+    hrefAttribute: shape.hrefAttribute,
+    scale: shape.scale,
     extraAttributes: extra,
     unknown: shape.unknown,
     unknownTag: shape.unknownTag,
@@ -535,6 +584,17 @@ export function appearanceShapeSummary(shape: AppearanceShape): string {
   }
   if (shape.kind === 'circ-port') {
     return '端口 (' + shape.x + ',' + shape.y + ') ' + shape.dir + ' pin=' + shape.pin;
+  }
+  if (shape.kind === 'path') {
+    return '路径 ' + (shape.pathD.length > 32 ? shape.pathD.substring(0, 32) + '…' : shape.pathD);
+  }
+  if (shape.kind === 'curve') {
+    return '曲线 (' + shape.x1 + ',' + shape.y1 + ') c(' + shape.controlX + ',' +
+      shape.controlY + ') (' + shape.x2 + ',' + shape.y2 + ')';
+  }
+  if (shape.kind === 'image') {
+    return '图片 (' + shape.x + ',' + shape.y + ') ' + shape.width + '×' + shape.height +
+      (shape.href.length === 0 ? '（未设置源）' : ' ' + shape.href);
   }
   return shape.kind;
 }
@@ -693,7 +753,73 @@ export function validateAppearanceShape(shape: AppearanceShape): string {
     }
     return '';
   }
+  if (shape.kind === 'path') {
+    const pathError: string = validatePathData(shape.pathD);
+    if (pathError.length > 0) {
+      return pathError;
+    }
+    const strokeError: string = validateStroke(shape);
+    if (strokeError.length > 0) {
+      return strokeError;
+    }
+    return validateColor(shape.fill, '填充色');
+  }
+  if (shape.kind === 'curve') {
+    if (outOfRange(shape.x1) || outOfRange(shape.y1) || outOfRange(shape.x2) ||
+      outOfRange(shape.y2) || outOfRange(shape.controlX) || outOfRange(shape.controlY)) {
+      return '坐标超出范围';
+    }
+    const strokeError: string = validateStroke(shape);
+    if (strokeError.length > 0) {
+      return strokeError;
+    }
+    return validateColor(shape.fill, '填充色');
+  }
+  if (shape.kind === 'image') {
+    if (outOfRange(shape.x) || outOfRange(shape.y)) {
+      return '坐标超出范围';
+    }
+    if (!Number.isSafeInteger(shape.width) || !Number.isSafeInteger(shape.height) ||
+      shape.width <= 0 || shape.height <= 0 || shape.width > MAX_COORD ||
+      shape.height > MAX_COORD) {
+      return '宽高必须在 1..' + MAX_COORD + ' 之间';
+    }
+    if (shape.href.length > MAX_HREF_LENGTH) {
+      return '图片地址过长（最多 ' + MAX_HREF_LENGTH + ' 字符）';
+    }
+    for (let i: number = 0; i < shape.href.length; i++) {
+      const code: number = shape.href.charCodeAt(i);
+      if (code < 0x20 || code === 0x7f) {
+        return '图片地址不能包含控制字符';
+      }
+    }
+    if (shape.scale.length > 32) {
+      return '缩放参数过长';
+    }
+    return '';
+  }
   return '未知图形类型：' + shape.kind;
+}
+
+function validatePathData(raw: string): string {
+  const trimmed: string = raw.trim();
+  if (trimmed.length === 0) {
+    return '路径 d 不能为空';
+  }
+  if (trimmed.length > MAX_PATH_LENGTH) {
+    return '路径 d 过长（最多 ' + MAX_PATH_LENGTH + ' 字符）';
+  }
+  if (!/^[MmLlHhVvQqCcSsTtZz0-9eE+\-.,\s]+$/.test(trimmed)) {
+    return '路径 d 含不支持的字符';
+  }
+  const first: string = trimmed.charAt(0);
+  if (first !== 'M' && first !== 'm') {
+    return '路径 d 必须以 M 或 m 开头';
+  }
+  if (!/\d/.test(trimmed)) {
+    return '路径 d 缺少坐标';
+  }
+  return '';
 }
 
 function escapeAttr(value: string): string {
@@ -785,6 +911,33 @@ function serializeShape(shape: AppearanceShape): string {
     put('y', String(shape.y));
     put('dir', shape.dir);
     put('pin', shape.pin);
+  } else if (shape.kind === 'path') {
+    put('d', shape.pathD);
+    put('stroke', shape.stroke);
+    put('fill', shape.fill);
+    if (shape.strokeWidth !== 1) {
+      put('stroke-width', String(shape.strokeWidth));
+    }
+  } else if (shape.kind === 'curve') {
+    put('d', 'M' + shape.x1 + ',' + shape.y1 + ' Q' + shape.controlX + ',' +
+      shape.controlY + ' ' + shape.x2 + ',' + shape.y2);
+    put('stroke', shape.stroke);
+    put('fill', shape.fill);
+    if (shape.strokeWidth !== 1) {
+      put('stroke-width', String(shape.strokeWidth));
+    }
+  } else if (shape.kind === 'image') {
+    put('x', String(shape.x));
+    put('y', String(shape.y));
+    put('width', String(shape.width));
+    put('height', String(shape.height));
+    if (shape.href.length > 0) {
+      const key: string = shape.hrefAttribute.length > 0 ? shape.hrefAttribute : 'href';
+      put(key, shape.href);
+    }
+    if (shape.scale.length > 0) {
+      put('scale', shape.scale);
+    }
   } else {
     throw new Error('不支持的图形类型：' + shape.kind);
   }
@@ -793,6 +946,9 @@ function serializeShape(shape: AppearanceShape): string {
   }
   if (shape.kind === 'text') {
     return '<text' + attributeText(attrs) + '>' + escapeText(shape.text) + '</text>';
+  }
+  if (shape.kind === 'curve') {
+    return '<path' + attributeText(attrs) + '/>';
   }
   return '<' + shape.kind + attributeText(attrs) + '/>';
 }
@@ -959,6 +1115,57 @@ function parseShapeElement(element: XmlElement): AppearanceShape {
     }
     consumed.add('pin');
     shape.pin = pin;
+  } else if (tag === 'path') {
+    shape = defaultAppearanceShape('path');
+    const d: string | undefined = attrs['d'];
+    if (d === undefined) {
+      throw new Error('missing d');
+    }
+    consumed.add('d');
+    shape.pathD = d;
+    shape.stroke = readColorAttr(attrs, 'stroke', 'none', consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    shape.strokeWidth = parseIntAttr(attrs, 'stroke-width', 1, false, consumed);
+  } else if (tag === 'curve') {
+    shape = defaultAppearanceShape('curve');
+    shape.x1 = parseIntAttr(attrs, 'x1', 0, true, consumed);
+    shape.y1 = parseIntAttr(attrs, 'y1', 0, true, consumed);
+    shape.x2 = parseIntAttr(attrs, 'x2', 0, true, consumed);
+    shape.y2 = parseIntAttr(attrs, 'y2', 0, true, consumed);
+    if (attrs['cx'] !== undefined && attrs['cy'] !== undefined) {
+      shape.controlX = parseIntAttr(attrs, 'cx', 0, true, consumed);
+      shape.controlY = parseIntAttr(attrs, 'cy', 0, true, consumed);
+    } else if (attrs['controlX'] !== undefined && attrs['controlY'] !== undefined) {
+      shape.controlX = parseIntAttr(attrs, 'controlX', 0, true, consumed);
+      shape.controlY = parseIntAttr(attrs, 'controlY', 0, true, consumed);
+    } else if (attrs['control-x'] !== undefined && attrs['control-y'] !== undefined) {
+      shape.controlX = parseIntAttr(attrs, 'control-x', 0, true, consumed);
+      shape.controlY = parseIntAttr(attrs, 'control-y', 0, true, consumed);
+    } else {
+      throw new Error('missing control point');
+    }
+    shape.stroke = readColorAttr(attrs, 'stroke', 'none', consumed);
+    shape.fill = readColorAttr(attrs, 'fill', '#000000', consumed);
+    shape.strokeWidth = parseIntAttr(attrs, 'stroke-width', 1, false, consumed);
+  } else if (tag === 'image') {
+    shape = defaultAppearanceShape('image');
+    shape.x = parseIntAttr(attrs, 'x', 0, true, consumed);
+    shape.y = parseIntAttr(attrs, 'y', 0, true, consumed);
+    shape.width = parseIntAttr(attrs, 'width', 60, true, consumed);
+    shape.height = parseIntAttr(attrs, 'height', 60, true, consumed);
+    shape.scale = readStringAttr(attrs, 'scale', '', consumed);
+    if (attrs['href'] !== undefined) {
+      consumed.add('href');
+      shape.hrefAttribute = 'href';
+      shape.href = attrs['href'];
+    } else if (attrs['xlink:href'] !== undefined) {
+      consumed.add('xlink:href');
+      shape.hrefAttribute = 'xlink:href';
+      shape.href = attrs['xlink:href'];
+    } else {
+      shape.hrefAttribute = 'href';
+      shape.href = '';
+    }
   } else {
     return unknownShapeFromRaw(tag, element.raw);
   }

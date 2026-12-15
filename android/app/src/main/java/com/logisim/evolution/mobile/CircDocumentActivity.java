@@ -422,7 +422,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     }
                 },
                 this::saveDraftDebounced,
-                AUTO_SAVE_DEBOUNCE_MS);
+                preferences != null
+                        ? preferences.getAutoSaveDelayMs(AUTO_SAVE_DEBOUNCE_MS)
+                        : AUTO_SAVE_DEBOUNCE_MS);
         autoSaveController.setListener(new AutoSaveController.Listener() {
             @Override
             public void onDirtyChanged(boolean dirty) {
@@ -3000,7 +3002,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         shapesHeader.setPadding(0, dp(8), 0, dp(2));
         root.addView(shapesHeader);
         final TextView shapesHint = new TextView(this);
-        shapesHint.setText(R.string.appear_editor_hint);
+        shapesHint.setText(R.string.appear_editor_hint_extended);
         shapesHint.setTextColor(secondaryColor);
         shapesHint.setTextSize(11f);
         root.addView(shapesHint);
@@ -3391,6 +3393,52 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     addShapeField(root, fields, "pin", R.string.appear_field_pin,
                             shape.pin, textColor, secondaryColor);
                     break;
+                case "path":
+                    addShapeField(root, fields, "pathD", R.string.appear_field_path_d,
+                            shape.path, textColor, secondaryColor);
+                    addShapeField(root, fields, "stroke", R.string.appear_field_stroke,
+                            shape.stroke, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "strokeWidth", R.string.appear_field_stroke_width,
+                            String.valueOf(shape.strokeWidth), textColor, secondaryColor);
+                    break;
+                case "curve":
+                    addShapeField(root, fields, "x1", R.string.appear_field_x1,
+                            String.valueOf(shape.x1), textColor, secondaryColor);
+                    addShapeField(root, fields, "y1", R.string.appear_field_y1,
+                            String.valueOf(shape.y1), textColor, secondaryColor);
+                    addShapeField(root, fields, "controlX",
+                            R.string.appear_field_curve_control_x,
+                            String.valueOf(shape.controlX), textColor, secondaryColor);
+                    addShapeField(root, fields, "controlY",
+                            R.string.appear_field_curve_control_y,
+                            String.valueOf(shape.controlY), textColor, secondaryColor);
+                    addShapeField(root, fields, "x2", R.string.appear_field_x2,
+                            String.valueOf(shape.x2), textColor, secondaryColor);
+                    addShapeField(root, fields, "y2", R.string.appear_field_y2,
+                            String.valueOf(shape.y2), textColor, secondaryColor);
+                    addShapeField(root, fields, "stroke", R.string.appear_field_stroke,
+                            shape.stroke, textColor, secondaryColor);
+                    addShapeField(root, fields, "fill", R.string.appear_field_fill,
+                            shape.fill, textColor, secondaryColor);
+                    addShapeField(root, fields, "strokeWidth", R.string.appear_field_stroke_width,
+                            String.valueOf(shape.strokeWidth), textColor, secondaryColor);
+                    break;
+                case "image":
+                    addShapeField(root, fields, "x", R.string.appear_field_x,
+                            String.valueOf(shape.x), textColor, secondaryColor);
+                    addShapeField(root, fields, "y", R.string.appear_field_y,
+                            String.valueOf(shape.y), textColor, secondaryColor);
+                    addShapeField(root, fields, "width", R.string.appear_field_width,
+                            String.valueOf(shape.width), textColor, secondaryColor);
+                    addShapeField(root, fields, "height", R.string.appear_field_height,
+                            String.valueOf(shape.height), textColor, secondaryColor);
+                    addShapeField(root, fields, "href", R.string.appear_field_image_href,
+                            shape.href, textColor, secondaryColor);
+                    addShapeField(root, fields, "scale", R.string.appear_field_image_scale,
+                            shape.scale, textColor, secondaryColor);
+                    break;
                 default:
                     break;
             }
@@ -3475,6 +3523,35 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                                     edited.y = parseShapeInt(fields, "y", "Y");
                                     edited.dir = shapeField(fields, "dir").trim();
                                     edited.pin = shapeField(fields, "pin").trim();
+                                    break;
+                                case "path":
+                                    edited.path = shapeField(fields, "pathD").trim();
+                                    edited.stroke = shapeField(fields, "stroke").trim();
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.strokeWidth = parseShapeInt(fields,
+                                            "strokeWidth", "线宽");
+                                    break;
+                                case "curve":
+                                    edited.x1 = parseShapeInt(fields, "x1", "X1");
+                                    edited.y1 = parseShapeInt(fields, "y1", "Y1");
+                                    edited.controlX = parseShapeInt(fields,
+                                            "controlX", "控制点 X");
+                                    edited.controlY = parseShapeInt(fields,
+                                            "controlY", "控制点 Y");
+                                    edited.x2 = parseShapeInt(fields, "x2", "X2");
+                                    edited.y2 = parseShapeInt(fields, "y2", "Y2");
+                                    edited.stroke = shapeField(fields, "stroke").trim();
+                                    edited.fill = shapeField(fields, "fill").trim();
+                                    edited.strokeWidth = parseShapeInt(fields,
+                                            "strokeWidth", "线宽");
+                                    break;
+                                case "image":
+                                    edited.x = parseShapeInt(fields, "x", "X");
+                                    edited.y = parseShapeInt(fields, "y", "Y");
+                                    edited.width = parseShapeInt(fields, "width", "宽");
+                                    edited.height = parseShapeInt(fields, "height", "高");
+                                    edited.href = shapeField(fields, "href").trim();
+                                    edited.scale = shapeField(fields, "scale").trim();
                                     break;
                                 default:
                                     break;
@@ -3723,8 +3800,12 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private static int snapGrid(float value) {
-        return Math.round(value / GRID) * GRID;
+    private int snapGrid(float value) {
+        if (preferences == null || !preferences.getSnapToGrid()) {
+            return Math.round(value);
+        }
+        final int grid = PreferenceApplier.resolveGridSize(preferences);
+        return Math.round(value / grid) * grid;
     }
 
     private void showEditError(Throwable error) {
@@ -5083,6 +5164,9 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         if (canvas != null) {
             canvas.setRenderPreferences(palette.light, preferences.getShowPinValues(),
                     preferences.getShowWireValues());
+            canvas.setCanvasPreferences(preferences.getShowGrid(),
+                    preferences.getSnapToGrid(),
+                    PreferenceApplier.resolveGridSize(preferences));
         }
         updateRunControls();
     }
@@ -5365,6 +5449,32 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 case "circ-anchor":
                 case "circ-port":
                     return new float[] {shape.x - 4, shape.y - 4, shape.x + 4, shape.y + 4};
+                case "path": {
+                    final PathSample sample = sampleSvgPath(shape.path);
+                    if (sample == null || sample.points.isEmpty()) {
+                        return null;
+                    }
+                    float lx = Float.MAX_VALUE;
+                    float ly = Float.MAX_VALUE;
+                    float hx = -Float.MAX_VALUE;
+                    float hy = -Float.MAX_VALUE;
+                    for (final float[] point : sample.points) {
+                        lx = Math.min(lx, point[0]);
+                        ly = Math.min(ly, point[1]);
+                        hx = Math.max(hx, point[0]);
+                        hy = Math.max(hy, point[1]);
+                    }
+                    return new float[] {lx, ly, hx, hy};
+                }
+                case "curve":
+                    return new float[] {
+                            Math.min(shape.x1, Math.min(shape.controlX, shape.x2)),
+                            Math.min(shape.y1, Math.min(shape.controlY, shape.y2)),
+                            Math.max(shape.x1, Math.max(shape.controlX, shape.x2)),
+                            Math.max(shape.y1, Math.max(shape.controlY, shape.y2))};
+                case "image":
+                    return new float[] {shape.x, shape.y, shape.x + shape.width,
+                            shape.y + shape.height};
                 default:
                     return null;
             }
@@ -5503,8 +5613,364 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                     canvas.drawText("out".equals(shape.dir) ? "O" : "I", px - 3f, py + 3f, paint);
                     break;
                 }
+                case "path": {
+                    final PathSample sample = sampleSvgPath(shape.path);
+                    if (sample == null || sample.points.isEmpty()) {
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(Color.parseColor("#64748B"));
+                        paint.setTextSize(10f);
+                        canvas.drawText("path", originX + 4f, originY + 14f, paint);
+                        break;
+                    }
+                    final Path path = new Path();
+                    boolean first = true;
+                    for (final float[] point : sample.points) {
+                        final float px = originX + point[0] * scale;
+                        final float py = originY + point[1] * scale;
+                        if (first) {
+                            path.moveTo(px, py);
+                            first = false;
+                        } else {
+                            path.lineTo(px, py);
+                        }
+                    }
+                    if (sample.closed) {
+                        path.close();
+                    }
+                    if (!"none".equalsIgnoreCase(shape.fill)) {
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(parseColor(shape.fill));
+                        canvas.drawPath(path, paint);
+                    }
+                    if (!"none".equalsIgnoreCase(shape.stroke)) {
+                        paint.setStyle(Paint.Style.STROKE);
+                        paint.setStrokeWidth(Math.max(1f, shape.strokeWidth * scale));
+                        paint.setColor(parseColor(shape.stroke));
+                        canvas.drawPath(path, paint);
+                    }
+                    break;
+                }
+                case "curve": {
+                    final Path path = new Path();
+                    path.moveTo(originX + shape.x1 * scale, originY + shape.y1 * scale);
+                    path.quadTo(originX + shape.controlX * scale,
+                            originY + shape.controlY * scale,
+                            originX + shape.x2 * scale, originY + shape.y2 * scale);
+                    if (!"none".equalsIgnoreCase(shape.fill)) {
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(parseColor(shape.fill));
+                        canvas.drawPath(path, paint);
+                    }
+                    if (!"none".equalsIgnoreCase(shape.stroke)) {
+                        paint.setStyle(Paint.Style.STROKE);
+                        paint.setStrokeWidth(Math.max(1f, shape.strokeWidth * scale));
+                        paint.setColor(parseColor(shape.stroke));
+                        canvas.drawPath(path, paint);
+                    }
+                    break;
+                }
+                case "image": {
+                    final RectF rect = new RectF(
+                            originX + shape.x * scale, originY + shape.y * scale,
+                            originX + (shape.x + shape.width) * scale,
+                            originY + (shape.y + shape.height) * scale);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.parseColor("#1E293B"));
+                    canvas.drawRect(rect, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(1.5f);
+                    paint.setColor(Color.parseColor("#94A3B8"));
+                    canvas.drawRect(rect, paint);
+                    canvas.drawLine(rect.left, rect.top, rect.right, rect.bottom, paint);
+                    canvas.drawLine(rect.left, rect.bottom, rect.right, rect.top, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.parseColor("#CBD5E1"));
+                    paint.setTextAlign(Paint.Align.CENTER);
+                    paint.setTextSize(Math.max(7f, Math.min(11f, rect.width() / 6f)));
+                    canvas.drawText("Image", rect.centerX(), rect.centerY() - 2f, paint);
+                    paint.setTextSize(Math.max(6f, Math.min(9f, rect.width() / 8f)));
+                    canvas.drawText(shape.href.isEmpty() ? "(no href)" : sourceLabel(shape.href),
+                            rect.centerX(), rect.centerY() + 12f, paint);
+                    paint.setTextAlign(Paint.Align.LEFT);
+                    break;
+                }
                 default:
                     break;
+            }
+        }
+
+        private static final class PathSample {
+            final java.util.List<float[]> points = new ArrayList<>();
+            boolean closed;
+        }
+
+        private static String sourceLabel(String source) {
+            final String trimmed = source.trim();
+            if (trimmed.startsWith("data:")) {
+                return "data:";
+            }
+            final int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+            final String name = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+            return name.length() > 24 ? name.substring(0, 24) + "\u2026" : name;
+        }
+
+        /** Samples the supported SVG path subset into polyline points for preview. */
+        private static PathSample sampleSvgPath(String d) {
+            if (d == null) {
+                return null;
+            }
+            final PathSample out = new PathSample();
+            float cx = 0f;
+            float cy = 0f;
+            float startX = 0f;
+            float startY = 0f;
+            float lastCtrlX = 0f;
+            float lastCtrlY = 0f;
+            char lastCmd = 0;
+            char cmd = 0;
+            int i = 0;
+            final int n = d.length();
+            int guard = 0;
+            while (i < n && guard++ < 8192) {
+                final char ch = d.charAt(i);
+                if (Character.isWhitespace(ch) || ch == ',') {
+                    i++;
+                    continue;
+                }
+                if (Character.isLetter(ch)) {
+                    cmd = ch;
+                    i++;
+                    if (cmd == 'Z' || cmd == 'z') {
+                        out.closed = true;
+                        cx = startX;
+                        cy = startY;
+                        lastCmd = cmd;
+                        continue;
+                    }
+                    continue;
+                }
+                final float[] first = readNumber(d, i);
+                if (first == null) {
+                    return out.points.isEmpty() ? null : out;
+                }
+                i = (int) first[1];
+                final float x = first[0];
+                if (cmd == 0) {
+                    return null;
+                }
+                final boolean rel = Character.isLowerCase(cmd);
+                final char up = Character.toUpperCase(cmd);
+                if (up == 'M') {
+                    final float[] second = readNumber(d, i);
+                    if (second == null) {
+                        return out.points.isEmpty() ? null : out;
+                    }
+                    i = (int) second[1];
+                    final float y = second[0];
+                    cx = rel ? cx + x : x;
+                    cy = rel ? cy + y : y;
+                    startX = cx;
+                    startY = cy;
+                    out.points.add(new float[] {cx, cy});
+                    cmd = rel ? 'l' : 'L';
+                    lastCmd = up;
+                    continue;
+                }
+                if (up == 'H') {
+                    cx = rel ? cx + x : x;
+                    out.points.add(new float[] {cx, cy});
+                    lastCmd = up;
+                    continue;
+                }
+                if (up == 'V') {
+                    cy = rel ? cy + x : x;
+                    out.points.add(new float[] {cx, cy});
+                    lastCmd = up;
+                    continue;
+                }
+                final float[] second = readNumber(d, i);
+                if (second == null) {
+                    return out.points.isEmpty() ? null : out;
+                }
+                i = (int) second[1];
+                final float y = second[0];
+                if (up == 'L') {
+                    cx = rel ? cx + x : x;
+                    cy = rel ? cy + y : y;
+                    out.points.add(new float[] {cx, cy});
+                    lastCmd = up;
+                    continue;
+                }
+                if (up == 'Q' || up == 'T') {
+                    float qx;
+                    float qy;
+                    float ex;
+                    float ey;
+                    if (up == 'Q') {
+                        final float[] third = readNumber(d, i);
+                        if (third == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) third[1];
+                        final float[] fourth = readNumber(d, i);
+                        if (fourth == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) fourth[1];
+                        qx = rel ? cx + x : x;
+                        qy = rel ? cy + y : y;
+                        ex = rel ? cx + third[0] : third[0];
+                        ey = rel ? cy + fourth[0] : fourth[0];
+                        lastCtrlX = qx;
+                        lastCtrlY = qy;
+                    } else {
+                        qx = (lastCmd == 'Q' || lastCmd == 'T') ? 2 * cx - lastCtrlX : cx;
+                        qy = (lastCmd == 'Q' || lastCmd == 'T') ? 2 * cy - lastCtrlY : cy;
+                        ex = rel ? cx + x : x;
+                        ey = rel ? cy + y : y;
+                        lastCtrlX = qx;
+                        lastCtrlY = qy;
+                    }
+                    sampleQuadratic(out.points, cx, cy, qx, qy, ex, ey);
+                    cx = ex;
+                    cy = ey;
+                    lastCmd = up;
+                    continue;
+                }
+                if (up == 'C' || up == 'S') {
+                    float c1x;
+                    float c1y;
+                    float c2x;
+                    float c2y;
+                    float ex;
+                    float ey;
+                    if (up == 'C') {
+                        final float[] third = readNumber(d, i);
+                        if (third == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) third[1];
+                        final float[] fourth = readNumber(d, i);
+                        if (fourth == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) fourth[1];
+                        final float[] fifth = readNumber(d, i);
+                        if (fifth == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) fifth[1];
+                        final float[] sixth = readNumber(d, i);
+                        if (sixth == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) sixth[1];
+                        c1x = rel ? cx + x : x;
+                        c1y = rel ? cy + y : y;
+                        c2x = rel ? cx + third[0] : third[0];
+                        c2y = rel ? cy + fourth[0] : fourth[0];
+                        ex = rel ? cx + fifth[0] : fifth[0];
+                        ey = rel ? cy + sixth[0] : sixth[0];
+                    } else {
+                        c1x = (lastCmd == 'C' || lastCmd == 'S') ? 2 * cx - lastCtrlX : cx;
+                        c1y = (lastCmd == 'C' || lastCmd == 'S') ? 2 * cy - lastCtrlY : cy;
+                        c2x = rel ? cx + x : x;
+                        c2y = rel ? cy + y : y;
+                        final float[] third = readNumber(d, i);
+                        if (third == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) third[1];
+                        final float[] fourth = readNumber(d, i);
+                        if (fourth == null) {
+                            return out.points.isEmpty() ? null : out;
+                        }
+                        i = (int) fourth[1];
+                        ex = rel ? cx + third[0] : third[0];
+                        ey = rel ? cy + fourth[0] : fourth[0];
+                    }
+                    sampleCubic(out.points, cx, cy, c1x, c1y, c2x, c2y, ex, ey);
+                    lastCtrlX = c2x;
+                    lastCtrlY = c2y;
+                    cx = ex;
+                    cy = ey;
+                    lastCmd = up;
+                    continue;
+                }
+                return out.points.isEmpty() ? null : out;
+            }
+            return out;
+        }
+
+        private static float[] readNumber(String text, int start) {
+            int i = start;
+            final int n = text.length();
+            while (i < n && (Character.isWhitespace(text.charAt(i)) || text.charAt(i) == ',')) {
+                i++;
+            }
+            final int begin = i;
+            if (i < n && (text.charAt(i) == '+' || text.charAt(i) == '-')) {
+                i++;
+            }
+            boolean dot = false;
+            while (i < n) {
+                final char c = text.charAt(i);
+                if (Character.isDigit(c)) {
+                    i++;
+                } else if (c == '.' && !dot) {
+                    dot = true;
+                    i++;
+                } else {
+                    break;
+                }
+            }
+            if (i < n && (text.charAt(i) == 'e' || text.charAt(i) == 'E')) {
+                final int save = i;
+                i++;
+                if (i < n && (text.charAt(i) == '+' || text.charAt(i) == '-')) {
+                    i++;
+                }
+                final int digitsStart = i;
+                while (i < n && Character.isDigit(text.charAt(i))) {
+                    i++;
+                }
+                if (i == digitsStart) {
+                    i = save;
+                }
+            }
+            if (i == begin) {
+                return null;
+            }
+            try {
+                final float value = Float.parseFloat(text.substring(begin, i));
+                return new float[] {value, i};
+            } catch (NumberFormatException error) {
+                return null;
+            }
+        }
+
+        private static void sampleQuadratic(java.util.List<float[]> points,
+                float x0, float y0, float cx, float cy, float x1, float y1) {
+            for (int step = 1; step <= 12; step++) {
+                final float t = step / 12f;
+                final float u = 1f - t;
+                final float px = u * u * x0 + 2f * u * t * cx + t * t * x1;
+                final float py = u * u * y0 + 2f * u * t * cy + t * t * y1;
+                points.add(new float[] {px, py});
+            }
+        }
+
+        private static void sampleCubic(java.util.List<float[]> points,
+                float x0, float y0, float c1x, float c1y, float c2x, float c2y,
+                float x1, float y1) {
+            for (int step = 1; step <= 16; step++) {
+                final float t = step / 16f;
+                final float u = 1f - t;
+                final float px = u * u * u * x0 + 3f * u * u * t * c1x
+                        + 3f * u * t * t * c2x + t * t * t * x1;
+                final float py = u * u * u * y0 + 3f * u * u * t * c1y
+                        + 3f * u * t * t * c2y + t * t * t * y1;
+                points.add(new float[] {px, py});
             }
         }
 

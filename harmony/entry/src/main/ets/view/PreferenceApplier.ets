@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import {
+  PREF_GRID_SIZES,
   PREF_LANGUAGE_EN,
   PREF_THEME_LIGHT,
   PreferencesStore
@@ -61,6 +62,16 @@ export function resolveLightMode(store: PreferencesStore, context: common.Contex
 export function isEnglishLanguage(store: PreferencesStore): boolean {
   return store.resolveEffectiveLanguage() === PREF_LANGUAGE_EN;
 }
+
+export function resolveGridSize(store: PreferencesStore): number {
+  return store.getGridSize();
+}
+
+export function experimentalEntriesEnabled(store: PreferencesStore): boolean {
+  return store.getExperimentalFeatures();
+}
+
+export const DEFAULT_GRID_SIZE: number = PREF_GRID_SIZES[0];
 
 export function pickLocalized(english: boolean, zh: string, en: string): string {
   return english ? en : zh;

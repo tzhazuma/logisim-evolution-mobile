@@ -71,6 +71,7 @@ export class CircuitCanvas {
   private lightMode: boolean = false;
   private showPinValues: boolean = true;
   private showWireValues: boolean = true;
+  private showGrid: boolean = true;
 
   onStatus: (text: string) => void = (text: string) => {
   };
@@ -86,6 +87,16 @@ export class CircuitCanvas {
     this.lightMode = light;
     this.showPinValues = showPinValues;
     this.showWireValues = showWireValues;
+    this.redraw();
+  }
+
+  /**
+   * Applies grid visibility preference. The legacy canvas keeps its fixed 40-unit
+   * visual grid and has no drag snapping, so snap/size values are accepted for
+   * parity with the .circ canvas.
+   */
+  setCanvasPreferences(showGrid: boolean, snapToGrid: boolean, gridSize: number): void {
+    this.showGrid = showGrid;
     this.redraw();
   }
 
@@ -723,6 +734,9 @@ export class CircuitCanvas {
   }
 
   private drawGrid(w: number, h: number): void {
+    if (!this.showGrid) {
+      return;
+    }
     const ctx: CanvasRenderingContext2D = this.ctx;
     const left: number = Math.floor((-this.panX) / this.zoom / GRID) * GRID;
     const top: number = Math.floor((-this.panY) / this.zoom / GRID) * GRID;

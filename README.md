@@ -31,6 +31,7 @@
 - 主界面与 `.circ` 界面的安全区、无障碍描述、大字体弹性布局、平板宽屏与 Android RTL 改进。
 - 旧主界面新内核桥接、画布视口裁剪/渲染缓存与 Chronogram 环形日志优化，全工作台主题与关键中英标签覆盖。
 - Text/Image 画布注释、扩展 Poke 与子电路交互、Tcl 受控执行服务，以及全部 13 个库共 198 个器件的双平台行为验收。
+- 外观引脚位置覆盖与 path/curve/image 形状、显示网格/吸附/自动保存间隔等偏好分类、发布说明/限制文档与发布包。
 - 器件收藏、电路依赖树、主电路与工程库管理，扩展的项目仿真选项与偏好存储。
 - Android SAF 与 HarmonyOS 系统文件选择器。
 
@@ -42,6 +43,13 @@
 - `harmony/`：ArkTS、ArkUI Canvas、Stage 模型工程
 
 各目录包含对应平台的构建与操作说明。完整编辑器、组合分析扩展、外部语言工具链、FPGA 下载和板卡工作流仍在持续迁移。
+
+## 发布与限制
+
+- 发布说明：[`docs/release-notes.md`](docs/release-notes.md)
+- 已知限制与未支持项：[`docs/limitations.md`](docs/limitations.md)
+- Android APK / HarmonyOS HAP 构建、签名与安装指南：[`docs/release-guide.md`](docs/release-guide.md)
+- 一键发布脚本：[`scripts/build-release.sh`](scripts/build-release.sh)（构建 debug/release APK、Android lint 与 HarmonyOS 签名 release HAP，产物与 `SHA256SUMS` 输出到已忽略的 `dist/`）
 
 ## 许可
 

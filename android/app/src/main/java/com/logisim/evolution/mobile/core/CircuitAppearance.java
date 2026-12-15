@@ -379,11 +379,14 @@ public final class CircuitAppearance {
 
     /** Shape tags supported for editing, matching upstream SvgReader tags. */
     public static final String[] SHAPE_KINDS = {
-        "rect", "ellipse", "line", "polyline", "polygon", "text", "circ-anchor", "circ-port"
+        "rect", "ellipse", "line", "polyline", "polygon", "text", "circ-anchor", "circ-port",
+        "path", "curve", "image"
     };
 
     public static final String SHAPE_UNKNOWN = "unknown";
     public static final int MAX_COORD = 100000;
+    public static final int MAX_PATH_LENGTH = 4096;
+    public static final int MAX_HREF_LENGTH = 2000000;
 
     /** One editable custom appearance shape, mirroring an upstream appear child. */
     public static final class Shape {
@@ -414,6 +417,12 @@ public final class CircuitAppearance {
         public String facing = "east";
         public String dir = "in";
         public String pin = "0,0";
+        public String path = "M0,0 Q40,30 80,0";
+        public int controlX = 40;
+        public int controlY = 30;
+        public String href = "";
+        public String hrefAttribute = "href";
+        public String scale = "";
         public Map<String, String> extraAttributes = new LinkedHashMap<>();
         public boolean unknown;
         public String unknownTag = "";
@@ -452,6 +461,12 @@ public final class CircuitAppearance {
             out.facing = facing;
             out.dir = dir;
             out.pin = pin;
+            out.path = path;
+            out.controlX = controlX;
+            out.controlY = controlY;
+            out.href = href;
+            out.hrefAttribute = hrefAttribute;
+            out.scale = scale;
             out.extraAttributes = new LinkedHashMap<>(extraAttributes);
             out.unknown = unknown;
             out.unknownTag = unknownTag;
@@ -480,6 +495,14 @@ public final class CircuitAppearance {
                     return "锚点 (" + x + "," + y + ") " + facing;
                 case "circ-port":
                     return "端口 (" + x + "," + y + ") " + dir + " pin=" + pin;
+                case "path":
+                    return "路径 " + (path.length() > 32 ? path.substring(0, 32) + "…" : path);
+                case "curve":
+                    return "曲线 (" + x1 + "," + y1 + ") c(" + controlX + "," + controlY
+                            + ") (" + x2 + "," + y2 + ")";
+                case "image":
+                    return "图片 (" + x + "," + y + ") " + width + "×" + height + " "
+                            + (href.isEmpty() ? "（未设置源）" : sourceLabel(href));
                 default:
                     return kind;
             }
@@ -574,6 +597,39 @@ public final class CircuitAppearance {
                         return "引脚坐标格式应为 x,y";
                     }
                     return null;
+                case "path": {
+                    final String pathError = validatePathData(path);
+                    if (pathError != null) {
+                        return pathError;
+                    }
+                    return validatePaint(true);
+                }
+                case "curve":
+                    if (outOfRange(x1) || outOfRange(y1) || outOfRange(x2) || outOfRange(y2)
+                            || outOfRange(controlX) || outOfRange(controlY)) {
+                        return "坐标超出范围";
+                    }
+                    return validatePaint(true);
+                case "image":
+                    if (outOfRange(x) || outOfRange(y)) {
+                        return "坐标超出范围";
+                    }
+                    if (width <= 0 || height <= 0 || width > MAX_COORD || height > MAX_COORD) {
+                        return "宽高必须在 1.." + MAX_COORD + " 之间";
+                    }
+                    if (href == null || href.length() > MAX_HREF_LENGTH) {
+                        return "图片地址过长（最多 " + MAX_HREF_LENGTH + " 字符）";
+                    }
+                    for (int i = 0; i < href.length(); i++) {
+                        final char c = href.charAt(i);
+                        if (c < 0x20 || c == 0x7f) {
+                            return "图片地址不能包含控制字符";
+                        }
+                    }
+                    if (scale == null || scale.length() > 32) {
+                        return "缩放参数过长";
+                    }
+                    return null;
                 default:
                     return "未知图形类型：" + kind;
             }
@@ -645,6 +701,40 @@ public final class CircuitAppearance {
         private boolean outOfRange(int value) {
             return value < -MAX_COORD || value > MAX_COORD;
         }
+
+        private static String validatePathData(String raw) {
+            if (raw == null) {
+                return "路径 d 不能为空";
+            }
+            final String trimmed = raw.trim();
+            if (trimmed.isEmpty()) {
+                return "路径 d 不能为空";
+            }
+            if (trimmed.length() > MAX_PATH_LENGTH) {
+                return "路径 d 过长（最多 " + MAX_PATH_LENGTH + " 字符）";
+            }
+            if (!trimmed.matches("[MmLlHhVvQqCcSsTtZz0-9eE+\\-.,\\s]+")) {
+                return "路径 d 含不支持的字符";
+            }
+            final char first = trimmed.charAt(0);
+            if (first != 'M' && first != 'm') {
+                return "路径 d 必须以 M 或 m 开头";
+            }
+            if (!trimmed.matches(".*\\d.*")) {
+                return "路径 d 缺少坐标";
+            }
+            return null;
+        }
+
+        private static String sourceLabel(String source) {
+            final String trimmed = source.trim();
+            if (trimmed.startsWith("data:")) {
+                return "data:";
+            }
+            final int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+            final String name = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+            return name.length() > 28 ? name.substring(0, 28) + "…" : name;
+        }
     }
 
     /** Decoded custom appearance shapes for a circuit. */
@@ -710,6 +800,29 @@ public final class CircuitAppearance {
                 shape.y = 0;
                 shape.dir = "in";
                 shape.pin = "0,0";
+                break;
+            case "path":
+                shape.path = "M0,0 Q40,30 80,0";
+                shape.stroke = "#000000";
+                shape.fill = "none";
+                break;
+            case "curve":
+                shape.x1 = 0;
+                shape.y1 = 0;
+                shape.controlX = 40;
+                shape.controlY = 30;
+                shape.x2 = 80;
+                shape.y2 = 0;
+                shape.stroke = "#000000";
+                shape.fill = "none";
+                break;
+            case "image":
+                shape.x = 0;
+                shape.y = 0;
+                shape.width = 60;
+                shape.height = 60;
+                shape.href = "";
+                shape.scale = "fit";
                 break;
             default:
                 break;
@@ -907,6 +1020,58 @@ public final class CircuitAppearance {
                     consumed.add("pin");
                     shape.pin = attrs.get("pin");
                     break;
+                case "path":
+                    if (!attrs.containsKey("d")) {
+                        throw new IllegalArgumentException("missing d");
+                    }
+                    consumed.add("d");
+                    shape.path = attrs.get("d");
+                    shape.stroke = readColor(attrs, consumed, "stroke", "none");
+                    shape.fill = readColor(attrs, consumed, "fill", "#000000");
+                    shape.strokeWidth = optionalInt(attrs, consumed, "stroke-width", 1);
+                    break;
+                case "curve":
+                    shape.x1 = requireInt(attrs, consumed, "x1");
+                    shape.y1 = requireInt(attrs, consumed, "y1");
+                    shape.x2 = requireInt(attrs, consumed, "x2");
+                    shape.y2 = requireInt(attrs, consumed, "y2");
+                    if (attrs.containsKey("cx") && attrs.containsKey("cy")) {
+                        shape.controlX = requireInt(attrs, consumed, "cx");
+                        shape.controlY = requireInt(attrs, consumed, "cy");
+                    } else if (attrs.containsKey("controlX")
+                            && attrs.containsKey("controlY")) {
+                        shape.controlX = requireInt(attrs, consumed, "controlX");
+                        shape.controlY = requireInt(attrs, consumed, "controlY");
+                    } else if (attrs.containsKey("control-x")
+                            && attrs.containsKey("control-y")) {
+                        shape.controlX = requireInt(attrs, consumed, "control-x");
+                        shape.controlY = requireInt(attrs, consumed, "control-y");
+                    } else {
+                        throw new IllegalArgumentException("missing control point");
+                    }
+                    shape.stroke = readColor(attrs, consumed, "stroke", "none");
+                    shape.fill = readColor(attrs, consumed, "fill", "#000000");
+                    shape.strokeWidth = optionalInt(attrs, consumed, "stroke-width", 1);
+                    break;
+                case "image":
+                    shape.x = requireInt(attrs, consumed, "x");
+                    shape.y = requireInt(attrs, consumed, "y");
+                    shape.width = requireInt(attrs, consumed, "width");
+                    shape.height = requireInt(attrs, consumed, "height");
+                    shape.scale = optionalString(attrs, consumed, "scale", "");
+                    if (attrs.containsKey("href")) {
+                        consumed.add("href");
+                        shape.hrefAttribute = "href";
+                        shape.href = attrs.get("href");
+                    } else if (attrs.containsKey("xlink:href")) {
+                        consumed.add("xlink:href");
+                        shape.hrefAttribute = "xlink:href";
+                        shape.href = attrs.get("xlink:href");
+                    } else {
+                        shape.hrefAttribute = "href";
+                        shape.href = "";
+                    }
+                    break;
                 default:
                     return unknownShape(node);
             }
@@ -1078,6 +1243,31 @@ public final class CircuitAppearance {
                 attrs.put("dir", shape.dir);
                 attrs.put("pin", shape.pin);
                 break;
+            case "path":
+                attrs.put("d", shape.path);
+                putPaint(attrs, shape);
+                break;
+            case "curve": {
+                final String d = "M" + shape.x1 + "," + shape.y1 + " Q"
+                        + shape.controlX + "," + shape.controlY + " " + shape.x2 + "," + shape.y2;
+                attrs.put("d", d);
+                putPaint(attrs, shape);
+                return CircProject.XmlNode.element("path", withExtra(attrs, shape), List.of());
+            }
+            case "image":
+                attrs.put("x", String.valueOf(shape.x));
+                attrs.put("y", String.valueOf(shape.y));
+                attrs.put("width", String.valueOf(shape.width));
+                attrs.put("height", String.valueOf(shape.height));
+                if (!shape.href.isEmpty()) {
+                    final String key = shape.hrefAttribute == null || shape.hrefAttribute.isEmpty()
+                            ? "href" : shape.hrefAttribute;
+                    attrs.put(key, shape.href);
+                }
+                if (!shape.scale.isEmpty()) {
+                    attrs.put("scale", shape.scale);
+                }
+                break;
             default:
                 throw new IllegalArgumentException("unsupported shape kind: " + shape.kind);
         }
@@ -1091,6 +1281,15 @@ public final class CircuitAppearance {
             children.add(CircProject.XmlNode.text(shape.text));
         }
         return CircProject.XmlNode.element(shape.kind, attrs, children);
+    }
+
+    private static Map<String, String> withExtra(Map<String, String> attrs, Shape shape) {
+        for (final var entry : shape.extraAttributes.entrySet()) {
+            if (!attrs.containsKey(entry.getKey())) {
+                attrs.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return attrs;
     }
 
     private static void putPaint(Map<String, String> attrs, Shape shape) {

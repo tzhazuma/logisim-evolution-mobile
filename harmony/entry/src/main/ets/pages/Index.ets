@@ -75,6 +75,7 @@ struct Index {
   @State showVerilogWorkbench: boolean = false;
   @State showTclConsole: boolean = false;
   @State showExternalTools: boolean = false;
+  @State experimentalEnabled: boolean = false;
   @State isWide: boolean = false;
   private wideSub: WideLayoutSubscription | null = null;
   @State recentItems: RecentProject[] = [];
@@ -149,6 +150,15 @@ struct Index {
       this.preferencesStore.getShowPinValues(),
       this.preferencesStore.getShowWireValues()
     );
+    this.canvas.setCanvasPreferences(
+      this.preferencesStore.getShowGrid(),
+      this.preferencesStore.getSnapToGrid(),
+      this.preferencesStore.getGridSize()
+    );
+    this.experimentalEnabled = this.preferencesStore.getExperimentalFeatures();
+    if (!this.experimentalEnabled) {
+      this.showExternalTools = false;
+    }
   }
 
   private uiPalette(): PreferencePalette {
@@ -201,7 +211,7 @@ struct Index {
     const session: AutoSaveSession = new AutoSaveSession(
       this.store,
       new SystemTimerScheduler(),
-      AUTO_SAVE_DELAY_MS,
+      this.preferencesStore.getAutoSaveDelayMs(AUTO_SAVE_DELAY_MS),
       DEFAULT_RECENT_LIMIT
     );
     session.onStateChanged = (dirty: boolean, stateText: string): void => {
@@ -861,15 +871,17 @@ struct Index {
                 .onClick(() => {
                   this.openTclConsole();
                 })
-              Text(this.t('外部工具', 'Tools'))
-                .fontSize(11)
-                .fontColor(this.accentColor())
-                .backgroundColor(this.cardColor())
-                .borderRadius(8)
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                .onClick(() => {
-                  this.openExternalTools();
-                })
+              if (this.experimentalEnabled) {
+                Text(this.t('外部工具', 'Tools'))
+                  .fontSize(11)
+                  .fontColor(this.accentColor())
+                  .backgroundColor(this.cardColor())
+                  .borderRadius(8)
+                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                  .onClick(() => {
+                    this.openExternalTools();
+                  })
+              }
               Text(this.t('设置', 'Settings'))
                 .fontSize(11)
                 .fontColor(this.accentColor())

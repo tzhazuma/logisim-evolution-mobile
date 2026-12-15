@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appear_editor_hint_extended">支持 rect / ellipse / line / polyline / polygon / text / circ-anchor / circ-port / path / curve / image；curve 保存为上游 &lt;path d="M… Q…"&gt;；不支持的节点原样保留。</string>
+    <string name="appear_field_path_d">路径 d（SVG 子集，如 M0,0 Q40,30 80,0）</string>
+    <string name="appear_field_curve_control_x">控制点 X</string>
+    <string name="appear_field_curve_control_y">控制点 Y</string>
+    <string name="appear_field_image_href">图片地址（href / xlink:href）</string>
+    <string name="appear_field_image_scale">缩放（如 fit/cover/stretch）</string>
+</resources>

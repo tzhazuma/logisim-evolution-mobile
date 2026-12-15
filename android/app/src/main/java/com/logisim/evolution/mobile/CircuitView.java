@@ -112,6 +112,7 @@ public class CircuitView extends View {
     private boolean lightTheme;
     private boolean showPinValues = true;
     private boolean showWireValues = true;
+    private boolean showGrid = true;
 
     /**
      * Applies preference-driven rendering options. CircuitView has no wire voltage
@@ -126,6 +127,16 @@ public class CircuitView extends View {
         gridPaint.setColor(light ? COLOR_LIGHT_GRID : COLOR_GRID);
         textPaint.setColor(light ? COLOR_LIGHT_TEXT : COLOR_TEXT);
         valuePaint.setColor(light ? COLOR_LIGHT_TEXT : COLOR_TEXT);
+        invalidate();
+    }
+
+    /**
+     * Applies grid visibility preference. The legacy canvas keeps its fixed 40-unit
+     * visual grid and has no drag snapping, so snap/size values are accepted for
+     * parity with the .circ canvas.
+     */
+    public void setCanvasPreferences(boolean showGrid, boolean snapToGrid, int gridSize) {
+        this.showGrid = showGrid;
         invalidate();
     }
 
@@ -544,6 +555,9 @@ public class CircuitView extends View {
     }
 
     private void drawGrid(Canvas canvas) {
+        if (!showGrid) {
+            return;
+        }
         float step = 40f * scale;
         if (step < 16f) {
             step *= 2f;

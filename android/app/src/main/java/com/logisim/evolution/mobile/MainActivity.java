@@ -584,6 +584,15 @@ public class MainActivity extends Activity implements CircuitView.Listener {
         if (circuitView != null) {
             circuitView.setRenderPreferences(palette.light, preferences.getShowPinValues(),
                     preferences.getShowWireValues());
+            circuitView.setCanvasPreferences(preferences.getShowGrid(),
+                    preferences.getSnapToGrid(),
+                    PreferenceApplier.resolveGridSize(preferences));
+        }
+        View externalToolsButton = findViewById(R.id.btn_external_tools);
+        if (externalToolsButton != null) {
+            externalToolsButton.setVisibility(
+                    PreferenceApplier.showExperimentalEntries(preferences)
+                            ? View.VISIBLE : View.GONE);
         }
         if (lastRenderedCircuit != null && lastRenderedResult != null) {
             showCircuitStatus(lastRenderedCircuit, lastRenderedResult);
