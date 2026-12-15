@@ -68,9 +68,10 @@ import java.util.TreeSet;
  * <p>Supported components: Wiring {@code Pin}, {@code Probe}, {@code Power}, {@code Ground},
  * {@code Constant}, {@code Splitter}, {@code Tunnel}, {@code Pull Resistor}, {@code Bit Extender};
  * all 13 Gates components; all five Plexers components; all 13 Arithmetic components; all 11 Memory
- * components; the basic digital I/O components implemented by {@link IoComponents}. Any other
- * component, unsupported attribute or unsupported variant throws {@link MappingException} instead
- * of being ignored.
+ * components; the basic digital I/O components implemented by {@link IoComponents}; the eight
+ * {@code Soc} components implemented by {@link SocComponents}; and the four {@code HDL-IP}/TCL
+ * components implemented by {@link HdlTclComponents}. Any other component, unsupported attribute or
+ * unsupported variant throws {@link MappingException} instead of being ignored.
  */
 public final class CircSimulationMapper {
 
@@ -121,8 +122,21 @@ public final class CircSimulationMapper {
         PRIORITY_ENCODER,
         BIT_SELECTOR,
         ARITHMETIC,
+        FP_ARITHMETIC,
         MEMORY,
-        IO
+        IO,
+        TTL_COMBINATIONAL,
+        TTL_SEQUENTIAL,
+        BFH,
+        ADVANCED_IO,
+        CLOCK,
+        POR,
+        TRANSISTOR,
+        TRANSMISSION_GATE,
+        NO_CONNECT,
+        SOC,
+        HDL_IP,
+        TCL
     }
 
     /** Static metadata about a mapped component. */
@@ -153,13 +167,26 @@ public final class CircSimulationMapper {
         private final Map<String, Integer> readableHeights;
         private final Map<String, MemoryComponents.Definition> memoryDefinitions;
         private final Map<String, IoComponents.Definition> ioDefinitions;
+        private final Map<String, TtlCombinationalComponents.Definition>
+                ttlCombinationalDefinitions;
+        private final Map<String, TtlSequentialComponents.Definition> ttlSequentialDefinitions;
+        private final Map<String, AdvancedIoComponents.Definition> advancedIoDefinitions;
+        private final Map<String, WiringStateComponents.Definition> wiringStateDefinitions;
+        private final Map<String, SocComponents.Definition> socDefinitions;
+        private final Map<String, HdlTclComponents.Definition> hdlTclDefinitions;
 
         private MappingResult(List<Net> nets, List<ComponentNode> components,
                 Map<String, ComponentInfo> infosById, List<PortPlacement> ports,
                 Map<String, String> portAliases, Map<String, PinState> inputPins,
                 Map<String, Integer> readableHeights,
                 Map<String, MemoryComponents.Definition> memoryDefinitions,
-                Map<String, IoComponents.Definition> ioDefinitions) {
+                Map<String, IoComponents.Definition> ioDefinitions,
+                Map<String, TtlCombinationalComponents.Definition> ttlCombinationalDefinitions,
+                Map<String, TtlSequentialComponents.Definition> ttlSequentialDefinitions,
+                Map<String, AdvancedIoComponents.Definition> advancedIoDefinitions,
+                Map<String, WiringStateComponents.Definition> wiringStateDefinitions,
+                Map<String, SocComponents.Definition> socDefinitions,
+                Map<String, HdlTclComponents.Definition> hdlTclDefinitions) {
             this.nets = List.copyOf(nets);
             this.components = List.copyOf(components);
             final var netMap = new LinkedHashMap<Integer, Net>();
@@ -186,6 +213,18 @@ public final class CircSimulationMapper {
                     new LinkedHashMap<>(memoryDefinitions));
             this.ioDefinitions = Collections.unmodifiableMap(
                     new LinkedHashMap<>(ioDefinitions));
+            this.ttlCombinationalDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(ttlCombinationalDefinitions));
+            this.ttlSequentialDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(ttlSequentialDefinitions));
+            this.advancedIoDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(advancedIoDefinitions));
+            this.wiringStateDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(wiringStateDefinitions));
+            this.socDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(socDefinitions));
+            this.hdlTclDefinitions = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(hdlTclDefinitions));
         }
 
         /** All nets, ordered deterministically by their smallest point. */
@@ -343,6 +382,195 @@ public final class CircSimulationMapper {
             return componentId == null ? null : ioDefinitions.get(componentId);
         }
 
+        /** Returns the TTL combinational definition, or {@code null}. */
+        public TtlCombinationalComponents.Definition ttlCombinationalDefinition(
+                String componentId) {
+            return componentId == null ? null : ttlCombinationalDefinitions.get(componentId);
+        }
+
+        /** Returns the TTL sequential definition, or {@code null}. */
+        public TtlSequentialComponents.Definition ttlSequentialDefinition(String componentId) {
+            return componentId == null ? null : ttlSequentialDefinitions.get(componentId);
+        }
+
+        /** Returns the advanced I/O or BFH definition, or {@code null}. */
+        public AdvancedIoComponents.Definition advancedIoDefinition(String componentId) {
+            return componentId == null ? null : advancedIoDefinitions.get(componentId);
+        }
+
+        /** Returns the wiring state component definition, or {@code null}. */
+        public WiringStateComponents.Definition wiringStateDefinition(String componentId) {
+            return componentId == null ? null : wiringStateDefinitions.get(componentId);
+        }
+
+        /** Returns the SoC component definition (ports, attributes, state), or {@code null}. */
+        public SocComponents.Definition socDefinition(String componentId) {
+            return componentId == null ? null : socDefinitions.get(componentId);
+        }
+
+        /** Alias of {@link #socDefinition(String)}. */
+        public SocComponents.Definition socDefinitionById(String componentId) {
+            return socDefinition(componentId);
+        }
+
+        /** Returns the HDL-IP or TCL component definition, or {@code null}. */
+        public HdlTclComponents.Definition hdlTclDefinition(String componentId) {
+            return componentId == null ? null : hdlTclDefinitions.get(componentId);
+        }
+
+        /** Alias of {@link #hdlTclDefinition(String)}. */
+        public HdlTclComponents.Definition hdlTclDefinitionById(String componentId) {
+            return hdlTclDefinition(componentId);
+        }
+
+        /** Returns the retained SoC state object, or {@code null}. */
+        public Object socState(String componentId) {
+            final var definition = socDefinition(componentId);
+            return definition == null ? null : definition.state();
+        }
+
+        /** Alias of {@link #socState(String)}. */
+        public Object socStateById(String componentId) {
+            return socState(componentId);
+        }
+
+        /** Returns the retained HDL-IP or TCL state object, or {@code null}. */
+        public Object hdlTclState(String componentId) {
+            final var definition = hdlTclDefinition(componentId);
+            return definition == null ? null : definition.state();
+        }
+
+        /** Alias of {@link #hdlTclState(String)}. */
+        public Object hdlTclStateById(String componentId) {
+            return hdlTclState(componentId);
+        }
+
+        /** Returns the normalized SoC attributes, or {@code null}. */
+        public Map<String, String> socAttributes(String componentId) {
+            final var definition = socDefinition(componentId);
+            return definition == null ? null : definition.attributes();
+        }
+
+        /** Returns the normalized HDL-IP or TCL attributes, or {@code null}. */
+        public Map<String, String> hdlTclAttributes(String componentId) {
+            final var definition = hdlTclDefinition(componentId);
+            return definition == null ? null : definition.attributes();
+        }
+
+        /** Returns the SoC port definition for the given component and port name, or {@code null}. */
+        public SocComponents.PortDef socPort(String componentId, String portName) {
+            final var definition = socDefinition(componentId);
+            return definition == null ? null : definition.port(portName);
+        }
+
+        /** Returns the HDL-IP or TCL port definition, or {@code null}. */
+        public HdlTclComponents.PortDef hdlTclPort(String componentId, String portName) {
+            final var definition = hdlTclDefinition(componentId);
+            return definition == null ? null : definition.port(portName);
+        }
+
+        /**
+         * Returns the retained {@link WiringStateComponents.ClockState} for a mapped Clock,
+         * or {@code null} for any other component. A simulator advances simulation time
+         * through the returned state; evaluating the node itself never toggles the clock.
+         */
+        public WiringStateComponents.ClockState clockState(String componentId) {
+            final var definition = wiringStateDefinition(componentId);
+            return definition == null ? null : definition.clockState();
+        }
+
+        /**
+         * Returns the retained {@link WiringStateComponents.PorState} for a mapped POR,
+         * or {@code null} for any other component.
+         */
+        public WiringStateComponents.PorState porState(String componentId) {
+            final var definition = wiringStateDefinition(componentId);
+            return definition == null ? null : definition.porState();
+        }
+
+        /** Ids of mapped Clock components, in circuit order. */
+        public List<String> clockIds() {
+            return idsWithKind(Kind.CLOCK);
+        }
+
+        /** Ids of mapped POR components, in circuit order. */
+        public List<String> porIds() {
+            return idsWithKind(Kind.POR);
+        }
+
+        /** Ids of mapped TTL components, in circuit order. */
+        public List<String> ttlIds() {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == Kind.TTL_COMBINATIONAL
+                        || info.kind() == Kind.TTL_SEQUENTIAL) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
+        /** Ids of mapped advanced I/O and BFH components, in circuit order. */
+        public List<String> advancedIoIds() {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == Kind.ADVANCED_IO || info.kind() == Kind.BFH) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
+        /** Ids of mapped SoC components, in circuit order. */
+        public List<String> socIds() {
+            return idsWithKind(Kind.SOC);
+        }
+
+        /** Ids of mapped HDL-IP and TCL components, in circuit order. */
+        public List<String> hdlTclIds() {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == Kind.HDL_IP || info.kind() == Kind.TCL) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
+        /** Ids of mapped HDL-IP components, in circuit order. */
+        public List<String> hdlIpIds() {
+            return idsWithKind(Kind.HDL_IP);
+        }
+
+        /** Ids of mapped TCL components, in circuit order. */
+        public List<String> tclIds() {
+            return idsWithKind(Kind.TCL);
+        }
+
+        /** Ids of mapped wiring state components, in circuit order. */
+        public List<String> wiringStateIds() {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == Kind.CLOCK || info.kind() == Kind.POR
+                        || info.kind() == Kind.TRANSISTOR
+                        || info.kind() == Kind.TRANSMISSION_GATE
+                        || info.kind() == Kind.NO_CONNECT) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
+        private List<String> idsWithKind(Kind kind) {
+            final var result = new ArrayList<String>();
+            for (final var info : infosById.values()) {
+                if (info.kind() == kind) {
+                    result.add(info.id());
+                }
+            }
+            return result;
+        }
+
         /**
          * Returns the retained state object for a mapped stateful component, by component id.
          *
@@ -360,7 +588,31 @@ public final class CircSimulationMapper {
             if (io != null) {
                 return io.state();
             }
-            return memoryDefinitions.get(componentId);
+            final var memory = memoryDefinitions.get(componentId);
+            if (memory != null) {
+                return memory;
+            }
+            final var advanced = advancedIoDefinitions.get(componentId);
+            if (advanced != null) {
+                return advanced.state();
+            }
+            final var wiring = wiringStateDefinitions.get(componentId);
+            if (wiring != null) {
+                return wiring.state();
+            }
+            final var sequential = ttlSequentialDefinitions.get(componentId);
+            if (sequential != null) {
+                return sequential.state();
+            }
+            final var soc = socDefinitions.get(componentId);
+            if (soc != null) {
+                return soc.state();
+            }
+            final var hdlTcl = hdlTclDefinitions.get(componentId);
+            if (hdlTcl != null) {
+                return hdlTcl.state();
+            }
+            return null;
         }
 
         /** Alias of {@link #componentState(String)}. */
@@ -564,9 +816,15 @@ public final class CircSimulationMapper {
             case "gates" -> "Gates";
             case "plexers" -> "Plexers";
             case "arithmetic" -> "Arithmetic";
+            case "fparithmetic", "floatingpoint" -> "FPArithmetic";
             case "memory" -> "Memory";
             case "i/o" -> "I/O";
             case "input/output-extra" -> "Input/Output-Extra";
+            case "ttl" -> "TTL";
+            case "bfh-praktika", "bfhpraktika", "bfh" -> "BFH-Praktika";
+            case "soc", "systemonachip", "system-on-a-chip" -> "Soc";
+            case "hdl-ip", "hdlip", "hdl" -> "HDL-IP";
+            case "tcl" -> "TCL";
             default -> null;
         };
     }
@@ -717,6 +975,17 @@ public final class CircSimulationMapper {
         final Map<String, MemoryComponents.Definition> memoryDefinitions =
                 new LinkedHashMap<>();
         final Map<String, IoComponents.Definition> ioDefinitions = new LinkedHashMap<>();
+        final Map<String, TtlCombinationalComponents.Definition> ttlCombinationalDefinitions =
+                new LinkedHashMap<>();
+        final Map<String, TtlSequentialComponents.Definition> ttlSequentialDefinitions =
+                new LinkedHashMap<>();
+        final Map<String, AdvancedIoComponents.Definition> advancedIoDefinitions =
+                new LinkedHashMap<>();
+        final Map<String, WiringStateComponents.Definition> wiringStateDefinitions =
+                new LinkedHashMap<>();
+        final Map<String, SocComponents.Definition> socDefinitions = new LinkedHashMap<>();
+        final Map<String, HdlTclComponents.Definition> hdlTclDefinitions =
+                new LinkedHashMap<>();
 
         BuildContext(CircProject.Circuit circuit, Map<String, String> libraries,
                 String projectSource) {
@@ -755,7 +1024,13 @@ public final class CircSimulationMapper {
                     case "Tunnel" -> mapTunnel(context, id, component);
                     case "Pull Resistor" -> mapPullResistor(context, id, component);
                     case "Bit Extender" -> mapBitExtender(context, id, component);
-                    default -> throw unsupported(context, component, lib);
+                    default -> {
+                        if (isWiringStateName(name)) {
+                            mapWiringState(context, id, component);
+                        } else {
+                            throw unsupported(context, component, lib);
+                        }
+                    }
                 }
             }
             case "Gates" -> {
@@ -798,7 +1073,18 @@ public final class CircSimulationMapper {
                 }
             }
             case "Memory" -> mapMemory(context, id, component);
-            case "I/O", "Input/Output-Extra" -> mapIo(context, id, lib, component);
+            case "FPArithmetic" -> mapFloatingPoint(context, id, component);
+            case "TTL" -> mapTtl(context, id, component);
+            case "BFH-Praktika" -> mapAdvancedIo(context, id, lib, component);
+            case "I/O", "Input/Output-Extra" -> {
+                if (isAdvancedIoName(name, lib)) {
+                    mapAdvancedIo(context, id, lib, component);
+                } else {
+                    mapIo(context, id, lib, component);
+                }
+            }
+            case "Soc" -> mapSoc(context, id, lib, component);
+            case "HDL-IP", "TCL" -> mapHdlTcl(context, id, lib, component);
             default -> throw unsupported(context, component, lib);
         }
     }
@@ -2322,6 +2608,30 @@ public final class CircSimulationMapper {
     private static final Set<String> COMMON_VISUAL_ATTRIBUTES =
             Set.of("facing", "label", "labelfont", "labelloc", "appearance");
 
+    private static void mapFloatingPoint(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var allowed = Set.of("fpwidth", "value", "multiplymode", "mode", "type",
+                "fpwidthin", "fpwidthout", "width", "label", "labelfont");
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final var definition = FloatingPointComponents.create(component.name(), id, attrs);
+        addComponent(context, definition.node(), new ComponentInfo(id, Kind.FP_ARITHMETIC,
+                attrs.getOrDefault("label", ""), "FPArithmetic", component.name(),
+                component.x(), component.y()));
+        var inputIndex = 0;
+        var outputIndex = 0;
+        for (var i = 0; i < definition.ports().size(); i++) {
+            final var port = definition.ports().get(i);
+            final int portId = port.input() ? inputIndex++ : outputIndex++;
+            addPort(context, id, port.name(), port.input(),
+                    component.x() + port.dx(), component.y() + port.dy(), port.width(), portId);
+        }
+    }
+
     private static void mapMemory(BuildContext context, String id,
             CircProject.Component component) {
         final var attrs = lowerAttributes(component);
@@ -2480,6 +2790,553 @@ public final class CircSimulationMapper {
             case "2pinled", "twopin" -> "twopinled";
             default -> key;
         };
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // TTL, BFH, advanced I/O and wiring state components
+
+    private static final Set<String> TTL_ATTRIBUTES = Set.of(
+            "vccgndports", "vccgnd", "vcc_gnd_ports", "showvccgnd",
+            "startupunknown", "memstartunknown", "startunknown",
+            "1rext", "rext1", "1cext", "cext1", "2rext", "rext2", "2cext", "cext2");
+
+    private static final Set<String> ADVANCED_IO_IO_COMPONENTS = Set.of(
+            "ledmatrix", "tty", "portio", "reptarlocalbus", "telnet", "realtimeclock",
+            "matrixkeypad", "rgbvideo");
+    private static final Set<String> ADVANCED_IO_EXTRA_COMPONENTS = Set.of(
+            "pla", "digitaloscilloscope", "ne555");
+    private static final Set<String> ADVANCED_IO_BFH_COMPONENTS = Set.of(
+            "binarytobcd", "bcdtosevensegment");
+
+    private static String alnumLower(String raw) {
+        final var builder = new StringBuilder();
+        for (var i = 0; i < raw.length(); i++) {
+            final char c = raw.charAt(i);
+            if (Character.isLetterOrDigit(c)) {
+                builder.append(Character.toLowerCase(c));
+            }
+        }
+        return builder.toString();
+    }
+
+    private static String normalizeTtlName(String raw) {
+        var text = raw.trim();
+        if (text.length() > 3 && text.regionMatches(true, 0, "ttl", 0, 3)) {
+            text = text.substring(3).trim();
+        }
+        final var colon = text.indexOf(':');
+        if (colon > 0) {
+            text = text.substring(0, colon).trim();
+        }
+        final var space = text.indexOf(' ');
+        if (space > 0) {
+            text = text.substring(0, space).trim();
+        }
+        final var upper = text.toUpperCase(Locale.ROOT);
+        if (upper.matches("74(?:LS|HC|HCT|F|ALS|S)\\d+")) {
+            text = upper.replaceFirst("^74(?:LS|HC|HCT|F|ALS|S)(\\d+)$", "74$1");
+        }
+        return text;
+    }
+
+    private static boolean isUnsupportedFactoryMessage(IllegalArgumentException exception,
+            String prefix) {
+        return exception.getMessage() != null && exception.getMessage().startsWith(prefix);
+    }
+
+    private static void mapTtl(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var allowed = new HashSet<String>(COMMON_VISUAL_ATTRIBUTES);
+        allowed.addAll(TTL_ATTRIBUTES);
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final var ttlName = normalizeTtlName(component.name());
+        TtlCombinationalComponents.Definition combinational = null;
+        try {
+            combinational = TtlCombinationalComponents.create(ttlName, id, attrs);
+        } catch (IllegalArgumentException exception) {
+            if (!isUnsupportedFactoryMessage(exception,
+                    "Unsupported combinational TTL component")) {
+                throw new MappingException("Invalid TTL configuration on '"
+                        + component.name() + "' at " + component.location() + " in circuit '"
+                        + context.circuit.name() + "': " + exception.getMessage(), exception);
+            }
+        }
+        if (combinational != null) {
+            context.ttlCombinationalDefinitions.put(id, combinational);
+            addComponent(context, combinational.node(), new ComponentInfo(id,
+                    Kind.TTL_COMBINATIONAL, attrs.getOrDefault("label", ""), "TTL",
+                    component.name(), component.x(), component.y()));
+            addTtlCombinationalPorts(context, id, component, combinational);
+            return;
+        }
+        final TtlSequentialComponents.Definition sequential;
+        try {
+            sequential = TtlSequentialComponents.create(ttlName, id, attrs);
+        } catch (IllegalArgumentException exception) {
+            if (isUnsupportedFactoryMessage(exception,
+                    "Unsupported TTL sequential component")) {
+                throw unsupported(context, component, "TTL");
+            }
+            throw new MappingException("Invalid TTL configuration on '"
+                    + component.name() + "' at " + component.location() + " in circuit '"
+                    + context.circuit.name() + "': " + exception.getMessage(), exception);
+        }
+        context.ttlSequentialDefinitions.put(id, sequential);
+        addComponent(context, sequential.node(), new ComponentInfo(id, Kind.TTL_SEQUENTIAL,
+                attrs.getOrDefault("label", ""), "TTL", component.name(),
+                component.x(), component.y()));
+        addTtlSequentialPorts(context, id, component, sequential);
+    }
+
+    private static void addTtlCombinationalPorts(BuildContext context, String id,
+            CircProject.Component component, TtlCombinationalComponents.Definition definition) {
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final int px = component.x() + port.dx();
+            final int py = component.y() + port.dy();
+            switch (port.direction()) {
+                case INPUT -> addPort(context, id, port.name(), true, px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"));
+                case OUTPUT -> addPort(context, id, port.name(), false, px, py, port.width(),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+                case INOUT -> addInoutPort(context, id, port.name(), px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+            }
+        }
+    }
+
+    private static void addTtlSequentialPorts(BuildContext context, String id,
+            CircProject.Component component, TtlSequentialComponents.Definition definition) {
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final int px = component.x() + port.dx();
+            final int py = component.y() + port.dy();
+            switch (port.direction()) {
+                case INPUT -> addPort(context, id, port.name(), true, px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"));
+                case OUTPUT -> addPort(context, id, port.name(), false, px, py, port.width(),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+                case INOUT -> addInoutPort(context, id, port.name(), px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+            }
+        }
+    }
+
+    private static String canonicalAdvancedIoName(String raw) {
+        final var key = alnumLower(raw);
+        return switch (key) {
+            case "binarytobcd", "bintobcd", "binarytobcdconverter",
+                    "binarytobcdconversion" -> "binarytobcd";
+            case "bcdtosevensegment", "bcdtosevensegmentdisplay",
+                    "bcdto7segmentdecoder", "bcdto7segment", "bcdtosevenseg" ->
+                    "bcdtosevensegment";
+            case "ledmatrix", "dotmatrix" -> "ledmatrix";
+            case "tty", "terminal" -> "tty";
+            case "portio", "porti/o" -> "portio";
+            case "reptarlocalbus", "reptarlb", "localbus" -> "reptarlocalbus";
+            case "telnet" -> "telnet";
+            case "realtimeclock", "rtc" -> "realtimeclock";
+            case "matrixkeypad", "keypad" -> "matrixkeypad";
+            case "rgbvideo", "video" -> "rgbvideo";
+            case "pla", "plarom", "plaroman" -> "pla";
+            case "digitaloscilloscope", "oscilloscope", "digitalscope" ->
+                    "digitaloscilloscope";
+            case "ne555", "555" -> "ne555";
+            default -> null;
+        };
+    }
+
+    private static boolean isAdvancedIoName(String name, String lib) {
+        final var canonical = canonicalAdvancedIoName(name);
+        if (canonical == null) {
+            return false;
+        }
+        return switch (lib) {
+            case "BFH-Praktika" -> ADVANCED_IO_BFH_COMPONENTS.contains(canonical);
+            case "I/O" -> ADVANCED_IO_IO_COMPONENTS.contains(canonical);
+            case "Input/Output-Extra" -> ADVANCED_IO_EXTRA_COMPONENTS.contains(canonical);
+            default -> false;
+        };
+    }
+
+    private static void mapAdvancedIo(BuildContext context, String id, String lib,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var canonical = canonicalAdvancedIoName(component.name());
+        if (canonical == null || !isAdvancedIoName(component.name(), lib)) {
+            throw unsupported(context, component, lib);
+        }
+        final var allowed = new HashSet<String>(COMMON_VISUAL_ATTRIBUTES);
+        switch (canonical) {
+            case "binarytobcd" -> allowed.addAll(Set.of("width", "binvalue"));
+            case "bcdtosevensegment" -> {
+            }
+            case "ledmatrix" -> allowed.addAll(Set.of("inputtype", "matrixcols",
+                    "matrixrows", "persist", "selectloc"));
+            case "tty" -> allowed.addAll(Set.of("rows", "cols", "trigger", "edgetrigger",
+                    "edge"));
+            case "portio" -> allowed.addAll(Set.of("number", "direction"));
+            case "reptarlocalbus" -> {
+            }
+            case "telnet" -> allowed.addAll(Set.of("port", "buflen", "telnetmode",
+                    "trigger", "edgetrigger", "edge"));
+            case "realtimeclock" -> allowed.addAll(Set.of("timetype", "porsize"));
+            case "matrixkeypad" -> allowed.addAll(Set.of("mode", "size"));
+            case "rgbvideo" -> allowed.addAll(Set.of("width", "height", "resolution",
+                    "scale", "cursor", "reset", "color"));
+            case "pla" -> allowed.addAll(Set.of("inputs", "outputs", "and", "select",
+                    "selection", "contents"));
+            case "digitaloscilloscope" -> allowed.addAll(Set.of("inputs", "nstate",
+                    "frontlines", "showclock"));
+            case "ne555" -> allowed.addAll(Set.of("mode", "r1", "c1"));
+            default -> throw unsupported(context, component, lib);
+        }
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final AdvancedIoComponents.Definition definition;
+        try {
+            definition = AdvancedIoComponents.create(component.name(), id, attrs);
+        } catch (IllegalArgumentException exception) {
+            throw new MappingException("Invalid I/O configuration on '" + component.name()
+                    + "' at " + component.location() + " in circuit '" + context.circuit.name()
+                    + "': " + exception.getMessage(), exception);
+        }
+        context.advancedIoDefinitions.put(id, definition);
+        final var kind = "BFH-Praktika".equals(definition.library())
+                ? Kind.BFH : Kind.ADVANCED_IO;
+        addComponent(context, definition.node(), new ComponentInfo(id, kind,
+                attrs.getOrDefault("label", ""), definition.library(), component.name(),
+                component.x(), component.y()));
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final boolean input = port.input();
+            final int portId = input
+                    ? requirePortIndex(node.inputs(), port.name(), component, context, "input")
+                    : requirePortIndex(node.outputs(), port.name(), component, context,
+                            "output");
+            addPort(context, id, port.name(), input, component.x() + port.dx(),
+                    component.y() + port.dy(), port.width(), portId);
+        }
+    }
+
+    private static String canonicalWiringStateName(String raw) {
+        return switch (alnumLower(raw)) {
+            case "clock" -> "clock";
+            case "por", "poweronreset" -> "por";
+            case "transistor" -> "transistor";
+            case "transmissiongate" -> "transmissiongate";
+            case "noconnect", "donotconnect", "donotconnectcomponent" -> "noconnect";
+            default -> null;
+        };
+    }
+
+    private static boolean isWiringStateName(String name) {
+        return canonicalWiringStateName(name) != null;
+    }
+
+    private static void mapWiringState(BuildContext context, String id,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final var canonical = canonicalWiringStateName(component.name());
+        if (canonical == null) {
+            throw unsupported(context, component, "Wiring");
+        }
+        final var allowed = new HashSet<String>(COMMON_VISUAL_ATTRIBUTES);
+        final Kind kind;
+        switch (canonical) {
+            case "clock" -> {
+                allowed.addAll(Set.of("highduration", "high", "lowduration", "low",
+                        "phaseoffset", "phase"));
+                kind = Kind.CLOCK;
+            }
+            case "por" -> {
+                allowed.addAll(Set.of("porsize", "portransition", "porhighduration",
+                        "highduration"));
+                kind = Kind.POR;
+            }
+            case "transistor" -> {
+                allowed.addAll(Set.of("type", "width", "selloc"));
+                kind = Kind.TRANSISTOR;
+            }
+            case "transmissiongate" -> {
+                allowed.addAll(Set.of("width", "selloc"));
+                kind = Kind.TRANSMISSION_GATE;
+            }
+            case "noconnect" -> {
+                allowed.add("width");
+                kind = Kind.NO_CONNECT;
+            }
+            default -> throw unsupported(context, component, "Wiring");
+        }
+        for (final var key : attrs.keySet()) {
+            if (!allowed.contains(key)) {
+                throw unknownAttribute(context, component, key);
+            }
+        }
+        final WiringStateComponents.Definition definition;
+        try {
+            definition = WiringStateComponents.create(canonical, id, attrs);
+        } catch (IllegalArgumentException exception) {
+            throw new MappingException("Invalid Wiring configuration on '" + component.name()
+                    + "' at " + component.location() + " in circuit '" + context.circuit.name()
+                    + "': " + exception.getMessage(), exception);
+        }
+        context.wiringStateDefinitions.put(id, definition);
+        addComponent(context, definition.node(), new ComponentInfo(id, kind,
+                attrs.getOrDefault("label", ""), "Wiring", component.name(),
+                component.x(), component.y()));
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final int px = component.x() + port.dx();
+            final int py = component.y() + port.dy();
+            switch (port.direction()) {
+                case INPUT -> addPort(context, id, port.name(), true, px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"));
+                case OUTPUT -> addPort(context, id, port.name(), false, px, py, port.width(),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+                case BIDIRECTIONAL -> addInoutPort(context, id, port.name(), px, py,
+                        port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+            }
+        }
+    }
+
+    private static int requirePortIndex(List<String> names, String portName,
+            CircProject.Component component, BuildContext context, String direction) {
+        final int index = names.indexOf(portName);
+        if (index < 0) {
+            throw new MappingException("Component '" + component.name()
+                    + "' is missing " + direction + " port '" + portName + "' at "
+                    + component.location() + " in circuit '" + context.circuit.name() + "'");
+        }
+        return index;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // SoC and HDL-IP / TCL components
+
+    private static void mapSoc(BuildContext context, String id, String lib,
+            CircProject.Component component) {
+        final var attrs = lowerAttributes(component);
+        final SocComponents.Definition definition;
+        try {
+            definition = SocComponents.create(component.name(), id,
+                    new LinkedHashMap<String, String>(attrs));
+        } catch (IllegalArgumentException exception) {
+            if (isUnsupportedFactoryMessage(exception, "Unsupported SoC component")) {
+                throw unsupported(context, component, lib);
+            }
+            throw new MappingException("Invalid SoC configuration on '" + component.name()
+                    + "' at " + component.location() + " in circuit '" + context.circuit.name()
+                    + "': " + exception.getMessage(), exception);
+        }
+        context.socDefinitions.put(id, definition);
+        addComponent(context, definition.node(), new ComponentInfo(id, Kind.SOC,
+                attrs.getOrDefault("label", ""), SocComponents.LIB_SOC, component.name(),
+                component.x(), component.y()));
+        addSocPorts(context, id, component, definition);
+    }
+
+    private static void addSocPorts(BuildContext context, String id,
+            CircProject.Component component, SocComponents.Definition definition) {
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final int px = component.x() + port.dx();
+            final int py = component.y() + port.dy();
+            if (port.isBidirectional()) {
+                addInoutPort(context, id, port.name(), px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+            } else if (port.isInput()) {
+                addPort(context, id, port.name(), true, px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"));
+            } else {
+                addPort(context, id, port.name(), false, px, py, port.width(),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+            }
+        }
+        addSocPortAliases(context, id, definition);
+    }
+
+    private static void addSocPortAliases(BuildContext context, String componentId,
+            SocComponents.Definition definition) {
+        final var canonical = definition.canonicalName();
+        if (SocComponents.RV32IM.equals(canonical)) {
+            addSocPortAliases(context, componentId, definition, "Reset", "reset");
+            addSocPortAliases(context, componentId, definition, "Clock", "clock", "clk");
+            for (final var port : definition.ports()) {
+                final var name = port.name();
+                if (name.startsWith("IRQ")) {
+                    addSocPortAliases(context, componentId, definition, name,
+                            "irq" + name.substring(3));
+                }
+            }
+        } else if (SocComponents.NIOS2.equals(canonical)) {
+            addSocPortAliases(context, componentId, definition, "clock", "clk");
+            addSocPortAliases(context, componentId, definition, "dataa", "DATAA");
+            addSocPortAliases(context, componentId, definition, "datab", "DATAB");
+            addSocPortAliases(context, componentId, definition, "start", "START");
+            addSocPortAliases(context, componentId, definition, "result", "RESULT");
+            addSocPortAliases(context, componentId, definition, "done", "DONE");
+            for (final var port : definition.ports()) {
+                final var name = port.name();
+                if (name.startsWith("IRQ")) {
+                    addSocPortAliases(context, componentId, definition, name,
+                            "irq" + name.substring(3));
+                }
+            }
+        } else if (SocComponents.SOC_BUS.equals(canonical)) {
+            addSocPortAliases(context, componentId, definition, "Reset", "reset");
+        } else if (SocComponents.SOC_PIO.equals(canonical)) {
+            addSocPortAliases(context, componentId, definition, "reset", "Reset");
+            addSocPortAliases(context, componentId, definition, "irq", "IRQ");
+            for (final var port : definition.ports()) {
+                final var name = port.name();
+                if (name.startsWith("in") && name.length() > 2
+                        && isDecimalSuffix(name, 2)) {
+                    final var bit = name.substring(2);
+                    addSocPortAliases(context, componentId, definition, name,
+                            "input" + bit, "inpin" + bit);
+                } else if (name.startsWith("out") && name.length() > 3
+                        && isDecimalSuffix(name, 3)) {
+                    final var bit = name.substring(3);
+                    addSocPortAliases(context, componentId, definition, name,
+                            "output" + bit, "bidir" + bit, "pin" + bit);
+                }
+            }
+        } else if (SocComponents.SOC_DMA.equals(canonical)) {
+            addSocPortAliases(context, componentId, definition, "reset", "Reset");
+            addSocPortAliases(context, componentId, definition, "clock", "Clock");
+            addSocPortAliases(context, componentId, definition, "irq", "IRQ");
+        } else if (SocComponents.SOC_JTAG_UART.equals(canonical)) {
+            addSocPortAliases(context, componentId, definition, "clock", "clk");
+            addSocPortAliases(context, componentId, definition, "reset", "Reset");
+            addSocPortAliases(context, componentId, definition, "irq", "IRQ");
+            addSocPortAliases(context, componentId, definition, "readEnable",
+                    "keyboardReadEnable");
+            addSocPortAliases(context, componentId, definition, "clearKeyboard", "clearKeyb");
+            addSocPortAliases(context, componentId, definition, "available", "keybAvailable");
+            addSocPortAliases(context, componentId, definition, "dataIn", "keybData");
+            addSocPortAliases(context, componentId, definition, "dataOut", "ttyData");
+            addSocPortAliases(context, componentId, definition, "write", "ttyWrite");
+            addSocPortAliases(context, componentId, definition, "clearTty", "clearTTY");
+        }
+    }
+
+    private static void addSocPortAliases(BuildContext context, String componentId,
+            SocComponents.Definition definition, String primaryPortName, String... aliases) {
+        if (definition.port(primaryPortName) == null) {
+            return;
+        }
+        addPortAliases(context, componentId, primaryPortName, aliases);
+    }
+
+    private static boolean isDecimalSuffix(String text, int start) {
+        for (var i = start; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return start < text.length();
+    }
+
+    private static String canonicalHdlTclName(String raw, String lib) {
+        final var key = alnumLower(raw);
+        final String name = switch (key) {
+            case "vhdlentity", "vhdlentitycomponent", "vhdentity", "vhdl",
+                    "vhdlcomponent" -> HdlTclComponents.COMPONENT_VHDL_ENTITY;
+            case "blif", "blifcomponent", "blifcircuit", "blifcircuitcomponent" ->
+                    HdlTclComponents.COMPONENT_BLIF;
+            case "tclconsolereds", "tclredsconsole", "tclreds", "redsconsole" ->
+                    HdlTclComponents.COMPONENT_TCL_REDS;
+            case "tclgeneric", "tclgenericcomponent" ->
+                    HdlTclComponents.COMPONENT_TCL_GENERIC;
+            default -> null;
+        };
+        if (name == null) {
+            return null;
+        }
+        if ("HDL-IP".equals(lib)) {
+            return HdlTclComponents.COMPONENT_VHDL_ENTITY.equals(name)
+                    || HdlTclComponents.COMPONENT_BLIF.equals(name) ? name : null;
+        }
+        if ("TCL".equals(lib)) {
+            return HdlTclComponents.COMPONENT_TCL_REDS.equals(name)
+                    || HdlTclComponents.COMPONENT_TCL_GENERIC.equals(name) ? name : null;
+        }
+        return null;
+    }
+
+    private static void mapHdlTcl(BuildContext context, String id, String lib,
+            CircProject.Component component) {
+        final var canonical = canonicalHdlTclName(component.name(), lib);
+        if (canonical == null) {
+            throw unsupported(context, component, lib);
+        }
+        final var attrs = lowerAttributes(component);
+        final HdlTclComponents.Definition definition;
+        try {
+            definition = HdlTclComponents.create(canonical, id,
+                    new LinkedHashMap<String, String>(attrs));
+        } catch (IllegalArgumentException exception) {
+            if (isUnsupportedFactoryMessage(exception, "Unsupported HDL/TCL component")) {
+                throw unsupported(context, component, lib);
+            }
+            throw new MappingException("Invalid " + lib + " configuration on '"
+                    + component.name() + "' at " + component.location() + " in circuit '"
+                    + context.circuit.name() + "': " + exception.getMessage(), exception);
+        }
+        context.hdlTclDefinitions.put(id, definition);
+        final Kind kind = HdlTclComponents.LIB_HDL_IP.equals(definition.library())
+                ? Kind.HDL_IP : Kind.TCL;
+        addComponent(context, definition.node(), new ComponentInfo(id, kind,
+                attrs.getOrDefault("label", ""), definition.library(), component.name(),
+                component.x(), component.y()));
+        addHdlTclPorts(context, id, component, definition);
+    }
+
+    private static void addHdlTclPorts(BuildContext context, String id,
+            CircProject.Component component, HdlTclComponents.Definition definition) {
+        final var node = definition.node();
+        for (final var port : definition.ports()) {
+            final int px = component.x() + port.dx();
+            final int py = component.y() + port.dy();
+            switch (port.directionKind()) {
+                case INPUT -> addPort(context, id, port.name(), true, px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"));
+                case OUTPUT -> addPort(context, id, port.name(), false, px, py, port.width(),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+                case INOUT -> addInoutPort(context, id, port.name(), px, py, port.width(),
+                        requirePortIndex(node.inputs(), port.name(), component, context, "input"),
+                        requirePortIndex(node.outputs(), port.name(), component, context,
+                                "output"));
+            }
+            final var lower = port.name().toLowerCase(Locale.ROOT);
+            if (!lower.equals(port.name())) {
+                addPortAliases(context, id, port.name(), lower);
+            }
+        }
     }
 
     private static void mapArithmetic(BuildContext context, String id,
@@ -2791,7 +3648,10 @@ public final class CircSimulationMapper {
         }
         return new MappingResult(nets, context.components, context.infos, placements,
                 context.portAliases, context.inputPins, context.readableHeights,
-                context.memoryDefinitions, context.ioDefinitions);
+                context.memoryDefinitions, context.ioDefinitions,
+                context.ttlCombinationalDefinitions, context.ttlSequentialDefinitions,
+                context.advancedIoDefinitions, context.wiringStateDefinitions,
+                context.socDefinitions, context.hdlTclDefinitions);
     }
 
     private static long bitNodeKey(int root, int bit) {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="4.1.0" version="1.0">
+  <lib desc="#Wiring" name="0"/>
+  <main name="Clock"/>
+  <circuit name="Clock">
+    <comp lib="0" loc="(500,100)" name="Clock">
+      <a name="highDuration" val="1"/><a name="lowDuration" val="1"/><a name="phaseOffset" val="0"/>
+    </comp>
+    <comp lib="0" loc="(500,100)" name="Pin"><a name="facing" val="west"/><a name="label" val="C"/><a name="type" val="output"/></comp>
+  </circuit>
+</project>

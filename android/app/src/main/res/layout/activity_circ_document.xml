@@ -52,6 +52,13 @@
             android:text="@string/circ_export" />
 
         <Button
+            android:id="@+id/btn_circ_step"
+            style="@style/Widget.LogisimMobile.Button"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/circ_step" />
+
+        <Button
             android:id="@+id/btn_circ_select"
             style="@style/Widget.LogisimMobile.Button"
             android:layout_width="0dp"

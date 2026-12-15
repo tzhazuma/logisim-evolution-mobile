@@ -12,6 +12,7 @@ import com.logisim.evolution.mobile.core.CircProject;
 import com.logisim.evolution.mobile.core.CircSimulationMapper;
 import com.logisim.evolution.mobile.core.CircXmlReader;
 import com.logisim.evolution.mobile.core.Simulator;
+import com.logisim.evolution.mobile.core.TimedSimulation;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,6 +41,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
     private CircProject.Circuit circuit;
     private CircSimulationMapper.MappingResult mapping;
     private Simulator.Result simulation;
+    private TimedSimulation timedSimulation;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -58,6 +60,12 @@ public final class CircDocumentActivity extends Activity implements CircDocument
         findViewById(R.id.btn_circ_open).setOnClickListener(view -> openProject());
         findViewById(R.id.btn_circ_export).setOnClickListener(view -> exportProject());
         findViewById(R.id.btn_circ_select).setOnClickListener(view -> chooseCircuit());
+        findViewById(R.id.btn_circ_step).setOnClickListener(view -> {
+            if (timedSimulation != null) {
+                timedSimulation.advanceTime(1, 1);
+                recompute();
+            }
+        });
         findViewById(R.id.btn_circ_back).setOnClickListener(view -> finish());
         final CircProject pending = pendingProject;
         pendingProject = null;
@@ -112,6 +120,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
                 runOnUiThread(() -> {
                     circuit = selected;
                     mapping = mapped;
+                    timedSimulation = new TimedSimulation(mapped);
                     canvas.setCircuit(selected);
                     recompute();
                 });
@@ -186,6 +195,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
             project = loaded;
             circuit = main;
             mapping = mapped;
+            timedSimulation = new TimedSimulation(mapped);
             canvas.setCircuit(main);
             recompute();
         });
@@ -214,7 +224,7 @@ public final class CircDocumentActivity extends Activity implements CircDocument
 
     private void recompute() {
         try {
-            simulation = new Simulator(mapping.nets(), mapping.components()).simulate();
+            simulation = timedSimulation.simulate().result();
         } catch (RuntimeException error) {
             showError(error);
             return;
